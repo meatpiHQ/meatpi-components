@@ -53,6 +53,7 @@
 
 #include "obd_gate.h"
 #include "autopid_bus.h"
+#include "autopid_park.h"
 #include "autopid_private.h"
 #include "autopid_poller.h"
 #include "autopid_transport.h"
@@ -107,6 +108,9 @@ static bool s_bus_out;
    voltage pause kept the baseline from going back: owed to a filter that
    listens through the pause (2026-11-22), before its window */
 static bool s_base_owed;
+/* the chip parked on a second bus (autopid_park.h, opt-in): it listens there
+   in place of this task's idle waits */
+static bool s_parked;
 
 /* the chip's baseline back after somebody else had it, now when this task
    is about to use the chip, else owed */
@@ -133,6 +137,31 @@ static void turn_off(void)
         ap_be()->turn_end();
         s_turn = false;
     }
+}
+
+/* nothing to do for @p ticks: the idle wait, or, parked, the listening (the
+   chip is in its monitor: not idle for sleep_manager or a job). Idle, the
+   turn goes back first. Parked, it stays this task's (2026-11-26, after
+   GitHub issue #1078): an app's first bytes wait in the driver, and the
+   park ends and takes the chip home before they go out (ap_park_listen) */
+static void poller_idle(TickType_t ticks)
+{
+    if (s_parked)
+    {
+        dev_status_manager_clear(DEV_STATUS_BIT_AUTOPID_IDLE);
+
+        if (!s_turn && ap_be()->turn_begin != NULL)
+        {
+            s_turn = ap_be()->turn_begin(AP_CLIENT_YIELD_MS);
+        }
+
+        (void)ap_park_listen(ticks, s_params_copy, s_turn);
+        return;
+    }
+
+    dev_status_manager_set(DEV_STATUS_BIT_AUTOPID_IDLE);
+    turn_off();
+    ulTaskNotifyTake(pdTRUE, ticks);
 }
 
 /* ---- the poller task --------------------------------------------------------------- */
@@ -290,6 +319,40 @@ static void poller_task(void *arg)
             }
         }
 
+        if (ap_park_on() || s_parked)
+        {
+            /* the chip parked on a second bus while the voltage pause
+               keeps its rows off (autopid_park.h): started and ended here,
+               before the way home below, which a job waits for */
+            ap_park_in_t pin = {
+                .enabled = ap_core_enabled(),
+                .paused_voltage = s_paused_voltage,
+                .pause_all = ap_settings_pause_all(),
+                .busy = s_scan_pause || s_paused_diag || s_paused_chip_fw,
+                .client = s_paused_client,
+                .sleeping = (dev_status_manager_get() &
+                             DEV_STATUS_BIT_SLEEP) != 0,
+                .waiters = ap_be()->waiters != NULL && ap_be()->waiters() > 0,
+            };
+            if (!s_parked && s_base_owed && s_paused_voltage &&
+                !pin.client && !pin.busy)
+            {
+                /* an app or a tool left the chip in its state (ATS0, an
+                   echo): from the baseline, as a filter's window would */
+                poller_base_back(true);
+            }
+
+            bool parked = ap_park_update(&pin);
+
+            if (s_parked && !parked)
+            {
+                /* the chip is left on that bus: home as after a row of it */
+                s_bus_out = (ap_bus_now() != AP_BUS_OBD);
+            }
+
+            s_parked = parked;
+        }
+
         if (s_bus_out && !s_paused_client && !s_paused_chip_fw &&
             (!ap_core_enabled() || s_paused_voltage || s_scan_pause ||
              s_paused_diag))
@@ -362,7 +425,10 @@ static void poller_task(void *arg)
         unsigned classes =
             (chip_ok ? AP_CLASS_BIT(AP_CLASS_CHIP) : 0u) |
             (bus_ok ? AP_CLASS_BIT(AP_CLASS_CHIP_BUS) : 0u) |
-            (listen_ok ? AP_CLASS_BIT(AP_CLASS_LISTEN_BUS) : 0u) |
+            /* parked, the filters of other buses wait: the chip listens
+               on the one it parks on */
+            ((listen_ok && !s_parked) ? AP_CLASS_BIT(AP_CLASS_LISTEN_BUS)
+                                      : 0u) |
             (passive_ok ? (AP_CLASS_BIT(AP_CLASS_PASSIVE) |
                            AP_CLASS_BIT(AP_CLASS_BUS_TX)) : 0u);
         bool bus_tx_ok = passive_ok && !s_paused_diag;
@@ -370,9 +436,7 @@ static void poller_task(void *arg)
         if (classes == 0)
         {
             stats->running = false;
-            dev_status_manager_set(DEV_STATUS_BIT_AUTOPID_IDLE);
-            turn_off();
-            ulTaskNotifyTake(pdTRUE, AP_IDLE_WAIT);
+            poller_idle(AP_IDLE_WAIT);
             continue;
         }
 
@@ -463,9 +527,7 @@ static void poller_task(void *arg)
         if (i < 0)
         {
             stats->running = false;
-            dev_status_manager_set(DEV_STATUS_BIT_AUTOPID_IDLE);
-            turn_off();
-            ulTaskNotifyTake(pdTRUE, AP_IDLE_WAIT);
+            poller_idle(AP_IDLE_WAIT);
             continue;
         }
 
@@ -487,10 +549,7 @@ static void poller_task(void *arg)
                 continue;
             }
 
-            dev_status_manager_set(DEV_STATUS_BIT_AUTOPID_IDLE);
-            turn_off();
-            ulTaskNotifyTake(pdTRUE,
-                             (ticks > AP_IDLE_WAIT) ? AP_IDLE_WAIT : ticks);
+            poller_idle((ticks > AP_IDLE_WAIT) ? AP_IDLE_WAIT : ticks);
             continue; /* re-evaluate: config/groups may have changed */
         }
 

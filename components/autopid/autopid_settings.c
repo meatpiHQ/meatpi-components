@@ -35,6 +35,7 @@
 #include "settings_manager.h"
 
 #include "autopid.h" /* autopid_register_cli (settings-gated §6b) */
+#include "autopid_park.h"
 #include "autopid_private.h"
 
 static const settings_field_t FIELDS[] =
@@ -82,6 +83,12 @@ static const settings_field_t FIELDS[] =
        polling can never hold the ECU awake on a parked car */
     SETTINGS_BOOL("pause_follow_sleep", true),
     SETTINGS_STR_ENUM("pause_mode", "all,requests_only", "requests_only"),
+    /* the chip parked on a second bus while the voltage pause keeps its
+     * rows off (autopid_park.h, 2026-11-24, GitHub issue #1093): opt-in,
+     * off = unchanged. New keys with defaults, nothing stored changes its
+     * meaning: the version stays (an older build ignores them). */
+    SETTINGS_BOOL("park_listen", false),
+    SETTINGS_STR_ENUM("park_bus", "sw,ms,ch", "sw"),
     SETTINGS_INT("min_event_interval_ms", 10, 600000, 1000),
     SETTINGS_BOOL("cli", true),
     /* DTC scan/report/clear (v3, TASK_dtc.md §6): BOTH gates default
@@ -231,6 +238,7 @@ static esp_err_t on_apply(const cJSON *settings)
     s_pause_all = (strcmp(mode, "all") == 0);
 
     ap_dtc_apply_settings(settings); /* dtc_* knobs (TASK_dtc.md §6) */
+    ap_park_apply_settings(settings); /* park_* (autopid_park.h)        */
 
     /* CLI ownership: settings-gated self-registration (Standard §6b) */
     if (!cJSON_IsFalse(cJSON_GetObjectItemCaseSensitive(settings, "cli")))

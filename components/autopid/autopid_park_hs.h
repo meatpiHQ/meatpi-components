@@ -80,6 +80,10 @@ void ap_hs_update(ap_param_t *scratch);
  *  opened)? */
 bool ap_hs_takes(const ap_filter_t *f);
 
+/** The tables were replaced (poller task): what was seen and heard per
+ *  filter index is forgotten. */
+void ap_hs_tables_new(void);
+
 /** Filter @p f (index in cfg->filters) heard since the last call? */
 bool ap_hs_heard(int f);
 

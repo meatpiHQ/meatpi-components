@@ -274,6 +274,12 @@ void ap_hs_update(ap_param_t *scratch)
     }
 }
 
+void ap_hs_tables_new(void)
+{
+    memset(s_seen, 0, sizeof(s_seen));
+    memset(s_heard, 0, sizeof(s_heard));
+}
+
 bool ap_hs_takes(const ap_filter_t *f)
 {
     return s_active && f->bus == AP_BUS_OBD &&

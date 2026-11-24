@@ -513,6 +513,7 @@ static void poller_task(void *arg)
                when the old rows moved the chip) */
             ap_runner_reset();
             ap_park_tables_new();
+            ap_hs_tables_new();
         }
 
         if (chip_i < 0)

@@ -514,6 +514,7 @@ static void poller_task(void *arg)
                and its own init are due again (the baseline goes back first
                when the old rows moved the chip) */
             ap_runner_reset();
+            ap_park_tables_new();
         }
 
         if (chip_i < 0)

@@ -953,7 +953,8 @@ sends once per change: on a 2012 Volt the lock state (`0x10718040`), a key
 fob press (`0x10260040`) and the steps of a remote start, all on
 single-wire, all while the 12 V is low and AutoPID's voltage pause keeps
 the chip's rows off. With `park_listen` on (Automate > Settings, "Listen on
-a second bus while paused"; `park_bus` = `sw`, `ms` or `ch`) the chip
+a second bus while paused"; `park_bus` = `sw`, `ms` or `ch`; applied at
+the next restart, as the other settings of this component) the chip
 spends the voltage pause on that bus in ONE continuous `ATMA`
 (`autopid_park.c`): no receive filter, raw frames (`ATCAF0`), and every
 line that carries the id of an enabled filter of that bus feeds it, at once
@@ -963,8 +964,9 @@ J1939 rows go on. The chip gives way, the monitor stopped and drained to
 its prompt before the poller's idle bit is set, to: the pause lifting, a
 job or a test (`ap_core_scan_pause()`), a task waiting for the chip's
 claim, a diagnostic tool, a chip update, sleep (`DEV_STATUS_BIT_SLEEP`),
-the setting going off, and a change of the tables where it parks. It waits
-3 s before it parks again. An app's byte stops the monitor itself; nothing
+the setting going off, and a change of the tables that moves where it
+parks (a `PUT` that leaves it in place goes on: every line is matched
+against the tables of the moment). It waits 3 s before it parks again. An app's byte stops the monitor itself; nothing
 is sent behind it, and the baseline goes back when the app has left (the
 app's first command runs on the second bus: send `ATSP` / `ATZ` first). A
 monitor the chip ended by itself (`BUFFER FULL`) is started again once a
@@ -973,7 +975,8 @@ second at most. It parks where the first enabled filter of that bus says
 width keep their windows when the chip is not parked. Off (the default) =
 none of it runs. Stats: `stats.park` on `GET /api/autopid` (only when on):
 `bus`, `active`, `active_s`, `sessions`, `start_failed`, `lines`, `fed`,
-`published`, `restarts`, `last_end`. The decision, the place, the line
+`published`, `restarts`, `last_end`, `line_age_s` (seconds since the last
+line, -1 = none yet: a sleeping bus prints nothing). The decision, the place, the line
 splitter, the match of a line to a filter and the rule of when a frame is
 evaluated are pure (`autopid_park_core.c`, host-tested in `test_park.c`).
 Layers to come under the same switch (#1093): the filters of the car's own

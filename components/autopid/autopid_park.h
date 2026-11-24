@@ -145,6 +145,11 @@ bool ap_park_listen(uint32_t ticks, ap_param_t *scratch);
 /** Parked right now? */
 bool ap_park_active(void);
 
+/** The tables were replaced (poller task): what was seen per filter index
+ *  is forgotten. The park itself goes on unless where it parks moved; a
+ *  frame is matched against the tables of the moment. */
+void ap_park_tables_new(void);
+
 /** GET /api/autopid: `stats.park`. Nothing when the setting is off. */
 void ap_park_status_json(cJSON *stats);
 #endif

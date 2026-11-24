@@ -83,6 +83,7 @@ typedef struct
     uint32_t restarts;      /* the chip ended the monitor by itself       */
     const char *last_end;
     int64_t since_us;       /* this session's start                       */
+    int64_t line_us;        /* the last line (0 = none yet)               */
 } park_stats_t;
 
 /* settings */
@@ -129,6 +130,13 @@ bool ap_park_on(void)
 bool ap_park_active(void)
 {
     return s_active;
+}
+
+void ap_park_tables_new(void)
+{
+    /* a filter's index names another filter now: its last frame is no
+       reason to hold the new one back */
+    memset(s_seen, 0, sizeof(s_seen));
 }
 
 /** Drain to the prompt within @p us. @return seen. */
@@ -284,13 +292,15 @@ bool ap_park_update(ap_park_in_t *in)
 
     if (s_active && (!may || in->key != s_key || s_dead))
     {
-        const char *why = s_dead ? "the monitor ended"
-                        : !in->on ? "switched off"
+        /* an app ends the monitor with its byte: named as the app, not
+           as the monitor it ended (car 2026-11-24, A9) */
+        const char *why = !in->on ? "switched off"
                         : !in->paused_voltage ? "the pause lifted"
                         : in->client ? "an app"
                         : in->busy ? "a job or a tool"
                         : in->waiters ? "a task waits for the chip"
                         : in->sleeping ? "sleep"
+                        : s_dead ? "the monitor ended"
                         : "the tables changed";
 
         park_end(in->client, why);
@@ -323,6 +333,7 @@ static void park_line(const char *line, size_t len, ap_param_t *scratch)
     int from = 0;
 
     s_stats.lines++;
+    s_stats.line_us = esp_timer_get_time();
     (void)battery_monitor_voltage(&volts);
 
     while (true)
@@ -471,6 +482,13 @@ void ap_park_status_json(cJSON *stats)
     cJSON_AddNumberToObject(p, "fed", s_stats.fed);
     cJSON_AddNumberToObject(p, "published", s_stats.published);
     cJSON_AddNumberToObject(p, "restarts", s_stats.restarts);
+    /* a quiet bus or a monitor gone quiet: seconds since the last line
+       (car 2026-11-24: single-wire falls silent as the car settles) */
+    cJSON_AddNumberToObject(p, "line_age_s",
+                            (s_stats.line_us != 0)
+                                ? (double)((esp_timer_get_time() -
+                                            s_stats.line_us) / 1000000)
+                                : -1);
     cJSON_AddStringToObject(p, "last_end",
                             (s_stats.last_end != NULL) ? s_stats.last_end
                                                        : "");

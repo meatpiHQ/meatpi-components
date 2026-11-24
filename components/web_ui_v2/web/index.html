@@ -1675,7 +1675,7 @@ const LABELS={
   /* autopid */
   std_enabled:"Poll standard PIDs",custom_enabled:"Poll custom PIDs",specific_enabled:"Poll vehicle-specific PIDs",
   std_init:"Standard PID init commands",custom_init:"Custom PID init commands",specific_init:"Vehicle init commands",std_protocol:"OBD protocol",
-  vehicle:"Vehicle profile",pause_below_mv:"Pause below (V)",pause_follow_sleep:"Pause at the sleep voltage",pause_mode:"Pause mode",park_listen:"Listen on a second bus while paused",park_bus:"Second bus",
+  vehicle:"Vehicle profile",pause_below_mv:"Pause below (V)",pause_follow_sleep:"Pause at the sleep voltage",pause_mode:"Pause mode",park_listen:"Listen on a second bus while paused",park_bus:"Second bus",park_hs_filters:"Read the car's own CAN filters with WiCAN's CAN controller",
   min_event_interval_ms:"Min event interval (ms)",
   dtc_enabled:"DTC scanning",dtc_allow_clear:"Allow clearing codes",dtc_scan_period_min:"Scan every (min)",
   dtc_pending:"Include pending codes",dtc_permanent:"Include permanent codes",dtc_freeze:"Read freeze frame",
@@ -1773,6 +1773,7 @@ const HELP={
   pause_follow_sleep:"With no fixed threshold, pause PID requests whenever the battery is below the Power Saving sleep voltage; they resume above its wake-up voltage. While an app or Home Assistant keeps WiCAN awake the requests go on, unless it asked for awake only.",
   pause_follow_sleep:"With no fixed threshold, pause PID requests whenever the battery is below the Power Saving sleep voltage; they resume above its wake-up voltage.",
   park_listen:"While polling is paused, the OBD chip stays on a second bus in one continuous monitor, and every frame feeds the CAN filters of that bus. Frames a car sends once per change (a lock, a key fob press) are caught; the filters' own short windows miss most of them. The chip gives way at once to an app, a test, a scan or sleep. Off: as before.",
+  park_hs_filters:"The CAN filters of the car's own bus (no bus, or obd) are fed by WiCAN's own CAN controller, which hears that bus all the time and sends nothing: no monitor window on the OBD chip for them, and no frame missed between windows. Needs the CAN interface switched on (Settings > CAN). While it is not running, the filters use the chip as before.",
   park_bus:"The bus the chip listens on while paused. The enabled CAN filters of this bus are fed; with none, the chip does not park.",
   pause_mode:"What a voltage pause stops. Pause requests only: what transmits nothing keeps running (the J1939 rows, read from WiCAN's own CAN listener, and the CAN filters on MS, single-wire or CH CAN). Pause everything: those stop too.",
   std_init:"AT command chain sent once before standard-PID polling starts: optional, ';'-separated. No protocol preset or link word (STP, VTP, ATLNK): the OBD chip stores those every time they are sent.",
@@ -3298,6 +3299,8 @@ PAGES.automate=async(view,sub)=>{
      this page so the staged PUT carries all edits together. */
   const GROUP_KEYS={std:["std_enabled","std_protocol","std_init"],custom:["custom_enabled","custom_init"],specific:["specific_enabled","vehicle","specific_init"]};
   const PAUSE_KEYS=["pause_below_mv","pause_follow_sleep"];
+  /* the layers of the second bus (issue #1093), shown under its switch */
+  const PARK_NESTED=["park_bus","park_hs_filters"];
   let av=null,sch=null,avErr=null,destTimer=null;
   const stageAv=()=>store.stage("autopid",av);
   /* 1. settings: master switch + pause rules (tab "Settings", card "Automate settings", meatpi 2026-09-06) */
@@ -3312,9 +3315,9 @@ PAGES.automate=async(view,sub)=>{
     const keys=Object.keys((sch&&sch.properties)||{}).filter(k=>!k.startsWith("dtc_")&&!moved.has(k));
     let syncPause=()=>{};
     /* the second bus (2026-11-24, issue #1093): its choice nested under its switch */
-    const rows=await settingsForm("autopid",keys,{values:av,schema:sch,advancedExcept:["enabled","pause_mode","park_listen","park_bus"],
-      visible:st=>st.enabled?(st.park_listen?null:keys.filter(k=>k!=="park_bus")):["enabled"],onDirty:()=>syncPause()});
-    const parkBusRow=rows.find(r=>r.dataset.key==="park_bus");if(parkBusRow)parkBusRow.style.paddingLeft="24px";
+    const rows=await settingsForm("autopid",keys,{values:av,schema:sch,advancedExcept:["enabled","pause_mode","park_listen","park_bus","park_hs_filters"],
+      visible:st=>st.enabled?(st.park_listen?null:keys.filter(k=>!PARK_NESTED.includes(k))):["enabled"],onDirty:()=>syncPause()});
+    rows.filter(r=>PARK_NESTED.includes(r.dataset.key)).forEach(r=>{r.style.paddingLeft="24px";});
     /* pause threshold: firmware semantics: pause_below_mv>0 is a fixed
        threshold; 0 follows the Power Saving sleep voltage when
        pause_follow_sleep is set, otherwise never pauses. One choice plus

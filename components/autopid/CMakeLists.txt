@@ -18,6 +18,8 @@ idf_component_register(
          "autopid_filter.c"
          "autopid_park.c"
          "autopid_park_core.c"
+         "autopid_park_hs.c"
+         "autopid_park_hs_core.c"
          "autopid_config.c"
          "autopid_config_file.c"
          "autopid_sched.c"

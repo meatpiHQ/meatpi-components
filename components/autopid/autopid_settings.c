@@ -36,6 +36,7 @@
 
 #include "autopid.h" /* autopid_register_cli (settings-gated §6b) */
 #include "autopid_park.h"
+#include "autopid_park_hs.h"
 #include "autopid_private.h"
 
 static const settings_field_t FIELDS[] =
@@ -89,6 +90,9 @@ static const settings_field_t FIELDS[] =
      * meaning: the version stays (an older build ignores them). */
     SETTINGS_BOOL("park_listen", false),
     SETTINGS_STR_ENUM("park_bus", "sw,ms,ch", "sw"),
+    /* its second layer (autopid_park_hs.h): the car's own bus's filters
+     * from WiCAN's CAN controller, under park_listen */
+    SETTINGS_BOOL("park_hs_filters", false),
     SETTINGS_INT("min_event_interval_ms", 10, 600000, 1000),
     SETTINGS_BOOL("cli", true),
     /* DTC scan/report/clear (v3, TASK_dtc.md §6): BOTH gates default
@@ -239,6 +243,7 @@ static esp_err_t on_apply(const cJSON *settings)
 
     ap_dtc_apply_settings(settings); /* dtc_* knobs (TASK_dtc.md §6) */
     ap_park_apply_settings(settings); /* park_* (autopid_park.h)        */
+    ap_hs_apply_settings(settings);   /* park_hs_* (autopid_park_hs.h)  */
 
     /* CLI ownership: settings-gated self-registration (Standard §6b) */
     if (!cJSON_IsFalse(cJSON_GetObjectItemCaseSensitive(settings, "cli")))

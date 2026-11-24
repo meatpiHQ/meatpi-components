@@ -54,6 +54,7 @@
 #include "obd_gate.h"
 #include "autopid_bus.h"
 #include "autopid_park.h"
+#include "autopid_park_hs.h"
 #include "autopid_private.h"
 #include "autopid_poller.h"
 #include "autopid_transport.h"
@@ -346,6 +347,10 @@ static void poller_task(void *arg)
             s_parked = parked;
         }
 
+        /* the filters of the car's own bus from WiCAN's CAN controller
+           (autopid_park_hs.h, opt-in): fed here, nothing on the chip */
+        ap_hs_update(s_params_copy);
+
         if (s_bus_out && !s_paused_client && !s_paused_chip_fw &&
             (!ap_core_enabled() || s_paused_voltage || s_scan_pause ||
              s_paused_diag))
@@ -589,15 +594,20 @@ static void poller_task(void *arg)
                 poller_base_back(true);
             }
 
-            ok = is_pid ? ap_runner_run(&pid_copy, i, params_copy)
-                        : ap_runner_run_filter(&flt_copy, params_copy);
+            /* a filter the CAN controller feeds: no window, its frames
+               came in above; ok = one came since its last turn */
+            bool hs = is_filter && ap_hs_takes(&flt_copy);
+
+            ok = hs       ? ap_hs_heard(i - cfg->n_pids)
+               : is_pid   ? ap_runner_run(&pid_copy, i, params_copy)
+                          : ap_runner_run_filter(&flt_copy, params_copy);
 
             if (ok)
             {
                 stats->polls_ok++;
                 s_last_ok_us = esp_timer_get_time();
 
-                if (!on_bus)
+                if (!on_bus && !hs)
                 {
                     ap_guard_proven(); /* an answer proves the bitrate */
                 }

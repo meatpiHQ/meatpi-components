@@ -70,6 +70,9 @@ void run_cut_tests(void);
 /* test_park.c: the chip parked on a second bus (issue #1093): when, where,
    which filter a monitor line feeds, the lines, when a frame is evaluated */
 void run_park_tests(void);
+/* test_park_hs.c: the car's own bus's filters from WiCAN's CAN controller
+   (issue #1093): which, the subscription per width, a frame's filter */
+void run_park_hs_tests(void);
 
 /* ---- helpers ----------------------------------------------------------------- */
 
@@ -2179,6 +2182,7 @@ void app_main(void)
     run_test_hold_tests();
     run_cut_tests();
     run_park_tests();
+    run_park_hs_tests();
 
     UNITY_END();
 }

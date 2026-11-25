@@ -26,8 +26,8 @@
  *        the chip, in the poller task alone. Off unless `park_listen`.
  *
  * Start: the chip onto the bus (ap_bus_row_setup, as a filter's window
- * takes it there), headers on, `ATCAF0`, `ATCRA` (every id), the MONITOR
- * claim, `ATMA`. The poller then listens in place of its idle waits
+ * takes it there), headers on, `ATCAF0`, `ATCRA` (every id), `ATCSM1` (no
+ * ACK), the MONITOR claim, `ATMA`. The poller then listens in place of its idle waits
  * (ap_park_listen), and every line that carries the id of an enabled filter
  * of that bus feeds it: the frame is evaluated when its bytes changed or
  * its period passed (ap_park_due).
@@ -99,6 +99,7 @@ static uint8_t s_bus = AP_BUS_SW;
 static bool s_active;
 static bool s_prompt;           /* the chip printed its prompt: no monitor */
 static bool s_dead;             /* the monitor ended for good: end the park */
+static bool s_silent;           /* the chip took ATCSM1 at the last start  */
 static uint16_t s_key;
 static int64_t s_backoff_until_us;
 static int64_t s_restart_us;
@@ -243,6 +244,14 @@ static bool park_start(uint16_t key)
 
     (void)ap_base_request_tr("ATCAF0", resp, sizeof(resp), AP_PARK_SETUP,
                              NULL);
+
+    /* silent monitoring: the chip sends no ACK while it listens, on a bus
+       it never talks on (2026-11-25, asked on the car: the ELM327 default,
+       made sure of, as the HA listener does). Left on: later monitors stay
+       silent too, and requests are not monitors */
+    s_silent = ap_base_request_tr("ATCSM1", resp, sizeof(resp),
+                                  AP_PARK_SETUP, NULL) == ESP_OK &&
+               strstr(resp, "OK") != NULL;
 
     if (ap_be()->claim_monitor(AP_PARK_CLAIM) != ESP_OK)
     {
@@ -516,6 +525,7 @@ void ap_park_status_json(cJSON *stats)
     cJSON_AddNumberToObject(p, "fed", s_stats.fed);
     cJSON_AddNumberToObject(p, "published", s_stats.published);
     cJSON_AddNumberToObject(p, "restarts", s_stats.restarts);
+    cJSON_AddBoolToObject(p, "silent", s_silent);
     cJSON_AddNumberToObject(p, "handovers", s_stats.handovers);
     cJSON_AddNumberToObject(p, "handover_ms", s_stats.handover_ms);
     /* a quiet bus or a monitor gone quiet: seconds since the last line

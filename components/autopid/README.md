@@ -956,7 +956,9 @@ the chip's rows off. With `park_listen` on (Automate > Settings, "Listen on
 a second bus while paused"; `park_bus` = `sw`, `ms` or `ch`; applied at
 the next restart, as the other settings of this component) the chip
 spends the voltage pause on that bus in ONE continuous `ATMA`
-(`autopid_park.c`): no receive filter, raw frames (`ATCAF0`), and every
+(`autopid_park.c`): no receive filter, raw frames (`ATCAF0`), silent
+(`ATCSM1`: no ACK on that bus; `stats.park.silent` says the chip took it),
+and every
 line that carries the id of an enabled filter of that bus feeds it, at once
 when its bytes changed and else once per its `period_ms` (1 s when 0;
 `ap_park_due()`). Filters of other buses get no windows meanwhile; the
@@ -980,7 +982,7 @@ second at most. It parks where the first enabled filter of that bus says
 width keep their windows when the chip is not parked. Off (the default) =
 none of it runs. Stats: `stats.park` on `GET /api/autopid` (only when on):
 `bus`, `active`, `active_s`, `sessions`, `start_failed`, `lines`, `fed`,
-`published`, `restarts`, `handovers` and `handover_ms` (the longest, the app's
+`published`, `restarts`, `silent`, `handovers` and `handover_ms` (the longest, the app's
 wait), `last_end`, `line_age_s` (seconds since the last
 line, -1 = none yet: a sleeping bus prints nothing). The decision, the place, the line
 splitter, the match of a line to a filter and the rule of when a frame is

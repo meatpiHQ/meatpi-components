@@ -120,7 +120,7 @@ typedef struct
 bool ap_park_due(ap_park_seen_t *seen, const uint8_t *data, size_t len,
                  uint32_t period_ms, int64_t now_us);
 
-/** End the park for an app now (2026-11-26, after GitHub issue #1078)?
+/** End the park for an app now (2026-11-25, after GitHub issue #1078)?
  *  True when the poller holds the chip's turn (@p turn) and an app wrote
  *  inside its hold (@p idle_ms from the transport's client clock, which
  *  @p has_clock says exists; 0 while the app's monitor runs): its bytes wait
@@ -147,7 +147,7 @@ bool ap_park_update(ap_park_in_t *in);
  *  @p scratch: the poller's parameter copy buffer (AP_PARAMS_PER entries),
  *  free while it waits. @p turn: the task holds the chip's turn
  *  (ap_transport_t.turn_begin), so an app's bytes wait in the driver. Then
- *  an app that writes ends the park here (2026-11-26, after GitHub issue
+ *  an app that writes ends the park here (2026-11-25, after GitHub issue
  *  #1078): the monitor stopped, `ATCAF1`, the chip home on the car's bus,
  *  and its first command reaches the prompt once the turn is given back.
  *  Without the turn an app's byte stops the monitor itself and is lost.

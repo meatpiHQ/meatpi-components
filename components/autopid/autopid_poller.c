@@ -138,7 +138,7 @@ static void turn_off(void)
 }
 
 /* nothing to do for @p ticks: the idle wait, the turn given back first; or,
-   parked, the listening, the turn kept (2026-11-26, #1078): an app's first
+   parked, the listening, the turn kept (2026-11-25, #1078): an app's first
    bytes wait while the park ends and goes home (ap_park_listen) */
 static void poller_idle(TickType_t ticks)
 {

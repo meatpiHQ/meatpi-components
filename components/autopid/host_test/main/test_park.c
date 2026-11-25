@@ -199,7 +199,7 @@ static void test_park_due(void)
     TEST_ASSERT_TRUE(ap_park_due(&seen, unlocked, 1, 45000, t + 46000002));
 }
 
-/* 2026-11-26, after GitHub issue #1078: an app that writes while the park
+/* 2026-11-25, after GitHub issue #1078: an app that writes while the park
    holds the chip's turn waits in the driver, and the park ends for it */
 static void test_park_app_waits(void)
 {

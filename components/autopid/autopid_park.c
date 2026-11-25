@@ -39,7 +39,7 @@
  * released, `ATCAF1`; the poller takes the chip home (s_bus_out). An app
  * that writes while the poller holds the chip's turn waits in the driver:
  * the park ends then and takes the chip home before the app's first command
- * goes out (2026-11-26, park_hand_over). An app's byte that reached the
+ * goes out (2026-11-25, park_hand_over). An app's byte that reached the
  * monitor anyway (no turn) stopped it: nothing of ours follows it. After
  * giving way the park waits AP_PARK_BACKOFF_US, so a job's next step finds
  * the chip free.

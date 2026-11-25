@@ -318,15 +318,13 @@ static void poller_task(void *arg)
 
         if (ap_park_on() || s_parked)
         {
-            /* the chip parked on a second bus while the voltage pause
-               keeps its rows off (autopid_park.h): started and ended here,
-               before the way home below, which a job waits for */
+            /* the chip parked on a second bus in the voltage pause
+               (autopid_park.h): before the way home below */
             ap_park_in_t pin = {
-                .enabled = ap_core_enabled(),
+                .enabled = ap_core_enabled(), .client = s_paused_client,
                 .paused_voltage = s_paused_voltage,
                 .pause_all = ap_settings_pause_all(),
                 .busy = s_scan_pause || s_paused_diag || s_paused_chip_fw,
-                .client = s_paused_client,
                 .sleeping = (dev_status_manager_get() &
                              DEV_STATUS_BIT_SLEEP) != 0,
                 .waiters = ap_be()->waiters != NULL && ap_be()->waiters() > 0,
@@ -334,9 +332,7 @@ static void poller_task(void *arg)
             if (!s_parked && s_base_owed && s_paused_voltage &&
                 !pin.client && !pin.busy)
             {
-                /* an app or a tool left the chip in its state (ATS0, an
-                   echo): from the baseline, as a filter's window would */
-                poller_base_back(true);
+                poller_base_back(true); /* an app's ATS0 etc.: baseline */
             }
 
             bool parked = ap_park_update(&pin);
@@ -347,9 +343,7 @@ static void poller_task(void *arg)
             s_parked = parked;
         }
 
-        /* the filters of the car's own bus from WiCAN's CAN controller
-           (autopid_park_hs.h, opt-in): fed here, nothing on the chip */
-        ap_hs_update(s_params_copy);
+        ap_hs_update(s_params_copy); /* car's-bus filters, CAN controller */
 
         if (s_bus_out && !s_paused_client && !s_paused_chip_fw &&
             (!ap_core_enabled() || s_paused_voltage || s_scan_pause ||
@@ -423,8 +417,7 @@ static void poller_task(void *arg)
         unsigned classes =
             (chip_ok ? AP_CLASS_BIT(AP_CLASS_CHIP) : 0u) |
             (bus_ok ? AP_CLASS_BIT(AP_CLASS_CHIP_BUS) : 0u) |
-            /* parked, the filters of other buses wait: the chip listens
-               on the one it parks on */
+            /* parked: no windows, the chip listens on its bus */
             ((listen_ok && !s_parked) ? AP_CLASS_BIT(AP_CLASS_LISTEN_BUS)
                                       : 0u) |
             (passive_ok ? (AP_CLASS_BIT(AP_CLASS_PASSIVE) |
@@ -595,8 +588,7 @@ static void poller_task(void *arg)
                 poller_base_back(true);
             }
 
-            /* a filter the CAN controller feeds: no window, its frames
-               came in above; ok = one came since its last turn */
+            /* fed by the CAN controller: ok = a frame since its last turn */
             bool hs = is_filter && ap_hs_takes(&flt_copy);
 
             ok = hs       ? ap_hs_heard(i - cfg->n_pids)

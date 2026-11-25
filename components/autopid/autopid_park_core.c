@@ -31,6 +31,7 @@
 #include <string.h>
 
 #include "autopid_bus.h"
+#include "autopid_private.h"
 #include "autopid_reply_private.h"
 
 bool ap_park_may(const ap_park_in_t *in)
@@ -42,6 +43,13 @@ bool ap_park_may(const ap_park_in_t *in)
            !in->busy && !in->client && !in->sleeping && !in->waiters &&
            !in->backoff &&
            in->key != 0;
+}
+
+bool ap_park_app_waits(bool turn, bool has_clock, uint32_t idle_ms)
+{
+    /* without the turn the app's byte is on the wire already: that is the
+       monitor's end (ap_park_listen), not a hand-over */
+    return turn && has_clock && ap_sched_client_hold(idle_ms);
 }
 
 /* an enabled filter of @p bus in the tables (entry, group and type gates) */

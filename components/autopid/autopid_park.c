@@ -36,10 +36,13 @@
  * waiter on the claim), a diagnostic tool or a chip update holds it, the
  * device goes to sleep, the setting goes off, or the tables change where
  * the chip parks: the monitor stopped and drained to the prompt, the claim
- * released, `ATCAF1`; the poller takes the chip home (s_bus_out). Under an
- * app's session nothing is sent: the app's byte stopped the monitor, and
- * the baseline goes back when the app has left. After giving way the park
- * waits AP_PARK_BACKOFF_US, so a job's next step finds the chip free.
+ * released, `ATCAF1`; the poller takes the chip home (s_bus_out). An app
+ * that writes while the poller holds the chip's turn waits in the driver:
+ * the park ends then and takes the chip home before the app's first command
+ * goes out (2026-11-26, park_hand_over). An app's byte that reached the
+ * monitor anyway (no turn) stopped it: nothing of ours follows it. After
+ * giving way the park waits AP_PARK_BACKOFF_US, so a job's next step finds
+ * the chip free.
  */
 #include "autopid_park.h"
 
@@ -81,6 +84,8 @@ typedef struct
     uint32_t fed;           /* lines that carried a filter's id           */
     uint32_t published;     /* parameters published from them             */
     uint32_t restarts;      /* the chip ended the monitor by itself       */
+    uint32_t handovers;     /* ended for an app that waited for the turn  */
+    uint32_t handover_ms;   /* the longest of those: the app's wait       */
     const char *last_end;
     int64_t since_us;       /* this session's start                       */
     int64_t line_us;        /* the last line (0 = none yet)               */
@@ -385,7 +390,26 @@ static void park_line(const char *line, size_t len, ap_param_t *scratch)
     }
 }
 
-bool ap_park_listen(uint32_t ticks, ap_param_t *scratch)
+/* an app wrote while this task holds the turn: its bytes wait in the driver
+   (OBD_CLIENT_TURN_WAIT_MS at most), so the park ends before they go out
+   and the chip goes home: the app finds it at its prompt on the car's bus,
+   as it finds it behind a row. Nothing else is cleaned for it: its own ATZ
+   or ATD does that (Ali's rule, GitHub issue #1078, 2026-11-25) */
+static void park_hand_over(void)
+{
+    int64_t t0 = esp_timer_get_time();
+    uint32_t ms;
+
+    park_end(false, "an app");
+    ap_bus_leave(NULL);
+    s_backoff_until_us = esp_timer_get_time() + AP_PARK_BACKOFF_US;
+    ms = (uint32_t)((esp_timer_get_time() - t0) / 1000);
+    s_stats.handovers++;
+    s_stats.handover_ms = (ms > s_stats.handover_ms) ? ms
+                                                     : s_stats.handover_ms;
+}
+
+bool ap_park_listen(uint32_t ticks, ap_param_t *scratch, bool turn)
 {
     if (!s_active)
     {
@@ -401,6 +425,15 @@ bool ap_park_listen(uint32_t ticks, ap_param_t *scratch)
         if (ulTaskNotifyTake(pdTRUE, 0) > 0)
         {
             return true; /* a job wants the chip, or the tables changed */
+        }
+
+        if (ap_park_app_waits(turn, ap_be()->client_idle_ms != NULL,
+                              (ap_be()->client_idle_ms != NULL)
+                                  ? ap_be()->client_idle_ms()
+                                  : UINT32_MAX))
+        {
+            park_hand_over();
+            return false;
         }
 
         obd_chunk_t c;
@@ -429,8 +462,9 @@ bool ap_park_listen(uint32_t ticks, ap_param_t *scratch)
             continue;
         }
 
-        /* the monitor ended. An app's byte: the poller ends the park (it
-           sees the app at its next look). The chip by itself (BUFFER
+        /* the monitor ended. An app's byte (no turn held, or the app's wait
+           ran out): the poller ends the park (it sees the app at its next
+           look). The chip by itself (BUFFER
            FULL): once more, at most once a second */
         if (ap_be()->client_idle_ms != NULL &&
             ap_sched_client_hold(ap_be()->client_idle_ms()))
@@ -482,6 +516,8 @@ void ap_park_status_json(cJSON *stats)
     cJSON_AddNumberToObject(p, "fed", s_stats.fed);
     cJSON_AddNumberToObject(p, "published", s_stats.published);
     cJSON_AddNumberToObject(p, "restarts", s_stats.restarts);
+    cJSON_AddNumberToObject(p, "handovers", s_stats.handovers);
+    cJSON_AddNumberToObject(p, "handover_ms", s_stats.handover_ms);
     /* a quiet bus or a monitor gone quiet: seconds since the last line
        (car 2026-11-24: single-wire falls silent as the car settles) */
     cJSON_AddNumberToObject(p, "line_age_s",

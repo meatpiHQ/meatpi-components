@@ -199,10 +199,30 @@ static void test_park_due(void)
     TEST_ASSERT_TRUE(ap_park_due(&seen, unlocked, 1, 45000, t + 46000002));
 }
 
+/* 2026-11-26, after GitHub issue #1078: an app that writes while the park
+   holds the chip's turn waits in the driver, and the park ends for it */
+static void test_park_app_waits(void)
+{
+    /* the app wrote a moment ago, or its monitor runs (0): hand over */
+    TEST_ASSERT_TRUE(ap_park_app_waits(true, true, 5));
+    TEST_ASSERT_TRUE(ap_park_app_waits(true, true, 0));
+    TEST_ASSERT_TRUE(ap_park_app_waits(true, true, AP_CLIENT_YIELD_MS - 1));
+
+    /* no app inside its hold: listen on */
+    TEST_ASSERT_FALSE(ap_park_app_waits(true, true, AP_CLIENT_YIELD_MS));
+    TEST_ASSERT_FALSE(ap_park_app_waits(true, true, UINT32_MAX));
+
+    /* no turn: the app's byte is on the wire, the monitor ends by itself;
+       no client clock: no app to wait for */
+    TEST_ASSERT_FALSE(ap_park_app_waits(false, true, 5));
+    TEST_ASSERT_FALSE(ap_park_app_waits(true, false, 5));
+}
+
 void run_park_tests(void)
 {
     RUN_TEST(test_park_may);
     RUN_TEST(test_park_where_and_which_filter);
     RUN_TEST(test_park_lines);
     RUN_TEST(test_park_due);
+    RUN_TEST(test_park_app_waits);
 }

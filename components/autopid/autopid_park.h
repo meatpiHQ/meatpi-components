@@ -120,6 +120,13 @@ typedef struct
 bool ap_park_due(ap_park_seen_t *seen, const uint8_t *data, size_t len,
                  uint32_t period_ms, int64_t now_us);
 
+/** End the park for an app now (2026-11-26, after GitHub issue #1078)?
+ *  True when the poller holds the chip's turn (@p turn) and an app wrote
+ *  inside its hold (@p idle_ms from the transport's client clock, which
+ *  @p has_clock says exists; 0 while the app's monitor runs): its bytes wait
+ *  for the turn, so the park ends and goes home before they go out. */
+bool ap_park_app_waits(bool turn, bool has_clock, uint32_t idle_ms);
+
 /* ---- the chip half (autopid_park.c) ----------------------------------------- */
 #ifndef AUTOPID_HOST_TEST
 #include "cJSON.h"
@@ -138,9 +145,15 @@ bool ap_park_update(ap_park_in_t *in);
 /** Poller task, in place of its idle wait while parked: listen for up to
  *  @p ticks, back early when the task is notified (a job wants the chip).
  *  @p scratch: the poller's parameter copy buffer (AP_PARAMS_PER entries),
- *  free while it waits. @return false = the monitor ended (an app's byte,
- *  the chip): the next ap_park_update() ends the park. */
-bool ap_park_listen(uint32_t ticks, ap_param_t *scratch);
+ *  free while it waits. @p turn: the task holds the chip's turn
+ *  (ap_transport_t.turn_begin), so an app's bytes wait in the driver. Then
+ *  an app that writes ends the park here (2026-11-26, after GitHub issue
+ *  #1078): the monitor stopped, `ATCAF1`, the chip home on the car's bus,
+ *  and its first command reaches the prompt once the turn is given back.
+ *  Without the turn an app's byte stops the monitor itself and is lost.
+ *  @return false = the park ended (that app) or the monitor ended (an app
+ *  without the turn, the chip): the next ap_park_update() ends the park. */
+bool ap_park_listen(uint32_t ticks, ap_param_t *scratch, bool turn);
 
 /** Parked right now? */
 bool ap_park_active(void);

@@ -108,9 +108,7 @@ static bool s_bus_out;
    voltage pause kept the baseline from going back: owed to a filter that
    listens through the pause (2026-11-22), before its window */
 static bool s_base_owed;
-/* the chip parked on a second bus (autopid_park.h, opt-in): it listens there
-   in place of this task's idle waits */
-static bool s_parked;
+static bool s_parked; /* the chip listens on a second bus (autopid_park.h) */
 
 /* the chip's baseline back after somebody else had it, now when this task
    is about to use the chip, else owed */
@@ -139,11 +137,9 @@ static void turn_off(void)
     }
 }
 
-/* nothing to do for @p ticks: the idle wait, or, parked, the listening (the
-   chip is in its monitor: not idle for sleep_manager or a job). Idle, the
-   turn goes back first. Parked, it stays this task's (2026-11-26, after
-   GitHub issue #1078): an app's first bytes wait in the driver, and the
-   park ends and takes the chip home before they go out (ap_park_listen) */
+/* nothing to do for @p ticks: the idle wait, the turn given back first; or,
+   parked, the listening, the turn kept (2026-11-26, #1078): an app's first
+   bytes wait while the park ends and goes home (ap_park_listen) */
 static void poller_idle(TickType_t ticks)
 {
     if (s_parked)
@@ -344,12 +340,9 @@ static void poller_task(void *arg)
 
             bool parked = ap_park_update(&pin);
 
-            if (s_parked && !parked)
-            {
-                /* the chip is left on that bus: home as after a row of it */
-                s_bus_out = (ap_bus_now() != AP_BUS_OBD);
-            }
-
+            /* left on that bus (not after a hand-over): home as after a row */
+            s_bus_out = (s_parked && !parked) ? (ap_bus_now() != AP_BUS_OBD)
+                                              : s_bus_out;
             s_parked = parked;
         }
 

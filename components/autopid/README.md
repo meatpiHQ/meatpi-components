@@ -1887,8 +1887,10 @@ group, and its HS groups behind `{"any": [{"param": "PWR_MODE", "op":
 is off and plugged in: nothing goes on HS, and the chip listens on
 single-wire.
 
-Memory: the tables gain `gates` (8 x 144 B = 1,152 B) in each of their
-four PSRAM copies, the scheduler 8 x 24 B. No task, no heap.
+Memory (measured 2026-11-26, the WiCAN Pro image against the same build
+without it): +4,808 B PSRAM (the tables' `gates`, 8 x 144 B in each of
+their four copies, and the scheduler's 8 x 24 B), internal RAM unchanged,
++2,900 B of image. No task, no heap.
 
 ## Filters (ATMA windows)
 

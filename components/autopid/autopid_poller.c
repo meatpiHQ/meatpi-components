@@ -123,8 +123,7 @@ static void poller_base_back(bool now)
     s_base_owed = !now;
 }
 
-/* This pass has the chip's turn (ap_transport_t.turn_begin, 2026-11-25): an
-   app's bytes wait until it is given back. Poller-task only. */
+/* This pass has the chip's turn (ap_transport_t.turn_begin, 2026-11-25) */
 static bool s_turn;
 
 /** The turn back, before the poller waits for anything and when a pass is
@@ -139,8 +138,7 @@ static void turn_off(void)
 }
 
 /* nothing to do for @p ticks: the idle wait, the turn given back first; or,
-   parked, the listening, the turn kept (2026-11-25, #1078): an app's first
-   bytes wait while the park ends and goes home (ap_park_listen) */
+   parked, the listening, the turn kept (2026-11-25, #1078: ap_park_listen) */
 static void poller_idle(TickType_t ticks)
 {
     if (s_parked)
@@ -316,20 +314,21 @@ static void poller_task(void *arg)
             }
         }
 
+        /* the groups' `when` (autopid_gate.h): off = a gate shut, no chip row */
+        bool quiet = false;
+        bool gated_off = ap_gate_poll(&quiet) && quiet;
+
         if (ap_park_on() || s_parked)
         {
-            /* the chip parked on a second bus in the voltage pause
-               (autopid_park.h): before the way home below */
-            ap_park_in_t pin = {
+            ap_park_in_t pin = { /* the chip parked on a second bus */
                 .enabled = ap_core_enabled(), .client = s_paused_client,
-                .paused_voltage = s_paused_voltage,
+                .paused_voltage = s_paused_voltage, .quiet = quiet,
                 .pause_all = ap_settings_pause_all(),
                 .busy = s_scan_pause || s_paused_diag || s_paused_chip_fw,
-                .sleeping = (dev_status_manager_get() &
-                             DEV_STATUS_BIT_SLEEP) != 0,
+                .sleeping = (dev_status_manager_get() & DEV_STATUS_BIT_SLEEP) != 0,
                 .waiters = ap_be()->waiters != NULL && ap_be()->waiters() > 0,
             };
-            if (!s_parked && s_base_owed && s_paused_voltage &&
+            if (!s_parked && s_base_owed && (s_paused_voltage || quiet) &&
                 !pin.client && !pin.busy)
             {
                 poller_base_back(true); /* an app's ATS0 etc.: baseline */
@@ -367,7 +366,7 @@ static void poller_task(void *arg)
          * without enabled; TASK_dtc.md §5). Voltage pause gates it: a
          * weak battery is no time for bus traffic; the client pause too. */
         if (!s_paused_voltage && !s_scan_pause && !s_paused_client &&
-            !s_paused_diag && !s_paused_chip_fw)
+            !s_paused_diag && !s_paused_chip_fw && !gated_off)
         {
             ap_dtc_periodic_check();
         }
@@ -509,7 +508,7 @@ static void poller_task(void *arg)
             ap_hs_tables_new();
         }
 
-        if (chip_i < 0)
+        if (chip_i < 0 && !gated_off)
         {
             /* the chip has no row to poll (empty tables, or a table of
                passive rows only): first contact's probe stands in for the
@@ -531,7 +530,8 @@ static void poller_task(void *arg)
             int64_t wait_us = due - now;
             TickType_t ticks = pdMS_TO_TICKS((wait_us / 1000) + 1);
 
-            if (chip_ok && ap_runner_kline_keep_due((uint32_t)(wait_us / 1000)))
+            if (chip_ok && !quiet &&
+                ap_runner_kline_keep_due((uint32_t)(wait_us / 1000)))
             {
                 /* a K-line session ends by itself when nothing is asked for
                    five seconds: one short request in time (a busy window,

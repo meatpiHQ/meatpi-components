@@ -32,6 +32,7 @@
 #include <stdint.h>
 
 #include "esp_err.h"
+#include "autopid_gate.h" /* a group's `when` (2026-11-26) */
 
 #ifdef __cplusplus
 extern "C" {
@@ -170,6 +171,7 @@ typedef struct
 {
     char     name[AP_NAME_LEN];
     bool     enabled_default;
+    uint8_t  gate;      /* its `when`: gates[gate - 1]; 0 = none        */
     uint32_t period_ms;
 } ap_group_t;
 
@@ -180,6 +182,7 @@ typedef struct
     ap_pid_t    pids[AP_MAX_PIDS];
     ap_filter_t filters[AP_MAX_FILTERS];
     ap_param_t  params[AP_MAX_PARAMS];
+    ap_gate_t   gates[AP_MAX_GATES]; /* the groups' `when`s (2026-11-26) */
     uint16_t    n_groups;
     uint16_t    n_pids;
     uint16_t    n_filters;
@@ -200,11 +203,10 @@ typedef struct
 typedef struct
 {
     ap_sched_slot_t slots[AP_MAX_PIDS + AP_MAX_FILTERS];
-    /* runtime (EPHEMERAL) group state: autopid_group_set() */
-    bool    group_enabled[AP_MAX_GROUPS];
+    bool    group_enabled[AP_MAX_GROUPS];  /* EPHEMERAL: autopid_group_set() */
     int32_t group_period_override[AP_MAX_GROUPS]; /* <0 = none             */
-    /* per-type enables from settings knobs */
-    bool    type_enabled[3];
+    bool    type_enabled[3];          /* per-type enables from settings */
+    ap_gate_run_t gate[AP_MAX_GATES]; /* the gates now: shut at a reset */
     /* the type's init carries a word the OBD chip stores (autopid_bus.h):
        its rows on the car's protocol are not asked while it does */
     bool    type_held[3];
@@ -522,13 +524,11 @@ cJSON *ap_std_scan_status_json(void);       /* {status,found,error,ts}   */
 const char *ap_std_prelude(void);           /* ATS1;ATH0;ATST96;ATTP<p>.. */
 cJSON *ap_std_table_json(void);             /* the full SAE table for UI */
 const char *autopid_std_scan_path(void);    /* /data/autopid/std_scan.json */
-/* the job's profile probe: ap_scan_probe_t and its API sit after the
-   autopid_vehicle.h include at the end of this header (they use its sizes) */
+/* the job's profile probe (ap_scan_probe_t): at the end, it uses autopid_vehicle.h */
 /* one table row -> a config row: ap_std_entry_to_json(), autopid_dialect.h */
 
 /* runner-side identity hooks: see autopid_vehicle.h (included below) */
 #endif
-
 
 /* ---- pure: standard-PID helpers (autopid_std.c, host-tested) -------------
  * ap_std_expression maps a legacy table row (bit_start counts within the

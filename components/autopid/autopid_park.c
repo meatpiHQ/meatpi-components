@@ -309,7 +309,8 @@ bool ap_park_update(ap_park_in_t *in)
         /* an app ends the monitor with its byte: named as the app, not
            as the monitor it ended (car 2026-11-24, A9) */
         const char *why = !in->on ? "switched off"
-                        : !in->paused_voltage ? "the pause lifted"
+                        : !in->paused_voltage && !in->quiet
+                            ? "the pause lifted, or a group opened"
                         : in->client ? "an app"
                         : in->busy ? "a job or a tool"
                         : in->waiters ? "a task waits for the chip"
@@ -319,7 +320,7 @@ bool ap_park_update(ap_park_in_t *in)
 
         park_end(in->client, why);
 
-        if (in->paused_voltage)
+        if (in->paused_voltage || in->quiet)
         {
             s_backoff_until_us = now + AP_PARK_BACKOFF_US;
         }

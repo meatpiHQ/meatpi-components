@@ -155,6 +155,22 @@ void ap_init_sanitize(char *str)
     }
 }
 
+/* a parameter's pool index by name, for a group's `when` (ap_gate_find_fn) */
+static int param_find(const void *ctx, const char *name)
+{
+    const ap_config_t *cfg = (const ap_config_t *)ctx;
+
+    for (int i = 0; i < cfg->n_params; i++)
+    {
+        if (strcmp(cfg->params[i].name, name) == 0)
+        {
+            return i;
+        }
+    }
+
+    return -1;
+}
+
 static int find_group(const ap_config_t *cfg, const char *name)
 {
     for (int g = 0; g < cfg->n_groups; g++)
@@ -567,6 +583,43 @@ esp_err_t ap_config_parse(const char *json, ap_config_t *cfg, char *err,
                 goto out;
             }
         }
+    }
+
+    /* ---- the groups' `when` (autopid_gate.h, 2026-11-26): after the rows,
+       whose parameters a test names; the JSON's groups are cfg's first ones */
+    int gi = 0;
+    uint8_t n_gates = 0;
+
+    cJSON_ArrayForEach(item, cJSON_GetObjectItemCaseSensitive(root, "groups"))
+    {
+        const cJSON *when = cJSON_GetObjectItemCaseSensitive(item, "when");
+        char gerr[96];
+
+        if (when != NULL && !cJSON_IsNull(when))
+        {
+            if (n_gates >= AP_MAX_GATES)
+            {
+                cfg_err(err, err_len, "more than %s%d groups with a when", "",
+                        AP_MAX_GATES);
+                goto out;
+            }
+
+            if (ap_gate_parse(when, param_find, cfg, &cfg->gates[n_gates],
+                              gerr, sizeof(gerr)) != ESP_OK)
+            {
+                if (err != NULL && err_len > 0)
+                {
+                    snprintf(err, err_len, "group %s: %s",
+                             cfg->groups[gi].name, gerr);
+                }
+
+                goto out;
+            }
+
+            cfg->groups[gi].gate = ++n_gates;
+        }
+
+        gi++;
     }
 
     rc = ESP_OK;

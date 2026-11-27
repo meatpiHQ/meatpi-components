@@ -60,6 +60,8 @@ typedef struct
     bool enabled;       /* Automate on                                      */
     bool paused_voltage;/* the voltage pause: the chip's rows are off       */
     bool pause_all;     /* pause_mode "all": nothing listens in the pause   */
+    bool quiet;         /* no row for the chip on the car's bus (a group's
+                           `when` shut it, groups off: autopid_gate.h)      */
     bool busy;          /* a scan or test, a diagnostic tool, a chip update:
                            the chip is somebody else's                      */
     bool client;        /* an app on a bridge drives the chip: its bytes are

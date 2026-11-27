@@ -38,8 +38,11 @@ bool ap_park_may(const ap_park_in_t *in)
 {
     /* the voltage pause is the time: the chip's rows are off the car's bus
        anyway, and the filters of other buses listen through it (unless
-       pause_mode "all" stops them) */
-    return in->on && in->enabled && in->paused_voltage && !in->pause_all &&
+       pause_mode "all" stops them). So is a chip with no row to ask there
+       (2026-11-26: the groups' gates shut, autopid_gate.h) */
+    bool idle = in->paused_voltage ? !in->pause_all : in->quiet;
+
+    return in->on && in->enabled && idle &&
            !in->busy && !in->client && !in->sleeping && !in->waiters &&
            !in->backoff &&
            in->key != 0;

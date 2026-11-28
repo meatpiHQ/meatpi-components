@@ -157,6 +157,24 @@ bool ap_park_update(ap_park_in_t *in);
  *  without the turn, the chip): the next ap_park_update() ends the park. */
 bool ap_park_listen(uint32_t ticks, ap_param_t *scratch, bool turn);
 
+/** What a job's listen heard (2026-11-28, can.send's `listen_ms`). */
+typedef struct
+{
+    uint32_t    lines;      /* monitor lines read                           */
+    uint32_t    fed;        /* lines that carried a filter's id             */
+    uint32_t    published;  /* parameters published from them               */
+    const char *why;        /* NULL = it listened; else why it did not      */
+} ap_park_heard_t;
+
+/** A chip job's listen (can.send's `listen_ms`): with the job held, the
+ *  chip monitors @p bus (ms, sw or ch) for @p ms in one ATMA, as the park
+ *  does, and every line feeds the filters of that bus; then the monitor
+ *  stops and the job goes on. A command whose answer is a broadcast sent
+ *  once (a lock's state) is heard: the park only comes back after the job.
+ *  Not the poller's task: the job's caller. @return false = it did not
+ *  listen (@p out->why: no enabled filter on that bus, the chip). */
+bool ap_park_job_listen(uint8_t bus, uint32_t ms, ap_park_heard_t *out);
+
 /** Parked right now? */
 bool ap_park_active(void);
 

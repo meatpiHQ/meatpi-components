@@ -112,6 +112,10 @@ static uint8_t s_q_store[AP_PARK_Q_LEN * sizeof(obd_chunk_t)]
 static ap_park_lines_t s_lines EXT_RAM_BSS_ATTR;
 static ap_park_seen_t s_seen[AP_MAX_FILTERS] EXT_RAM_BSS_ATTR;
 
+/* a job's listen (can.send's listen_ms): its few parameters at a time */
+#define AP_PARK_JOB_PRM     8
+static ap_param_t s_job_prm[AP_PARK_JOB_PRM] EXT_RAM_BSS_ATTR;
+
 void ap_park_apply_settings(const cJSON *settings)
 {
     const cJSON *on = cJSON_GetObjectItemCaseSensitive(settings,
@@ -170,7 +174,9 @@ static bool park_drain(int64_t us)
     return false;
 }
 
-static void park_end(bool client, const char *why)
+/* the monitor stopped (unless @p client's byte did that), the chip let go
+   and its CAN formatting back: the end of a park and of a job's listen */
+static void park_close(bool client)
 {
     if (!s_prompt)
     {
@@ -210,6 +216,11 @@ static void park_end(bool client, const char *why)
     }
 
     ap_runner_reset(); /* the chip moved under the PID runner */
+}
+
+static void park_end(bool client, const char *why)
+{
+    park_close(client);
     s_active = false;
     s_stats.last_end = why;
     ESP_LOGI(TAG, "park: off %s (%s); %lu lines, %lu fed",
@@ -217,7 +228,8 @@ static void park_end(bool client, const char *why)
              (unsigned long)s_stats.lines, (unsigned long)s_stats.fed);
 }
 
-static bool park_start(uint16_t key)
+/* the chip on @p key's bus in one ATMA, its lines on s_q */
+static bool park_open(uint16_t key)
 {
     char resp[64];
 
@@ -279,9 +291,19 @@ static bool park_start(uint16_t key)
     }
 
     ap_park_lines_init(&s_lines);
-    memset(s_seen, 0, sizeof(s_seen));
     s_key = key;
     s_prompt = false;
+    return true;
+}
+
+static bool park_start(uint16_t key)
+{
+    if (!park_open(key))
+    {
+        return false;
+    }
+
+    memset(s_seen, 0, sizeof(s_seen));
     s_dead = false;
     s_active = true;
     s_stats.sessions++;
@@ -337,9 +359,11 @@ bool ap_park_update(ap_park_in_t *in)
     return s_active;
 }
 
-/* one monitor line: every filter whose id it carries; @p scratch holds a
-   filter's parameters (the poller's copy buffer, AP_PARAMS_PER) */
-static void park_line(const char *line, size_t len, ap_param_t *scratch)
+/* one monitor line: every filter whose id it carries; @p scratch holds @p cap
+   of a filter's parameters at a time (the poller's copy buffer holds them
+   all; a job's listen has a small one, 2026-11-28) */
+static void park_line(const char *line, size_t len, ap_param_t *scratch,
+                      uint16_t cap)
 {
     const ap_config_t *cfg = ap_core_config();
     uint8_t payload[AP_PAYLOAD_MAX];
@@ -354,7 +378,7 @@ static void park_line(const char *line, size_t len, ap_param_t *scratch)
     while (true)
     {
         ap_filter_t flt;
-        uint16_t n = 0;
+        uint16_t total = 0;
 
         ap_core_lock();
 
@@ -368,10 +392,8 @@ static void park_line(const char *line, size_t len, ap_param_t *scratch)
         if (due)
         {
             flt = cfg->filters[f];
-            n = (flt.param_count > AP_PARAMS_PER) ? AP_PARAMS_PER
-                                                  : flt.param_count;
-            memcpy(scratch, &cfg->params[flt.param_start],
-                   sizeof(ap_param_t) * n);
+            total = (flt.param_count > AP_PARAMS_PER) ? AP_PARAMS_PER
+                                                      : flt.param_count;
         }
 
         ap_core_unlock();
@@ -386,15 +408,34 @@ static void park_line(const char *line, size_t len, ap_param_t *scratch)
 
         int64_t now = esp_timer_get_time();
 
-        for (uint16_t i = 0; i < n; i++)
+        for (uint16_t base = 0; base < total; base += cap)
         {
-            if (scratch[i].enabled &&
-                ap_flt_mux_fits(scratch[i].mux_expr, scratch[i].mux_val,
-                                payload, plen, (double)volts) &&
-                ap_flt_publish(&flt, i, &scratch[i], payload, plen,
-                               (double)volts, now))
+            uint16_t n = (total - base > cap) ? cap : (uint16_t)(total - base);
+            bool same;
+
+            ap_core_lock(); /* the tables may have changed meanwhile */
+            same = cfg->filters[f].frame_id == flt.frame_id &&
+                   cfg->filters[f].param_start == flt.param_start &&
+                   cfg->filters[f].param_count == flt.param_count;
+
+            if (same)
             {
-                s_stats.published++;
+                memcpy(scratch, &cfg->params[flt.param_start + base],
+                       sizeof(ap_param_t) * n);
+            }
+
+            ap_core_unlock();
+
+            for (uint16_t i = 0; same && i < n; i++)
+            {
+                if (scratch[i].enabled &&
+                    ap_flt_mux_fits(scratch[i].mux_expr, scratch[i].mux_val,
+                                    payload, plen, (double)volts) &&
+                    ap_flt_publish(&flt, base + i, &scratch[i], payload, plen,
+                                   (double)volts, now))
+                {
+                    s_stats.published++;
+                }
             }
         }
     }
@@ -463,7 +504,7 @@ bool ap_park_listen(uint32_t ticks, ap_param_t *scratch, bool turn)
                 }
 
                 off += used;
-                park_line(s_lines.line, s_lines.n, scratch);
+                park_line(s_lines.line, s_lines.n, scratch, AP_PARAMS_PER);
             }
         }
 
@@ -496,6 +537,68 @@ bool ap_park_listen(uint32_t ticks, ap_param_t *scratch, bool turn)
         (void)ap_be()->send((const uint8_t *)"ATMA\r", 5);
     }
 
+    return true;
+}
+
+bool ap_park_job_listen(uint8_t bus, uint32_t ms, ap_park_heard_t *out)
+{
+    uint32_t lines = s_stats.lines;
+    uint32_t fed = s_stats.fed;
+    uint32_t published = s_stats.published;
+    uint16_t key;
+
+    memset(out, 0, sizeof(*out));
+    ap_core_lock();
+    key = ap_park_bus_key(ap_core_config(), ap_core_sched(), bus);
+    ap_core_unlock();
+
+    if (key == 0)
+    {
+        out->why = "no enabled filter on that bus";
+        return false;
+    }
+
+    if (s_active || !park_open(key))
+    {
+        out->why = "the chip did not start the monitor";
+        return false;
+    }
+
+    int64_t end = esp_timer_get_time() + (int64_t)ms * 1000;
+
+    while (esp_timer_get_time() < end && !s_prompt)
+    {
+        obd_chunk_t c;
+
+        if (xQueueReceive(s_q, &c, AP_PARK_SLICE) != pdTRUE)
+        {
+            continue;
+        }
+
+        size_t off = 0;
+
+        while (off < c.len)
+        {
+            size_t used = 0;
+
+            if (!ap_park_lines_feed(&s_lines, c.data + off, c.len - off,
+                                    &used, &s_prompt))
+            {
+                break;
+            }
+
+            off += used;
+            park_line(s_lines.line, s_lines.n, s_job_prm, AP_PARK_JOB_PRM);
+        }
+    }
+
+    park_close(false);
+    out->lines = s_stats.lines - lines;
+    out->fed = s_stats.fed - fed;
+    out->published = s_stats.published - published;
+    ESP_LOGI(TAG, "can.send: listened %lu ms on %s; %lu lines, %lu fed",
+             (unsigned long)ms, ap_bus_label(AP_BUS_OF(key)),
+             (unsigned long)out->lines, (unsigned long)out->fed);
     return true;
 }
 

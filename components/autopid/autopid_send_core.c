@@ -230,7 +230,7 @@ static const char *const FRAME_KEYS[] =
 
 static const char *const REQ_KEYS[] =
 {
-    "bus", "bus_kbps", "frames",
+    "bus", "bus_kbps", "frames", "listen_ms",
 };
 
 static bool key_in(const char *key, const char *const *keys, size_t n)
@@ -398,6 +398,21 @@ bool ap_send_parse(const cJSON *body, ap_send_req_t *out, char *err,
         }
     }
 
+    /* 2026-11-28: a command's answer that is a broadcast (a lock's state) */
+    const cJSON *lis = cJSON_GetObjectItemCaseSensitive(body, "listen_ms");
+
+    if (lis != NULL && !(cJSON_IsNumber(lis) && lis->valuedouble == 0))
+    {
+        if (ROW_BUS[where] == AP_BUS_OBD || !cJSON_IsNumber(lis) ||
+            lis->valuedouble < 0 || lis->valuedouble > AP_SEND_LISTEN_MAX_MS)
+        {
+            return fail(err, err_len, "listen_ms needs bus ms, sw or ch, and "
+                        "0 to %d", AP_SEND_LISTEN_MAX_MS);
+        }
+
+        out->listen_ms = (uint16_t)lis->valuedouble;
+    }
+
     if (frames != NULL && single)
     {
         return fail(err, err_len, "give id and data, or frames, not both");
@@ -416,8 +431,9 @@ bool ap_send_parse(const cJSON *body, ap_send_req_t *out, char *err,
     {
         return fail(err, err_len, "unknown key \"%s\" (%s)", bad,
                     (frames != NULL)
-                        ? "bus, bus_kbps, frames"
-                        : "bus, bus_kbps, id, ext, data, wake, gap_ms");
+                        ? "bus, bus_kbps, frames, listen_ms"
+                        : "bus, bus_kbps, listen_ms, id, ext, data, wake, "
+                          "gap_ms");
     }
 
     if (frames == NULL)

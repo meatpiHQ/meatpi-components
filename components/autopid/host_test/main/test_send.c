@@ -201,8 +201,8 @@ void test_send_parse_refusals(void)
        frames, an at_ms or a repeat in a frame, each sent as if not there */
     TEST_ASSERT_FALSE(parse("{\"bus\":\"ms\",\"id\":\"7DF\",\"data\":\"01\","
                             "\"repeat\":3}"));
-    TEST_ASSERT_EQUAL_STRING("unknown key \"repeat\" (bus, bus_kbps, id, ext, "
-                             "data, wake, gap_ms)", s_err);
+    TEST_ASSERT_EQUAL_STRING("unknown key \"repeat\" (bus, bus_kbps, "
+                             "listen_ms, id, ext, data, wake, gap_ms)", s_err);
     TEST_ASSERT_FALSE(parse("{\"bus\":\"ms\",\"ID\":\"7DF\",\"data\":\"01\"}"));
     TEST_ASSERT_NOT_NULL(strstr(s_err, "unknown key \"ID\""));
     TEST_ASSERT_FALSE(parse("{\"bus\":\"sw\",\"gap_ms\":300,"
@@ -210,8 +210,8 @@ void test_send_parse_refusals(void)
     TEST_ASSERT_EQUAL_STRING("gap_ms is a key of each frame in frames", s_err);
     TEST_ASSERT_FALSE(parse("{\"bus\":\"sw\",\"note\":\"x\","
                             "\"frames\":[{\"id\":\"100\",\"data\":\"00\"}]}"));
-    TEST_ASSERT_EQUAL_STRING("unknown key \"note\" (bus, bus_kbps, frames)",
-                             s_err);
+    TEST_ASSERT_EQUAL_STRING("unknown key \"note\" (bus, bus_kbps, frames, "
+                             "listen_ms)", s_err);
     TEST_ASSERT_FALSE(parse("{\"bus\":\"sw\",\"frames\":["
                             "{\"id\":\"100\",\"data\":\"00\"},"
                             "{\"id\":\"621\",\"data\":\"00\",\"at_ms\":300}]}"));
@@ -608,6 +608,59 @@ void test_send_reply_lines(void)
     TEST_ASSERT_NULL(ap_send_reply_next(p, small, sizeof(small)));
 }
 
+/* 2026-11-28: listen_ms, the chip listening after the last frame (a lock's
+   state is a broadcast sent once, about 100-500 ms after the command) */
+void test_send_listen_ms(void)
+{
+    /* the car's lock sequence as one request, with its listen */
+    TEST_ASSERT_TRUE_MESSAGE(
+        parse("{\"bus\":\"sw\",\"listen_ms\":2000,\"frames\":["
+              "{\"id\":\"100\",\"data\":\"00\",\"wake\":true,"
+              "\"gap_ms\":300},"
+              "{\"id\":\"1024E097\",\"data\":\"0001FF\"}]}"),
+        s_err);
+    TEST_ASSERT_EQUAL(2000, s_req.listen_ms);
+    TEST_ASSERT_EQUAL(2, s_req.n);
+
+    /* the single-frame form, ms and ch, the bounds; 0 = none */
+    TEST_ASSERT_TRUE(parse("{\"bus\":\"ms\",\"id\":\"7DF\",\"data\":\"01\","
+                           "\"listen_ms\":5000}"));
+    TEST_ASSERT_EQUAL(5000, s_req.listen_ms);
+    TEST_ASSERT_TRUE(parse("{\"bus\":\"ch\",\"id\":\"7DF\",\"data\":\"01\","
+                           "\"listen_ms\":1}"));
+    TEST_ASSERT_EQUAL(1, s_req.listen_ms);
+    TEST_ASSERT_TRUE(parse("{\"bus\":\"sw\",\"id\":\"100\",\"data\":\"00\"}"));
+    TEST_ASSERT_EQUAL(0, s_req.listen_ms);
+
+    /* 0 is "none" on every bus, can and obd too */
+    TEST_ASSERT_TRUE(parse("{\"bus\":\"can\",\"id\":\"7DF\",\"data\":\"01\","
+                           "\"listen_ms\":0}"));
+    TEST_ASSERT_EQUAL(0, s_req.listen_ms);
+
+    /* out of range, not a number, a bus the park does not listen on */
+    const char *refused[] =
+    {
+        "{\"bus\":\"sw\",\"id\":\"100\",\"data\":\"00\",\"listen_ms\":5001}",
+        "{\"bus\":\"sw\",\"id\":\"100\",\"data\":\"00\",\"listen_ms\":-1}",
+        "{\"bus\":\"sw\",\"id\":\"100\",\"data\":\"00\",\"listen_ms\":\"2000\"}",
+        "{\"bus\":\"can\",\"id\":\"7DF\",\"data\":\"01\",\"listen_ms\":500}",
+        "{\"bus\":\"obd\",\"id\":\"7DF\",\"data\":\"01\",\"listen_ms\":500}",
+    };
+
+    for (size_t i = 0; i < sizeof(refused) / sizeof(refused[0]); i++)
+    {
+        TEST_ASSERT_FALSE_MESSAGE(parse(refused[i]), refused[i]);
+        TEST_ASSERT_EQUAL_STRING("listen_ms needs bus ms, sw or ch, and 0 to "
+                                 "5000", s_err);
+    }
+
+    /* a key of the request, not of a frame */
+    TEST_ASSERT_FALSE(parse("{\"bus\":\"sw\",\"frames\":["
+                            "{\"id\":\"100\",\"data\":\"00\","
+                            "\"listen_ms\":500}]}"));
+    TEST_ASSERT_NOT_NULL(strstr(s_err, "frame 1: unknown key \"listen_ms\""));
+}
+
 void run_send_tests(void)
 {
     RUN_TEST(test_send_hex);
@@ -619,4 +672,5 @@ void run_send_tests(void)
     RUN_TEST(test_send_words_are_ram_and_undone);
     RUN_TEST(test_send_what_the_chip_said);
     RUN_TEST(test_send_reply_lines);
+    RUN_TEST(test_send_listen_ms);
 }

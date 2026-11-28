@@ -53,6 +53,7 @@
 
 #include "autopid.h"
 #include "autopid_bus.h"
+#include "autopid_park.h"
 #include "autopid_private.h"
 #include "autopid_proto.h"
 #include "autopid_runner_private.h"
@@ -87,6 +88,11 @@ static char s_tr[SEND_TR_LEN] EXT_RAM_BSS_ATTR;
    build_reply() before the job is released. "" = the chip said nothing to
    that frame or it was never sent. */
 static char s_resp[AP_SEND_FRAMES_MAX][SEND_RESP_LEN] EXT_RAM_BSS_ATTR;
+
+/* what the listen after the last frame heard (listen_ms, 2026-11-28): a
+   command whose answer is a broadcast sent once, a lock's state, reaches
+   the filters; under the chip job, read by build_reply() */
+static ap_park_heard_t s_heard EXT_RAM_BSS_ATTR;
 
 static esp_err_t refuse(esp_err_t code, char *err, size_t err_len,
                         const char *msg)
@@ -324,6 +330,17 @@ static void send_chip(const ap_send_req_t *req, char proto, send_out_t *out,
         ap_send_reply_join(resp, out[i].reply, sizeof(out[i].reply));
     }
 
+    memset(&s_heard, 0, sizeof(s_heard));
+
+    if (req->listen_ms > 0 && stop)
+    {
+        s_heard.why = "a frame was not sent";
+    }
+    else if (req->listen_ms > 0)
+    {
+        (void)ap_park_job_listen(AP_BUS_OF(at_key), req->listen_ms, &s_heard);
+    }
+
     /* home, with what the send set put back: the baseline prelude carries
        the undo of every word (ap_chain_restore), and the slots go */
     if (precan)
@@ -477,6 +494,21 @@ static cJSON *build_reply(const ap_send_req_t *req, const send_out_t *out,
                                           ? "can_controller" : "obd_chip");
     cJSON_AddNumberToObject(o, "sent", sent);
     cJSON_AddNumberToObject(o, "elapsed_ms", (double)elapsed_us / 1000.0);
+
+    if (transcript != NULL && req->listen_ms > 0)
+    {
+        cJSON *lo = cJSON_AddObjectToObject(o, "listen");
+
+        cJSON_AddNumberToObject(lo, "ms", req->listen_ms);
+        cJSON_AddNumberToObject(lo, "lines", s_heard.lines);
+        cJSON_AddNumberToObject(lo, "fed", s_heard.fed);
+        cJSON_AddNumberToObject(lo, "published", s_heard.published);
+
+        if (s_heard.why != NULL)
+        {
+            cJSON_AddStringToObject(lo, "not", s_heard.why);
+        }
+    }
 
     if (transcript != NULL)
     {

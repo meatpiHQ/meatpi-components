@@ -72,6 +72,7 @@ extern "C" {
 #define AP_SEND_FRAMES_MAX    8     /* frames in one request                 */
 #define AP_SEND_GAP_MAX_MS    2000  /* from one frame to the next            */
 #define AP_SEND_TOTAL_MAX_MS  5000  /* all the gaps of a request together    */
+#define AP_SEND_LISTEN_MAX_MS 5000  /* listen_ms: after the last frame       */
 #define AP_SEND_PRECAN_MAX    7     /* data bytes of a message before CAN    */
 
 typedef enum
@@ -101,6 +102,8 @@ typedef struct
     uint8_t         n;
     bool            precan; /* `obd` on a car before CAN: the ids are three
                                header bytes (set once the car is known)     */
+    uint16_t        listen_ms; /* the chip listens on the bus this long after
+                               the last frame, for the filters (2026-11-28) */
     ap_send_frame_t f[AP_SEND_FRAMES_MAX];
 } ap_send_req_t;
 
@@ -129,7 +132,8 @@ bool ap_send_hex(const char *text, uint8_t *out, size_t cap, size_t *n);
  *   {"bus": "can"|"obd"|"ms"|"sw"|"ch", "bus_kbps"?: N,
  *    "id": "<hex>"|N, "ext"?: bool, "data": "<hex>", "wake"?: bool}
  *   or, for a sequence, "frames": [{"id","ext"?,"data","wake"?,"gap_ms"?}]
- *   in place of "id" and "data".
+ *   in place of "id" and "data"; "listen_ms"?: 0..AP_SEND_LISTEN_MAX_MS
+ *   (2026-11-28: on ms, sw or ch, the buses the park listens on).
  *
  * Everything that can be said without knowing the car is checked here.
  * @return false with a sentence in @p err: the request is refused whole,

@@ -467,6 +467,46 @@ The full WiCAN command line (same registry as UART/WebSocket; commands in
   once bonded. Bonded devices do not show up in a scan (the RPA resolves
   to the identity address): connect to that address directly.
 
+**Windows (WinRT, a desktop program)**
+
+Measured 2026-11-29 with Windows 11 and an Intel adapter against a
+WiCAN PRO on 6.0.0-beta.15, while the J2534 driver's Bluetooth transport
+was brought up (`wican-j2534-driver`, `wican_ble_open.cpp` is the
+reference client; bench `.\test.ps1 blej2534dll` in the firmware
+repository).
+
+- Pair with `DeviceInformationCustomPairing.PairAsync` and answer the
+  `ProvidePin` request with the device's `passkey`. Without the passkey
+  Windows reports only `Failed`. With `security_request` false 6 of 6
+  pairings went through; with it true 6 of 8, both misses the first try
+  after the device had restarted (the second try worked). A program for
+  users sets it false and says so, or tries twice.
+- **Windows remembers the layout it saw when the device was paired**, and
+  this device sends no Service Changed across a restart (section 2). A
+  characteristic that appears later (FFF5 / FFF6 with `j2534_server`,
+  FFF3 / FFF4 with `ble_http`) is not there for that PC until the pairing
+  is removed and made again. So: switch the feature on, then pair.
+- Read the layout with `BluetoothCacheMode.Cached`. For a paired WiCAN,
+  `GetGattServicesForUuidAsync(..., Uncached)` and the uncached lookup of
+  a characteristic that is not in the remembered layout throw 0x80070016,
+  every time; the device itself answers a discovery by UUID (shown from
+  the Pi with `gatttool --primary -u fff0`). The uncached list of all
+  services works, and does not refresh what Windows remembers.
+- Wait for `ConnectionStatus == Connected` before the first operation: on
+  a link that is still coming up the first one is answered `Unreachable`
+  or is cancelled (0x800704C7). The first exchange is worth a retry.
+- After a program has closed its objects Windows may keep the link, and
+  the service for that program, for a while: under 3 s in one state of
+  the test PC, about 20 s in another. A second program that opens in that
+  time gets `AccessDenied`; the same program opening again does not.
+  While the link stays up the device keeps its WiFi suspended
+  (`sta_ble_handover`).
+- The connection interval Windows settles on is 37.5 ms (the device asks
+  for 20 to 40): one confirmed PDU per interval makes a J2534 request and
+  its answer take about 225 ms on FFF5 / FFF6.
+  `BluetoothLEDevice.RequestPreferredConnectionParameters(ThroughputOptimized)`
+  (Windows 11) brought 15 ms and 90 ms per request.
+
 ## 7. Settings that shape this interface
 
 `/api/settings/ble_manager` (reboot-to-apply): `enabled` (default false),

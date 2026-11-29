@@ -1081,6 +1081,44 @@ Probe: `tools/webui_preview/probe_j2534_usb.mjs` (`J2534 USB PROBE PASS`,
 12 checks; it keeps a bubble open across a repaint). The transport itself:
 the firmware checkout's `tools/testbench/usb/j2534_serial_test.py`.
 
+## App tokens under the admin password (2026-11-29, GitHub issue #1106)
+
+With "Require a password" on, an app (the Home Assistant integration)
+exchanges the admin password once for a key of its own, an app token
+(`http_server_manager/README.md` "App tokens"). The page names the apps
+that hold one and can sign one out. It sits where the password is set: All
+Settings > Web server, one row "App tokens" under "Web password"
+(`appTokensFoot()`, appended to the group the way the Socket servers note
+is).
+
+- a row per app: its name, "made" and the time in the page's date form
+  (`created` before 2020 reads "made before the device's clock was set"),
+  and `Revoke` at the right edge of the row (a two-column grid: the button
+  never drops under the name, on a phone neither). Nothing else: no use
+  counter, no secret (the device has none to give)
+- no app: one quiet line, "No app holds a token."
+- what a token is, how an app gets one and that a new admin password signs
+  every app out is in the info bubble beside the label (three sentences;
+  the number of apps the device keeps comes from the list's `cap`)
+- `Revoke` is an action of its own, not part of Submit: the page's
+  confirmation ("Revoke app token", with the app's name), then `DELETE
+  /api/auth/token?name=<name>` with the name through
+  `encodeURIComponent`, a toast, and the list read again whatever the
+  answer was. A refusal is told: 403 (the browser is signed in with an app
+  token, which may revoke only itself) as "sign in with the admin
+  password", anything else as `Revoke failed:` and the device's reason; a
+  device that does not answer keeps the list as it was
+- the list is read when the group is opened and after a revoke, not on a
+  timer (an open bubble keeps its button)
+- the page makes no token: an app asks for its own
+- a device that does not answer `GET /api/auth/tokens` (the page in front
+  of a firmware without the routes) gets no row at all
+
+Probe: the firmware checkout's `tools/webui_preview/probe_app_tokens.mjs`
+(`APP TOKENS PROBE PASS`, 27 checks, in Chrome through playwright because
+the button's place is part of the claim; the mock's `appTokens`,
+`appTokenDeletes` and `appTokenRefuse`).
+
 ## The new-car bar (2026-10-26)
 
 Ali set a device up on the simulator (two standard PIDs chosen), took it to

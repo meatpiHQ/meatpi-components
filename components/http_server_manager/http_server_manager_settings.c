@@ -91,6 +91,10 @@ static esp_err_t on_apply(const cJSON *settings)
         s_password[sizeof(s_password) - 1] = '\0';
     }
 
+    /* the app tokens (2026-11-29, issue #1106): read once the password is
+       known; tokens made under another password are dropped there */
+    hsm_tokens_boot();
+
     /* the `http` console command (2026-10-31): registered once, at the
        boot apply; no `cli` switch here, the command is read-only */
     static bool s_cli_registered;

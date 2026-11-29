@@ -16,7 +16,9 @@ first-run expectation below.
 
 ## What is covered
 
-Specific API route beating the wildcard catch-all, embedded asset serving
+Specific API route beating the wildcard catch-all, the component's own
+routes present from init (the app token list, open and empty with the admin
+password off), embedded asset serving
 with `/` → `/index.html` mapping, filesystem serving through a `/prefix/*`
 asset entry, fetch-on-miss (exactly one fetch via the injected stub, second
 request served locally, destination written atomically via
@@ -26,6 +28,7 @@ request served locally, destination written atomically via
 
 ```
 PING status=200 body={"pong":true}
+TOKENS status=200 body={"auth_enabled":false,"cap":8,"tokens":[]}
 INDEX status=200 match=1
 FSFILE status=200 body=hello-from-fs
 MISS1 status=200 body=fetched-content fetches=1

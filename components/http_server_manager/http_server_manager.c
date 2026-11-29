@@ -100,25 +100,20 @@ static esp_err_t gate_reject(httpd_req_t *req)
 
 /** Admin password (2026-07-19): when enabled, EVERY request must carry
  *  it (Basic/Bearer header or wican_auth cookie). Same choke point as
- *  the network-trust gate, so new routes are covered automatically. */
+ *  the network-trust gate, so new routes are covered automatically.
+ *  Since 2026-11-29 (issue #1106) an app token passes where the password
+ *  does (http_server_manager_token.c reads the headers and judges). */
 static bool request_has_password(httpd_req_t *req)
 {
-    if (!hsm_auth_enabled())
+    int slot = -1;
+    hsm_auth_kind_t kind = hsm_request_auth(req, &slot);
+
+    if (kind == HSM_AUTH_TOKEN)
     {
-        return true;
+        hsm_tokens_used(slot);
     }
 
-    char auth[192] = "";
-    char cookie[512] = "";
-
-    /* oversized headers stay empty -> auth fails closed */
-    (void)httpd_req_get_hdr_value_str(req, "Authorization", auth,
-                                      sizeof(auth));
-    (void)httpd_req_get_hdr_value_str(req, "Cookie", cookie,
-                                      sizeof(cookie));
-    return hsm_auth_check(auth[0] != '\0' ? auth : NULL,
-                          cookie[0] != '\0' ? cookie : NULL,
-                          hsm_auth_password());
+    return kind != HSM_AUTH_NONE;
 }
 
 static esp_err_t auth_reject(httpd_req_t *req)
@@ -236,6 +231,12 @@ esp_err_t http_server_manager_init(void)
     memset(s_uris, 0, sizeof(s_uris));
     memset((void *)s_tables, 0, sizeof(s_tables));
     s_inited = true;
+
+    /* the component's own routes: the app tokens (2026-11-29, issue #1106) */
+    if (hsm_tokens_register_routes() != ESP_OK)
+    {
+        ESP_LOGE(TAG, "the app token routes did not register");
+    }
 
     return ESP_OK;
 }

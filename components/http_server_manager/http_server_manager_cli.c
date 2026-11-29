@@ -28,7 +28,9 @@
  *        Registered from the settings apply hook (there is no `cli`
  *        switch in this component's settings: the command is read-only
  *        diagnostics, and the console itself is behind the device's
- *        console settings).
+ *        console settings). `http tokens` (2026-11-29, issue #1106) lists
+ *        the app tokens by name: read-only too, a token is revoked over
+ *        the API or by a change of the admin password.
  */
 #include <string.h>
 
@@ -37,8 +39,37 @@
 #include "http_server_manager.h"
 #include "http_server_manager_private.h"
 
+/* `http tokens`: who holds an app token, never a secret */
+static int cmd_http_tokens(void)
+{
+    hsm_token_t table[HSM_TOKEN_MAX];
+    uint32_t uses[HSM_TOKEN_MAX];
+    int n = hsm_tokens_snapshot(table, uses);
+
+    cmdline_printf("app tokens: %d of %d, the admin password is %s\n", n,
+                   HSM_TOKEN_MAX, hsm_auth_enabled() ? "on" : "off");
+
+    for (int i = 0; i < HSM_TOKEN_MAX; i++)
+    {
+        if (table[i].name[0] != '\0')
+        {
+            cmdline_printf("  %-31s created %lld, used %lu time(s) since "
+                           "boot\n", table[i].name,
+                           (long long)table[i].created,
+                           (unsigned long)uses[i]);
+        }
+    }
+
+    return 0;
+}
+
 static int cmd_http(int argc, char **argv)
 {
+    if (argc > 1 && strcmp(argv[1], "tokens") == 0)
+    {
+        return cmd_http_tokens();
+    }
+
     bool all = (argc > 1 && strcmp(argv[1], "-a") == 0);
     size_t count = 0;
     const hsm_audit_row_t *rows = hsm_audit_rows(&count);
@@ -101,7 +132,8 @@ esp_err_t hsm_register_cli(void)
     {
         .command = "http",
         .help = "HTTP server: the task's stack placement and the flash audit "
-                "per route (-a: every route served)",
+                "per route (-a: every route served); `http tokens`: the app "
+                "tokens by name",
         .func = cmd_http,
     };
 

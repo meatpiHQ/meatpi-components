@@ -125,6 +125,12 @@ void app_main(void)
     int s = http_get("/api/ping", body, sizeof(body));
     printf("PING status=%d body=%s\n", s, body);
 
+    /* The component's own routes (the app tokens, 2026-11-29, GitHub issue
+       #1106) are there from init; with the admin password off anybody may
+       read the empty list. */
+    s = http_get("/api/auth/tokens", body, sizeof(body));
+    printf("TOKENS status=%d body=%s\n", s, body);
+
     /* Embedded asset (also exercises "/" -> index mapping). */
     s = http_get("/", body, sizeof(body));
     printf("INDEX status=%d match=%d\n", s, strcmp(body, INDEX_HTML) == 0);

@@ -154,6 +154,8 @@ numbers **estimated**: replace with **measured** before release.
 | Route buffer `s_uris[160]`      | PSRAM `.bss`    | ~5 KB       | `EXT_RAM_BSS_ATTR` (138 in use, 2026-10-28) |
 | Asset table ptrs `s_tables[16]` | PSRAM `.bss`    | 128 B       | `EXT_RAM_BSS_ATTR`             |
 | Audit rows `s_rows[161]`        | PSRAM `.bss`    | ~2.6 KB     | `EXT_RAM_BSS_ATTR`, the per-route flash counters |
+| App tokens `s_store`, `s_undo`  | PSRAM `.bss`    | 600 B + 576 B | `EXT_RAM_BSS_ATTR`: the record as it is in NVS, and its copy for a save that fails (2026-11-29) |
+| App tokens: uses, the lock      | internal `.bss` | about 120 B | the counters and the mutex (`// internal: FreeRTOS object`) |
 | Chunk buffer (per active file)  | internal heap   | 4 KB transient | `// internal: DMA / cache-off during FS read` |
 | httpd stack                     | PSRAM heap (`task_caps`) | 12 KB | 8 KB internal with the option off |
 | httpd control, TCB              | internal heap   | about 1 KB  | owned by IDF httpd             |
@@ -184,6 +186,9 @@ Measure: `idf.py size-components`; internal-heap delta around a large file GET.
 | `http_server_manager.c`           | lifecycle, registries, catch-all install  |               |
 | `http_server_manager_match.c`     | URI normalize, table resolve, MIME        |       ✓       |
 | `http_server_manager_serve.c`     | embedded/FS serving, fetch-on-miss, ETag  |               |
+| `http_server_manager_auth.c`      | the admin password: the secrets a request presents | ✓      |
+| `http_server_manager_token_core.c`| app tokens: form, names, the table        |       ✓       |
+| `http_server_manager_token.c`     | app tokens: the NVS record, the gate's judge, the routes |  |
 | `include/http_server_manager.h`   | public API + `http_asset_t`               |               |
 | `http_server_manager_private.h`   | internal shared declarations              |               |
 
@@ -221,3 +226,60 @@ SAFE MODE's server is separate and never gated: physical-presence
 recovery always works. Bench-verified live 2026-07-19: 401+challenge
 bare, 200 via all three carriers, 401 wrong password, UI gated,
 redaction intact, disable restores open.
+
+## App tokens (2026-11-29, GitHub issue #1106)
+
+With the admin password on, an app that talks to the device (the Home
+Assistant integration first) had two choices: keep the user's password, or
+not reach the device at all. An app token is the third: the app is given
+the password once, asks the device for a secret of its own and keeps that.
+The password never has to be stored outside the device, an app can be
+signed out without changing the password, and a new password signs every
+app out.
+
+- **A token** is `wct_` and 32 lowercase hex digits (128 random bits from
+  `esp_fill_random`). It is accepted wherever the password is: `Bearer`,
+  the password part of `Basic`, the `wican_auth` cookie, a WebSocket
+  handshake. It opens what the password opens, with one exception: it
+  cannot create tokens, and it can revoke only itself.
+- **The device keeps the SHA-256 of a token, never the token**, under the
+  name the app gave it: `HSM_TOKEN_MAX` = 8 names of 31 printable
+  characters. A secret that does not look like a token is not hashed, so
+  a wrong password costs what it cost before.
+- **The record is in NVS** (namespace `hsm_auth`, key `tokens`, 600 B),
+  not in the settings: a token is made at run time and must hold at once,
+  and a settings group is replaced whole by the page's Submit. It is read
+  at the boot apply and written only when a token is made or revoked, both
+  through `flash_jobs_run()`.
+- **A change of the admin password revokes every token.** The record
+  carries a tag of the password its tokens were made under; a boot that
+  finds another password (a changed one, or none after a factory reset)
+  drops them all and says so in one W line. Switching the password off and
+  on again with the same password keeps them.
+
+Routes (the component's own, registered at init; `components/HTTP_API.md`
+has the rows):
+
+| Route | Who may | Answer |
+|---|---|---|
+| `POST /api/auth/token` `{"name":"..."}` | the admin password itself | 200 `{"name","token"}`, the only time the token is shown; the same name again replaces its token. 400 a name that is none, 403 asked with a token, 409 the admin password is off, 507 eight other names hold the table |
+| `GET /api/auth/tokens` | any request that passes the gate | `{"auth_enabled","cap":8,"tokens":[{"name","created","uses"}]}`: `created` in epoch seconds by the device's clock, `uses` the requests the gate let pass on that token since boot. No secret |
+| `DELETE /api/auth/token?name=<name>` | the admin password, or the token of that name | 200 `{"ok":true}`, 404 no such name, 403 a token asking for another name |
+
+Console: `http tokens` lists the names (read-only, like the rest of the
+`http` command). The web page lists them under All Settings > Web server,
+each with a Revoke button (`web_ui_v2`'s README, "App tokens under the
+admin password").
+
+The pure part (`http_server_manager_token_core.c`: the token's form, the
+name rule, the table by name and by hash, the query value's decoding) and
+the scan that hands every presented secret to a judge (`hsm_auth_scan`)
+are host-tested (6 cases). Bench, in the firmware repo: the T legs of
+`.\test.ps1 httpauth` (the routes), and `.\test.ps1 hapassword` (a real
+Home Assistant with the integration: the password asked once, the token
+kept, the history catch-up, a revoked token, the removal).
+
+What a token does not do: it does not narrow what its holder may do (the
+integration updates the firmware, and whoever may do that may do
+anything), and it does not protect the link (the device speaks plain
+http, as the password does).

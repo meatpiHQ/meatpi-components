@@ -109,9 +109,94 @@ const char *hsm_match_mime_from_path(const char *path);
 bool hsm_auth_check(const char *auth_hdr, const char *cookie_hdr,
                     const char *password);
 
+/** One secret a request presents, judged: 0 = not accepted, anything else
+ *  is the caller's verdict. */
+typedef int (*hsm_secret_fn_t)(const char *secret, void *ctx);
+
+/** PURE (host-tested): every secret the request presents goes to @p fn
+ *  until one is accepted: the Bearer value or the password part of Basic
+ *  (any username), then each `wican_auth` cookie. Returns that verdict, 0
+ *  when none was accepted. */
+int hsm_auth_scan(const char *auth_hdr, const char *cookie_hdr,
+                  hsm_secret_fn_t fn, void *ctx);
+
+/** PURE: flat comparison, every byte takes part whatever the mismatches. */
+bool hsm_auth_equal_flat(const char *a, const char *b);
+
 esp_err_t   hsm_settings_register(void);
 bool        hsm_auth_enabled(void);   /* enabled AND a password stored  */
 const char *hsm_auth_password(void);
+
+/* ---- app tokens (token_core.c pure + token.c, 2026-11-29, issue #1106) ------
+   With the admin password on, a client that knows the password can ask the
+   device for a secret of its own (`POST /api/auth/token`) and present that
+   from then on, so it never has to keep the password. The device keeps the
+   SHA-256 of each token, by name, in NVS; a token is accepted wherever the
+   password is. README "App tokens". */
+
+#define HSM_TOKEN_MAX      8    /* names; `GET /api/auth/tokens` says how many
+                                   are in use, a ninth is refused with 507 */
+#define HSM_TOKEN_NAME_MAX 32   /* 31 characters */
+#define HSM_TOKEN_PREFIX   "wct_"
+#define HSM_TOKEN_HEX      32   /* 128 random bits as lowercase hex */
+#define HSM_TOKEN_LEN      (sizeof(HSM_TOKEN_PREFIX) - 1 + HSM_TOKEN_HEX)
+#define HSM_TOKEN_HASH_LEN 32   /* SHA-256 */
+
+typedef struct
+{
+    char    name[HSM_TOKEN_NAME_MAX];  /* "" = a free slot                 */
+    uint8_t hash[HSM_TOKEN_HASH_LEN];  /* of the token, never the token    */
+    int64_t created;                   /* epoch s by the device's clock    */
+} hsm_token_t;
+
+/** How a request showed that it may pass. */
+typedef enum
+{
+    HSM_AUTH_NONE = 0,   /* nothing the device accepts                     */
+    HSM_AUTH_OPEN,       /* the admin password is off                      */
+    HSM_AUTH_PASSWORD,   /* the admin password itself                      */
+    HSM_AUTH_TOKEN,      /* an app token                                   */
+} hsm_auth_kind_t;
+
+/* PURE (token_core.c, host-tested); a table is HSM_TOKEN_MAX entries */
+/** 1..31 characters of printable ASCII, no double quote, no backslash. */
+bool hsm_token_name_ok(const char *name);
+/** `wct_` and 32 lowercase hex digits, nothing else. */
+bool hsm_token_format_ok(const char *secret);
+void hsm_token_format(const uint8_t rnd[HSM_TOKEN_HEX / 2],
+                      char out[HSM_TOKEN_LEN + 1]);
+/** The slot whose token has this hash, -1 for none (flat over the table). */
+int  hsm_token_find_hash(const hsm_token_t *table,
+                         const uint8_t hash[HSM_TOKEN_HASH_LEN]);
+int  hsm_token_find_name(const hsm_token_t *table, const char *name);
+/** @p name gets this token: its own slot again (the old token is gone),
+ *  else a free one. Returns the slot, -1 when the table holds
+ *  HSM_TOKEN_MAX other names or the name is not one. */
+int  hsm_token_put(hsm_token_t *table, const char *name,
+                   const uint8_t hash[HSM_TOKEN_HASH_LEN], int64_t created);
+bool hsm_token_remove(hsm_token_t *table, const char *name);
+int  hsm_token_count(const hsm_token_t *table);
+/** A query value's %XX and `+` decoded in place. */
+void hsm_token_unescape(char *s);
+
+/* the store and the routes (token.c) */
+/** At the boot apply, once the password is known: the stored tokens are
+ *  read; tokens made under another admin password are dropped. */
+void hsm_tokens_boot(void);
+/** What the request's headers present (NULL = the header is not there).
+ *  @p token_slot gets the slot of an accepted token, -1 otherwise. */
+hsm_auth_kind_t hsm_tokens_classify(const char *auth_hdr,
+                                    const char *cookie_hdr, int *token_slot);
+/** The same for a request (its Authorization and Cookie headers). */
+hsm_auth_kind_t hsm_request_auth(httpd_req_t *req, int *token_slot);
+/** The gate let a request pass on the token of @p slot (the list's `uses`). */
+void      hsm_tokens_used(int slot);
+esp_err_t hsm_tokens_register_routes(void);
+/** The table as it is and how often each token was accepted since boot
+ *  (both HSM_TOKEN_MAX entries); returns the names in use. */
+int       hsm_tokens_snapshot(hsm_token_t *out, uint32_t *uses);
+/** ESP_ERR_NOT_FOUND for a name the table does not hold. */
+esp_err_t hsm_tokens_revoke(const char *name);
 
 /* ---- serve (http_server_manager_serve.c, target only) --------------------- */
 

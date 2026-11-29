@@ -25,6 +25,12 @@ void test_audit_accounts_the_deltas_to_the_route(void);
 void test_audit_index_past_the_table_is_the_catch_all(void);
 void test_audit_survives_a_counter_wrap(void);
 void test_audit_ignores_bad_arguments(void);
+void test_token_format(void);
+void test_token_name_rule(void);
+void test_token_table_by_name_and_hash(void);
+void test_token_table_full(void);
+void test_token_query_value_is_decoded(void);
+void test_auth_scan_hands_over_every_secret(void);
 
 void app_main(void)
 {
@@ -50,5 +56,11 @@ void app_main(void)
     RUN_TEST(test_audit_index_past_the_table_is_the_catch_all);
     RUN_TEST(test_audit_survives_a_counter_wrap);
     RUN_TEST(test_audit_ignores_bad_arguments);
+    RUN_TEST(test_token_format);
+    RUN_TEST(test_token_name_rule);
+    RUN_TEST(test_token_table_by_name_and_hash);
+    RUN_TEST(test_token_table_full);
+    RUN_TEST(test_token_query_value_is_decoded);
+    RUN_TEST(test_auth_scan_hands_over_every_secret);
     UNITY_END();
 }

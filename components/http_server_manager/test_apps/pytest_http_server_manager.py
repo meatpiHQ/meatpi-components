@@ -11,6 +11,10 @@ def test_http_server_manager(dut):
     # Specific API route wins over the catch-all.
     dut.expect("PING status=200")
 
+    # The component's own routes (the app tokens) are there from init: with
+    # the admin password off the list is open and empty.
+    dut.expect_exact('TOKENS status=200 body={"auth_enabled":false,"cap":8,"tokens":[]}')
+
     # Embedded asset served, "/" maps to /index.html, body matches exactly.
     dut.expect("INDEX status=200 match=1")
 

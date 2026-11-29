@@ -92,7 +92,7 @@ static int b64_decode(const char *in, char *out, size_t out_len)
 }
 
 /** Flat comparison: every byte participates regardless of mismatches. */
-static bool str_equal_flat(const char *a, const char *b)
+bool hsm_auth_equal_flat(const char *a, const char *b)
 {
     size_t la = strlen(a);
     size_t lb = strlen(b);
@@ -110,22 +110,16 @@ static bool str_equal_flat(const char *a, const char *b)
     return diff == 0;
 }
 
-bool hsm_auth_check(const char *auth_hdr, const char *cookie_hdr,
-                    const char *password)
+int hsm_auth_scan(const char *auth_hdr, const char *cookie_hdr,
+                  hsm_secret_fn_t fn, void *ctx)
 {
-    if (password == NULL || password[0] == '\0')
-    {
-        return true; /* no password configured -> open */
-    }
+    int verdict = 0;
 
     if (auth_hdr != NULL)
     {
         if (strncmp(auth_hdr, "Bearer ", 7) == 0)
         {
-            if (str_equal_flat(auth_hdr + 7, password))
-            {
-                return true;
-            }
+            verdict = fn(auth_hdr + 7, ctx);
         }
         else if (strncmp(auth_hdr, "Basic ", 6) == 0)
         {
@@ -136,45 +130,56 @@ bool hsm_auth_check(const char *auth_hdr, const char *cookie_hdr,
                 const char *colon = strchr(creds, ':');
 
                 /* any username; the password part decides */
-                if (colon != NULL && str_equal_flat(colon + 1, password))
+                if (colon != NULL)
                 {
-                    return true;
+                    verdict = fn(colon + 1, ctx);
                 }
             }
         }
     }
 
-    if (cookie_hdr != NULL)
+    const char *p = cookie_hdr;
+
+    while (verdict == 0 && p != NULL &&
+           (p = strstr(p, "wican_auth=")) != NULL)
     {
-        const char *p = cookie_hdr;
-
-        while ((p = strstr(p, "wican_auth=")) != NULL)
+        /* must be the start of a cookie-pair, not a substring */
+        if (p != cookie_hdr && p[-1] != ' ' && p[-1] != ';')
         {
-            /* must be the start of a cookie-pair, not a substring */
-            if (p != cookie_hdr && p[-1] != ' ' && p[-1] != ';')
-            {
-                p += 11;
-                continue;
-            }
-
-            char val[80];
-            size_t n = 0;
-
             p += 11;
-
-            while (*p != '\0' && *p != ';' && n + 1 < sizeof(val))
-            {
-                val[n++] = *p++;
-            }
-
-            val[n] = '\0';
-
-            if (str_equal_flat(val, password))
-            {
-                return true;
-            }
+            continue;
         }
+
+        char val[80];
+        size_t n = 0;
+
+        p += 11;
+
+        while (*p != '\0' && *p != ';' && n + 1 < sizeof(val))
+        {
+            val[n++] = *p++;
+        }
+
+        val[n] = '\0';
+        verdict = fn(val, ctx);
     }
 
-    return false;
+    return verdict;
+}
+
+static int password_fn(const char *secret, void *ctx)
+{
+    return hsm_auth_equal_flat(secret, ctx) ? 1 : 0;
+}
+
+bool hsm_auth_check(const char *auth_hdr, const char *cookie_hdr,
+                    const char *password)
+{
+    if (password == NULL || password[0] == '\0')
+    {
+        return true; /* no password configured -> open */
+    }
+
+    return hsm_auth_scan(auth_hdr, cookie_hdr, password_fn,
+                         (void *)password) != 0;
 }

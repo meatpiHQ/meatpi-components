@@ -357,7 +357,12 @@ version 2 is answered (section 13) and what `j2534_proto.h` defines since
   to the tester is slower than the bus, or the tester does not read)
   drops the oldest frame for every new one; the loss is counted
   (`rx_lost` on `/api/j2534`) and a wire version 2 tester is told where
-  it is and how large (`EVENT RX_LOST`, section 13).
+  it is and how large (`EVENT RX_LOST`, section 13). The messages of an
+  ISO15765 channel wait in its ISO-TP sessions: one holds what fits 16 KB
+  (four of the largest messages, about 2360 of five bytes) and gives up
+  the oldest beyond that, which is counted and told the same way
+  (firmware from 6.0.0-beta.17; up to 6.0.0-beta.16 a session held four
+  messages of any size and a fifth pushed the first out without a word).
 - Interface exposure (TCP only): with `allow_lan` off the listener
   accepts connections that landed on loopback, WiCAN's own AP or the USB
   network link, and refuses the shop LAN (WiFi STA / USB-Ethernet).
@@ -476,7 +481,8 @@ Reference: `tools/testbench/ble/ble_j2534_pi.py` (bleak).
 device_open, channels, frames_rx, frames_tx, tx_refused, reflash_seen,
 rx_lost, tx_timeouts, periodic_skipped, wire_version, allow_lan,
 exclusive, autopid_paused, transport, phase`. `rx_lost`: received
-messages a channel's queue dropped before the tester got them.
+messages a channel's queue dropped before the tester got them, and the
+ones an ISO-TP session of a channel let go unread.
 `tx_timeouts`: TCP sends the tester took nothing of for 5 s (each ended a
 session). `periodic_skipped`: periods of a periodic message that passed
 while its last copy was still waiting to go. `wire_version`: the attached
@@ -793,7 +799,16 @@ request, TP2.0 telegrams), and an indication the channel had no room
 for counts as one. Every frame of the bus passes through that queue, so
 on a busy bus a count can hold frames the tester never asked for; a
 message a session reassembles is never among them (the sessions read
-the bus on their own). With 3000 frames a second of other traffic
+the bus on their own). From firmware 6.0.0-beta.17 the count also holds
+the MESSAGES a session of the channel let go unread, each as one: a
+session keeps what fits 16 KB and gives up its oldest message for a
+newer one beyond that. So on an ISO15765 channel a count is at least
+the number of messages that are missing, and can be more (a client that
+did not read for 3.4 s while 3400 single-frame messages arrived was
+told 2854 in two events, 489 messages were missing, and the event at
+the gap carried 1521: the firmware's `.\test.ps1 j2534session`, leg I).
+Up to 6.0.0-beta.16 a session held four messages and what it let go was
+told nowhere. With 3000 frames a second of other traffic
 beside an ISO15765 conversation over WiFi the queue lost nothing and no
 event was sent (the firmware's `.\test.ps1 j2534ext`, leg F). A loss
 that happens while the device is taking a

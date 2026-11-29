@@ -69,9 +69,10 @@ EXT_RAM_BSS_ATTR static j2534_msg_t s_rx_msg;
 EXT_RAM_BSS_ATTR static uint8_t s_rx_batch[J2534_MAX_FRAME];
 static uint32_t s_session;       /* the session the batch is being filled in */
 
-/* A channel lost received messages (its bus queue ran over while this
- * pump was held up: a tester that does not read its link, a link slower
- * than the bus). Until 2026-11-18 nobody was told. Counted (`rx_lost` on
+/* A channel lost received messages (its bus queue ran over, or one of its
+ * ISO-TP sessions held more unread than it keeps, while this pump was held
+ * up: a tester that does not read its link, a link slower than the bus).
+ * Until 2026-11-18 nobody was told. Counted (`rx_lost` on
  * /api/j2534), said in the log at most once a second, and a tester of wire
  * version 2 gets an EVENT RX_LOST with the count in the batch, in front of
  * the channel's next message: the first one behind the gap, the place SAE
@@ -91,9 +92,9 @@ static unsigned tell_lost(const j2534_transport_t *t, int slot, uint32_t lost,
 
     if ((TickType_t)(now - s_said_at) >= pdMS_TO_TICKS(1000))
     {
-        ESP_LOGW(TAG, "channel %d: %lu received message(s) lost, its queue "
-                      "ran over (the tester is not reading, or its link is "
-                      "slower than the bus)", slot + 1,
+        ESP_LOGW(TAG, "channel %d: %lu received message(s) lost, more came "
+                      "in than it holds unread (the tester is not reading, "
+                      "or its link is slower than the bus)", slot + 1,
                  (unsigned long)s_unsaid);
         s_unsaid = 0;
         s_said_at = now;

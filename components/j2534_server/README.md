@@ -42,6 +42,23 @@ firmware checkout's `.\test.ps1 j2534session`, `testing/j2534session.md`):
   SAE J2534-1 has the application told: the Windows driver (1.10) returns
   `ERR_BUFFER_OVERFLOW` from the `PassThruReadMsgs` that hands that
   message over.
+- *An ISO-TP session let messages go, and nobody said so* (2026-11-30).
+  The messages of an ISO15765 channel come out of its ISO-TP sessions,
+  not out of that queue, and a session of the provider kept four unread
+  messages, the newest winning. Five single-frame answers on one id
+  within about a millisecond were one too many whenever the RX pump was
+  late by that much (it hands the five TxDone of the write over first):
+  the first answer was gone, the provider counted it (`rx_dropped` under
+  `/api/uds`) and the tester was told of no loss. On the bench 25 of 40
+  such writes lost an answer on 6.0.0-beta.16 and 12 of 40 on
+  6.0.0-beta.15. Two changes: a session of this server asks the provider
+  for every message it can hold (`can_isotp_cfg_t.rx_unread`, with
+  can_isotp_esp what fits 16 KB: four of the largest, about 2360 of five
+  bytes), and `j2534_ch_take_lost()` adds what the channel's sessions let
+  go (`can_isotp_ops_t.rx_dropped`) to what the tester is told. Bench:
+  the firmware's `.\test.ps1 j2534ext` (legs O1, NO1) and `.\test.ps1
+  j2534session` (leg I: a session run over on purpose, every missing
+  message counted and told).
 - *A long ISO15765 write held everything up.* One mutex guards the
   channel records, and the write held it from the first frame to the
   last, seconds at an ECU's STmin. The RX pump waited on it: nothing
@@ -322,7 +339,8 @@ this component.
 `components/HTTP_API.md` 6e13 and `cmdline_manager/README.md`. Since
 2026-11-18 the status carries four more fields, each loss with a name:
 `rx_lost` (received messages a channel's queue dropped before the tester
-got them), `tx_timeouts` (TCP sends the tester took nothing of for 5 s;
+got them, and since 2026-11-30 the ones its ISO-TP sessions let go
+unread), `tx_timeouts` (TCP sends the tester took nothing of for 5 s;
 each ended a session), `periodic_skipped` (periods of a periodic message
 that passed while its last copy was still waiting to go) and
 `wire_version` (the attached tester's, 1 or 2; 0 with none attached).

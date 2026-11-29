@@ -71,7 +71,7 @@ struct can_isotp_session
     SemaphoreHandle_t   tx_done;   /* binary: tx-complete callback        */
     SemaphoreHandle_t   rx_sem;    /* counting: one token per mailbox PDU */
     isotp_mbox_t        mbox;
-    isotp_mbox_slot_t  *slots;     /* PSRAM                               */
+    uint8_t            *mbox_buf;  /* PSRAM, CAN_ISOTP_ESP_MBOX_BYTES     */
     int                 sub_idx;   /* can_manager queue subscription; -1
                                       when another addr_ext session on the
                                       same rx id holds it for both         */

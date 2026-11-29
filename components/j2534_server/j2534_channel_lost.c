@@ -56,9 +56,20 @@
  * 2026-11-18 again. What stays true of that change's reasoning: this
  * queue takes every frame of the bus, so on a busy bus a pump that is
  * held up reports frames the tester never asked for.
+ *
+ * 2026-11-30: an ISO15765 channel also reports the messages its ISO-TP
+ * sessions let go unread. A session keeps what the provider has room for
+ * (16 KB with can_isotp_esp, as many messages as fit since that day) and
+ * gives up the oldest for a newer one beyond that; the provider counts
+ * them per session (can_isotp_ops_t.rx_dropped) and nobody read the
+ * count. With four messages a session it took five single-frame answers
+ * on one id within a millisecond, the pump late by that much: the first
+ * was gone and the tester was told of no loss (the firmware's bench
+ * j2534ext, legs O1 and NO1). Here the count is in messages.
  */
 #include "j2534_channel_private.h"
 
+#include "can_isotp.h"
 #include "can_manager.h"
 
 uint32_t j2534_ch_take_lost(j2534_channel_t *c)
@@ -71,6 +82,24 @@ uint32_t j2534_ch_take_lost(j2534_channel_t *c)
     if (c->can_sub >= 0 && can_manager_subscriber_get(c->can_sub, &sub))
     {
         n += j2534_lost_since(sub.drops, &c->sub_drops_seen);
+    }
+
+    /* what the ISO-TP sessions let go unread; a provider that does not
+       count (an older add-on pack) has no such op */
+    const can_isotp_ops_t *ops = can_isotp();
+
+    if (ops != NULL && ops->rx_dropped != NULL)
+    {
+        for (int i = 0; i < J2534_CH_MAX_SESSIONS; i++)
+        {
+            j2534_iso_session_t *s = &c->sess[i];
+
+            if (s->in_use && s->isotp != NULL)
+            {
+                n += j2534_lost_since(ops->rx_dropped(s->isotp),
+                                      &s->drops_seen);
+            }
+        }
     }
 
     return n;

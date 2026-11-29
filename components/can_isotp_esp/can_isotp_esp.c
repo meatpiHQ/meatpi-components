@@ -100,14 +100,25 @@ static void on_rx_pdu(esp_isotp_handle_t h, const uint8_t *data,
     (void)h;
     STAT_INC(pdus_rx);
 
-    if (isotp_mbox_put(&s->mbox, data, size))
+    int gone = isotp_mbox_put(&s->mbox, data, size);
+
+    if (gone == 0)
     {
         xSemaphoreGive(s->rx_sem);
+        return;
     }
-    else
+
+    /* refused (-1), or the oldest unread PDUs went for this one: the
+       session's count of them is isotp_rx_dropped()'s, and the tokens
+       follow the unread count (one PDU in, `gone` out) */
+    for (int i = 1; i < gone; i++)
     {
-        STAT_INC(rx_dropped);
+        (void)xSemaphoreTake(s->rx_sem, 0);
     }
+
+    portENTER_CRITICAL(&can_isotp_esp_stats_mux);
+    can_isotp_esp_stats.rx_dropped += (gone > 0) ? (uint32_t)gone : 1u;
+    portEXIT_CRITICAL(&can_isotp_esp_stats_mux);
 }
 
 static void on_tx_done(esp_isotp_handle_t h, uint32_t tx_size, void *arg)
@@ -171,7 +182,7 @@ static void session_destroy(struct can_isotp_session *s)
         vSemaphoreDelete(s->rx_sem);
     }
 
-    free(s->slots);
+    free(s->mbox_buf);
     free(s);
 }
 
@@ -236,6 +247,15 @@ static esp_err_t isotp_open(const can_isotp_cfg_t *cfg,
     }
 
     struct can_isotp_session *s = NULL;
+    /* the unread PDUs the session keeps: its consumer's number, the
+       provider's own for a consumer that names none (can_isotp.h) */
+    uint32_t unread = (cfg->rx_unread != 0) ? cfg->rx_unread
+                                            : CAN_ISOTP_ESP_MBOX_SLOTS;
+
+    if (unread > CAN_ISOTP_ESP_MBOX_MAX_PDUS)
+    {
+        unread = CAN_ISOTP_ESP_MBOX_MAX_PDUS;
+    }
 
     if (err == ESP_OK)
     {
@@ -244,14 +264,13 @@ static esp_err_t isotp_open(const can_isotp_cfg_t *cfg,
         if (s != NULL)
         {
             s->sub_idx = -1;
-            s->slots = psram_calloc(CAN_ISOTP_ESP_MBOX_SLOTS,
-                                    sizeof(isotp_mbox_slot_t));
+            s->mbox_buf = psram_calloc(1, CAN_ISOTP_ESP_MBOX_BYTES);
             s->lock = xSemaphoreCreateMutex();
             s->tx_done = xSemaphoreCreateBinary();
-            s->rx_sem = xSemaphoreCreateCounting(CAN_ISOTP_ESP_MBOX_SLOTS, 0);
+            s->rx_sem = xSemaphoreCreateCounting(unread, 0);
         }
 
-        if (s == NULL || s->slots == NULL || s->lock == NULL ||
+        if (s == NULL || s->mbox_buf == NULL || s->lock == NULL ||
             s->tx_done == NULL || s->rx_sem == NULL)
         {
             err = ESP_ERR_NO_MEM;
@@ -260,7 +279,8 @@ static esp_err_t isotp_open(const can_isotp_cfg_t *cfg,
 
     if (err == ESP_OK)
     {
-        isotp_mbox_init(&s->mbox, s->slots, CAN_ISOTP_ESP_MBOX_SLOTS);
+        isotp_mbox_init(&s->mbox, s->mbox_buf, CAN_ISOTP_ESP_MBOX_BYTES,
+                        unread);
         s->tx_id = cfg->tx_id;
         s->rx_id = cfg->rx_id;
         s->ext = cfg->ext_id;
@@ -554,6 +574,20 @@ static uint32_t isotp_rx_idle_ms(can_isotp_session_t s)
     return can_isotp_esp_now_ms() - s->rx_frame_ms;
 }
 
+/* what the session let go unread: its consumer's to report (can_isotp.h) */
+static uint32_t isotp_rx_dropped(can_isotp_session_t s)
+{
+    if (s == NULL)
+    {
+        return 0;
+    }
+
+    xSemaphoreTake(s->lock, portMAX_DELAY); /* the task puts under it */
+    uint32_t n = s->mbox.dropped + s->mbox.refused;
+    xSemaphoreGive(s->lock);
+    return n;
+}
+
 /* ---- registration ---------------------------------------------------------- */
 
 static esp_err_t isotp_set_flow(can_isotp_session_t session, uint8_t block_size,
@@ -586,6 +620,7 @@ esp_err_t can_isotp_esp_init(void)
         .recv     = isotp_recv,
         .set_flow = isotp_set_flow,
         .rx_idle_ms = isotp_rx_idle_ms,
+        .rx_dropped = isotp_rx_dropped,
     };
 
     log_manager_register(&LOG_DESC);

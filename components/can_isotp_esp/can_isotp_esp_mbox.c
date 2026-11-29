@@ -28,46 +28,103 @@
 
 #include <string.h>
 
-void isotp_mbox_init(isotp_mbox_t *m, isotp_mbox_slot_t *slots,
-                     uint8_t n_slots)
+void isotp_mbox_init(isotp_mbox_t *m, uint8_t *buf, size_t cap,
+                     uint32_t max_count)
 {
+    uint32_t fit = (uint32_t)(cap / (CAN_ISOTP_ESP_MBOX_HDR + 1));
+
     memset(m, 0, sizeof(*m));
-    m->slots = slots;
-    m->n_slots = n_slots;
+    m->buf = buf;
+    m->cap = cap;
+    m->max_count = (max_count == 0 || max_count > fit) ? fit : max_count;
 }
 
-bool isotp_mbox_put(isotp_mbox_t *m, const uint8_t *data, size_t len)
+/* bytes into the ring at @p at (an offset below cap), wrapping */
+static void ring_write(isotp_mbox_t *m, size_t at, const uint8_t *src,
+                       size_t n)
+{
+    size_t first = m->cap - at;
+
+    if (first > n)
+    {
+        first = n;
+    }
+
+    memcpy(m->buf + at, src, first);
+    memcpy(m->buf, src + first, n - first);
+}
+
+static void ring_read(const isotp_mbox_t *m, size_t at, uint8_t *dst, size_t n)
+{
+    size_t first = m->cap - at;
+
+    if (first > n)
+    {
+        first = n;
+    }
+
+    memcpy(dst, m->buf + at, first);
+    memcpy(dst + first, m->buf, n - first);
+}
+
+/* the length of the oldest PDU; count must not be 0 */
+static size_t oldest_len(const isotp_mbox_t *m)
+{
+    uint8_t hdr[CAN_ISOTP_ESP_MBOX_HDR];
+
+    ring_read(m, m->head, hdr, sizeof(hdr));
+    return (size_t)hdr[0] | ((size_t)hdr[1] << 8);
+}
+
+/* the oldest PDU leaves the ring; count must not be 0 */
+static void drop_oldest(isotp_mbox_t *m)
+{
+    size_t rec = CAN_ISOTP_ESP_MBOX_HDR + oldest_len(m);
+
+    m->head = (m->head + rec) % m->cap;
+    m->used -= rec;
+    m->count--;
+}
+
+int isotp_mbox_put(isotp_mbox_t *m, const uint8_t *data, size_t len)
 {
     if (m == NULL)
     {
-        return false;
+        return -1;
     }
 
-    if (m->slots == NULL || m->n_slots == 0 || data == NULL || len == 0 ||
-        len > CAN_ISOTP_ESP_MAX_PDU)
+    size_t rec = CAN_ISOTP_ESP_MBOX_HDR + len;
+
+    if (m->buf == NULL || m->max_count == 0 || data == NULL || len == 0 ||
+        len > CAN_ISOTP_ESP_MAX_PDU || rec > m->cap)
     {
         m->refused++;
-        return false;
+        return -1;
     }
 
-    bool grew = true;
+    int gone = 0;
 
-    if (m->count == m->n_slots)
+    /* no room, in PDUs or in bytes: the newest PDU matters more than the
+       oldest unread ones (a late reply nobody waited for), and a consumer
+       that wants them all asked for the room and reads `dropped` */
+    while (m->count >= m->max_count || m->cap - m->used < rec)
     {
-        /* full: the newest PDU matters more than the oldest unread one
-           (a late reply nobody waited for) */
-        m->head = (uint8_t)((m->head + 1) % m->n_slots);
-        m->count--;
+        drop_oldest(m);
         m->dropped++;
-        grew = false;
+        gone++;
     }
 
-    isotp_mbox_slot_t *slot = &m->slots[(m->head + m->count) % m->n_slots];
+    const uint8_t hdr[CAN_ISOTP_ESP_MBOX_HDR] =
+    {
+        (uint8_t)(len & 0xFF), (uint8_t)(len >> 8),
+    };
+    size_t tail = (m->head + m->used) % m->cap;
 
-    memcpy(slot->data, data, len);
-    slot->len = (uint16_t)len;
+    ring_write(m, tail, hdr, sizeof(hdr));
+    ring_write(m, (tail + sizeof(hdr)) % m->cap, data, len);
+    m->used += rec;
     m->count++;
-    return grew;
+    return gone;
 }
 
 esp_err_t isotp_mbox_take(isotp_mbox_t *m, uint8_t *buf, size_t cap,
@@ -85,18 +142,18 @@ esp_err_t isotp_mbox_take(isotp_mbox_t *m, uint8_t *buf, size_t cap,
         return ESP_ERR_NOT_FOUND;
     }
 
-    isotp_mbox_slot_t *slot = &m->slots[m->head];
+    size_t n = oldest_len(m);
+    size_t at = (m->head + CAN_ISOTP_ESP_MBOX_HDR) % m->cap;
 
-    m->head = (uint8_t)((m->head + 1) % m->n_slots);
-    m->count--;
-    *len = slot->len;
+    drop_oldest(m);
+    *len = n;
 
-    if (slot->len > cap)
+    if (n > cap)
     {
         return ESP_ERR_NO_MEM; /* consumed, per the provider contract */
     }
 
-    memcpy(buf, slot->data, slot->len);
+    ring_read(m, at, buf, n);
     return ESP_OK;
 }
 

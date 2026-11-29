@@ -166,6 +166,10 @@ static uint32_t session_open(j2534_channel_t *c, j2534_iso_session_t *s)
         .addr_ext     = s->ae.on,
         .tx_ae        = s->ae.tx,
         .rx_ae        = s->ae.rx,
+        /* every message is the tester's: as many unread as the provider
+           holds, where a requester's session keeps four (2026-11-30: five
+           single-frame answers within a millisecond lost the first) */
+        .rx_unread    = UINT16_MAX,
     };
     esp_err_t err = can_isotp()->open(&cfg, &s->isotp);
 

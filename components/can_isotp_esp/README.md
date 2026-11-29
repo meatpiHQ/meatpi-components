@@ -21,7 +21,14 @@ This component is the public provider: the vendored `esp_isotp` stack in its
   opens/open_fails, frames_fed/orphan, pdus_tx/rx, tx_timeouts, rx_dropped,
   rx_oversize (surfaced by `GET /api/uds` as `provider_stats`).
 - The provider itself is reached through `can_isotp()` (can_manager's slot):
-  open / close / send / recv / set_flow / rx_idle_ms per `can_isotp.h`.
+  open / close / send / recv / set_flow / rx_idle_ms / rx_dropped per
+  `can_isotp.h`. `rx_dropped(session)` (2026-11-30) = the received messages
+  the session let go unread since it was opened (see "Mailbox" below); a
+  consumer that passes messages on reads it to tell its client that some
+  are missing. `can_isotp_cfg_t.rx_unread` (the same day) = how many
+  messages the session keeps unread: 0 is this provider's own four, a
+  consumer that owes its client every message asks for more
+  (`UINT16_MAX`: as many as fit the mailbox).
   `rx_idle_ms(session)` (2026-11-26) = the milliseconds since the task fed
   the last frame on the session's rx id to the stack, `UINT32_MAX` before the
   first. `recv()` hands over whole messages only, so a caller whose wait ran
@@ -43,7 +50,9 @@ before `uds_manager`/`j2534_server` start; `open()` needs the bus up
   storage), TCB + queue control ~250 B internal, table/stats ~100 B internal.
 - Per session (heap, freed on close): esp_isotp tx+rx buffers 2 x 4128 B PSRAM
   + its handle ~200 B internal + TX frame pool 16 x ~40 B internal, mailbox
-  4 x 4130 B PSRAM, three semaphores ~300 B internal - about 25 KB PSRAM +
+  16520 B PSRAM (one ring of bytes since 2026-11-30, the same size as the
+  four slots of 4130 B it replaced), three semaphores ~300 B internal -
+  about 25 KB PSRAM +
   288 B internal per open session (measured 2026-11-20: ten sessions
   opened through the J2534 server took 2880 B of the internal heap and
   gave them back when closed; 1.2 KB was an estimate from the allocation
@@ -84,15 +93,30 @@ before `uds_manager`/`j2534_server` start; `open()` needs the bus up
   of 100 ms), and for as long as a multi-frame send is in flight. This is
   what guarantees the stack always gets to flag a stalled transfer, so a
   link is never left "in progress" after a timeout.
-- **Mailbox** (`can_isotp_esp_mbox.c`, pure, host-tested): a ring of 4 PDUs
-  per session in PSRAM; the consumer's `recv()` waits on a counting
-  semaphore paired with every put that grows the ring. Full → oldest
-  dropped (the newest reply wins). `recv()` into a buffer too small returns
-  `ESP_ERR_NO_MEM` and has CONSUMED the PDU: the `can_isotp.h` contract the
-  UDS transport drains stale traffic on.
+- **Mailbox** (`can_isotp_esp_mbox.c`, pure, host-tested): per session a
+  ring of 16520 bytes in PSRAM that holds the unread PDUs, each behind two
+  length bytes: four of the largest, or as many smaller ones as fit. The
+  consumer's `recv()` waits on a counting semaphore that holds one token
+  per unread PDU. A session keeps at most the number of PDUs its consumer
+  named at `open()` (`rx_unread`; four when it named none) and at most
+  what the bytes hold. Beyond either the oldest goes for the newest (the
+  newest reply wins), is counted for the session (`rx_dropped()`) and in
+  the stats. `recv()` into a buffer too small returns `ESP_ERR_NO_MEM` and
+  has CONSUMED the PDU: the `can_isotp.h` contract the UDS transport
+  drains stale traffic on. Until 2026-11-30 the mailbox was four slots of
+  the largest PDU for every session. That is right for a requester (the
+  UDS transport drains up to eight stale replies before it asks, and keeps
+  its four), and it was wrong for the J2534 server, which owes its tool
+  every message: five single-frame answers on one id within about a
+  millisecond pushed the first out before the server's RX pump had taken
+  one, and nobody told the tool (the firmware's `.\test.ps1 j2534ext`,
+  legs O1 and NO1: 25 of 40 rounds lost an answer on 6.0.0-beta.16, 12 of
+  40 on 6.0.0-beta.15, none with the ring). The J2534 server asks for
+  `UINT16_MAX`: about 2360 messages of five bytes.
 - **Memory:** nothing until the first `open()`: then the task (4 KB PSRAM
   stack, static) and the frame queue (4 KB PSRAM, static); per session
-  ~8.3 KB (esp_isotp tx/rx buffers, PSRAM) + 16.5 KB mailbox (PSRAM) + a
+  ~8.3 KB (esp_isotp tx/rx buffers, PSRAM) + 16.5 KB mailbox (PSRAM, the
+  same before and after 2026-11-30) + a
   few hundred bytes internal for the semaphores.
 - **Registration:** `can_isotp_esp_init()` is called by main right
   after `ext_manager_init` and registers ONLY when `can_isotp()` is still
@@ -174,7 +198,8 @@ fail-open (3 s wait, then take), so a wedged side can never brick the other.
 ## Stats
 
 `can_isotp_esp_get_stats()`: sessions open/peak, opens/open_fails,
-frames_fed/orphan, pdus_tx/rx, tx_timeouts, rx_dropped (mailbox full),
+frames_fed/orphan, pdus_tx/rx, tx_timeouts, rx_dropped (PDUs a mailbox let
+go unread, all sessions; one session's count is `rx_dropped()` of the ops),
 rx_oversize (`recv()` cap too small).
 
 ## Bench results (2026-09-16, public build)
@@ -190,7 +215,12 @@ rx_oversize (`recv()` cap too small).
 
 ## Testing
 
-- Host: `host_test/` (the mailbox ring), `run_host_tests.sh can_isotp_esp`.
+- Host: `host_test/` (the mailbox: 11 tests since 2026-11-30, the limit in
+  PDUs and the limit in bytes, a PDU that wraps at the ring's end, a large
+  PDU that takes the room of several), `run_host_tests.sh can_isotp_esp`.
+- A session that runs over, and what its consumer is told: the firmware's
+  `.\test.ps1 j2534session`, leg I (3400 single-frame messages into a
+  J2534 channel's session while its tester does not read).
 - Bench (public build, DUT + ECU simulator; `TESTING.md`):
   `tools/testbench/obd/uds_route_bench.py --expect-backend isotp`,
   `tools/testbench/usb/j2534_transport_probe.py` (raw CAN + ISO15765 bind),

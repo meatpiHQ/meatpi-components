@@ -22,10 +22,18 @@
 
 /**
  * @file can_isotp_esp_private.h
- * @brief The pure part of the provider: a per-session mailbox ring of
+ * @brief The pure part of the provider: a per-session mailbox of
  *        reassembled PDUs (no RTOS, host-testable). The provider task
- *        puts, the consumer's recv() takes; the RTOS side pairs every
- *        put that grows the ring with one counting-semaphore token.
+ *        puts, the consumer's recv() takes; the RTOS side keeps one
+ *        counting-semaphore token per unread PDU.
+ *
+ * 2026-11-30: the mailbox is a ring of BYTES, each PDU behind its two
+ * length bytes, where it was four slots of the largest PDU. The memory is
+ * the same (16.5 KB); what changed is that a session whose consumer asks
+ * for it (can_isotp_cfg_t.rx_unread) keeps as many small PDUs as fit, not
+ * four of any size. Five single-frame answers on one id within a
+ * millisecond pushed the first out of a J2534 channel's session before
+ * the J2534 server had read one, and nothing told the tool.
  */
 #pragma once
 
@@ -43,34 +51,47 @@ extern "C" {
  *  never needs more (a 4 KB TransferData block is the reflash worst case). */
 #define CAN_ISOTP_ESP_MAX_PDU    4128
 
-/** PDUs a session can hold unread before the oldest is dropped (a 0x78
- *  responsePending burst ahead of the final response fits). */
+/** PDUs a session holds unread before the oldest is dropped, when its
+ *  consumer names no number (a 0x78 responsePending burst ahead of the
+ *  final response fits; a requester wants the newest reply). */
 #define CAN_ISOTP_ESP_MBOX_SLOTS 4
 
-typedef struct
-{
-    uint16_t len;
-    uint8_t  data[CAN_ISOTP_ESP_MAX_PDU];
-} isotp_mbox_slot_t;
+/** A PDU in the ring: two length bytes (low, high), then the PDU. */
+#define CAN_ISOTP_ESP_MBOX_HDR   2
+
+/** The bytes of a session's mailbox: four of the largest PDUs. */
+#define CAN_ISOTP_ESP_MBOX_BYTES \
+    (CAN_ISOTP_ESP_MBOX_SLOTS * (CAN_ISOTP_ESP_MAX_PDU + CAN_ISOTP_ESP_MBOX_HDR))
+
+/** The most PDUs that many bytes hold (each one byte long). */
+#define CAN_ISOTP_ESP_MBOX_MAX_PDUS \
+    (CAN_ISOTP_ESP_MBOX_BYTES / (CAN_ISOTP_ESP_MBOX_HDR + 1))
 
 typedef struct
 {
-    isotp_mbox_slot_t *slots;   /* n_slots entries, caller-owned (PSRAM) */
-    uint8_t            n_slots;
-    uint8_t            head;    /* oldest unread */
-    uint8_t            count;
-    uint32_t           dropped; /* full: oldest discarded for the newest */
-    uint32_t           refused; /* put() larger than a slot, or empty    */
+    uint8_t *buf;       /* cap bytes, caller-owned (PSRAM): the unread
+                           PDUs, oldest first, wrapping at the end      */
+    size_t   cap;
+    size_t   head;      /* offset of the oldest PDU's length bytes      */
+    size_t   used;      /* bytes the unread PDUs take                   */
+    uint32_t count;     /* unread PDUs                                  */
+    uint32_t max_count; /* ... and how many at most                     */
+    uint32_t dropped;   /* unread PDUs discarded for a newer one        */
+    uint32_t refused;   /* put() larger than a PDU, or empty            */
 } isotp_mbox_t;
 
-void isotp_mbox_init(isotp_mbox_t *m, isotp_mbox_slot_t *slots,
-                     uint8_t n_slots);
+/** @p max_count: the unread PDUs to keep; 0, or more than @p cap bytes
+ *  can hold, means as many as fit. */
+void isotp_mbox_init(isotp_mbox_t *m, uint8_t *buf, size_t cap,
+                     uint32_t max_count);
 
-/** Store a PDU. Returns true when the unread count GREW (the RTOS side
- *  then gives one semaphore token); false when the ring was full and the
- *  oldest was replaced (count unchanged: no new token), or when @p len
- *  does not fit a slot (refused, nothing stored). */
-bool isotp_mbox_put(isotp_mbox_t *m, const uint8_t *data, size_t len);
+/** Store a PDU behind the unread ones. Returns how many unread PDUs went
+ *  to make room for it, the oldest first: 0 when none did (the unread
+ *  count grew by one: the RTOS side gives one semaphore token); n when n
+ *  did (the count changed by 1 - n: no token for n = 1, n - 1 tokens
+ *  taken back beyond that); -1 when @p len is no PDU's (refused, nothing
+ *  stored). */
+int isotp_mbox_put(isotp_mbox_t *m, const uint8_t *data, size_t len);
 
 /** Take the oldest PDU. ESP_OK (+*len); ESP_ERR_NOT_FOUND when empty;
  *  ESP_ERR_NO_MEM when the PDU is larger than @p cap: it has been

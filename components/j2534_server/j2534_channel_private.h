@@ -90,6 +90,9 @@ typedef struct
                                     (j2534_iso_write): nobody reopens the
                                     session or sends on it until it is back */
     can_isotp_session_t isotp;
+    uint32_t            drops_seen; /* the provider's count of messages this
+                                       session let go unread, at the last look
+                                       (j2534_ch_take_lost)                  */
 } j2534_iso_session_t;
 
 typedef struct
@@ -163,7 +166,8 @@ uint32_t j2534_ch_get_id_be(const uint8_t *p);
 /**
  * The received messages the channel lost since the last call: what its bus
  * queue dropped because it was full (the CAN node's count for that
- * subscription) and what the channel dropped itself. They are missing in
+ * subscription), what the channel dropped itself, and what its ISO-TP
+ * sessions let go unread (the provider's count). They are missing in
  * front of whatever the channel hands over next, so the caller asks BEFORE
  * it takes a message: a loss is then never reported in front of a message
  * that came before it (one that falls between this look and the take is

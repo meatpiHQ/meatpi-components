@@ -83,6 +83,16 @@ typedef struct
     uint8_t  rx_ae;        /**< addr_ext: the byte a received frame
                                 must start with; several sessions may
                                 share one rx_id with different rx_ae  */
+    uint16_t rx_unread;    /**< received messages the session keeps
+                                unread before the oldest goes for a
+                                newer one. 0: the provider's own number
+                                (can_isotp_esp: 4, what a requester
+                                wants, who waits for the newest reply
+                                and drains the stale ones). A consumer
+                                that owes its client every message (a
+                                pass-through) asks for more;
+                                UINT16_MAX: as many as the provider can
+                                hold (can_isotp_esp: what fits 16 KB)  */
 } can_isotp_cfg_t;
 
 typedef struct
@@ -104,6 +114,12 @@ typedef struct
      *  to tell an ECU still sending a long message from a silent one. NULL
      *  when the provider cannot say. */
     uint32_t  (*rx_idle_ms)(can_isotp_session_t s);
+    /** Received messages of the session that never reached recv(), counted
+     *  since open(): it held more unread than it keeps (rx_unread, or the
+     *  bytes it has room for) and let the oldest go. A consumer that
+     *  passes messages on reads it to tell its client that some are
+     *  missing. NULL when the provider does not count. */
+    uint32_t  (*rx_dropped)(can_isotp_session_t s);
 } can_isotp_ops_t;
 
 /** Register the provider (an add-on pack calls this once at ext init,

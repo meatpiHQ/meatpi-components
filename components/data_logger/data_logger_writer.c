@@ -41,6 +41,7 @@
 
 #include "external_storage.h"
 
+#include "data_logger_envelope.h"
 #include "data_logger_private.h"
 
 static const char *TAG = "data_logger";

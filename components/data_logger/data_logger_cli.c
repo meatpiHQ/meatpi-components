@@ -27,9 +27,11 @@
  *        `logger test <rows>` queues synthetic param records and
  *        `logger frametest <n>` synthetic CAN frames (bench smoke +
  *        engine throughput without a bus: run `logger` afterwards and
- *        watch `written`/`frames` move).
+ *        watch `written`/`frames` move); `logger names <n>` gives the
+ *        name table a known count of names (issue #1107).
  */
 #include <stdbool.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/time.h>
@@ -161,6 +163,58 @@ static int cmd_logger_frametest(int n)
     return 0;
 }
 
+/* `logger names <n> [<source> [<prefix>]]`: `n` names `<prefix>0000` ..
+ * under `source` (the defaults: `test`, `n`), one record each with the
+ * number as its value. The name table's bench (2026-11-29, issue #1107,
+ * `.\test.ps1 lognames`) fills the table with a known count this way; the
+ * line says how many names the table holds of them and how many it
+ * refused. */
+static int cmd_logger_names(int argc, char **argv)
+{
+    int n = atoi(argv[2]);
+    const char *source = (argc >= 4) ? argv[3] : "test";
+    const char *prefix = (argc >= 5) ? argv[4] : "n";
+    int held = 0;
+    int refused = 0;
+
+    if (n < 1 || n > 4096 || strlen(prefix) > 16)
+    {
+        cmdline_printf("names 1..4096, a prefix of 16 characters at most\n");
+        return 1;
+    }
+
+    for (int i = 0; i < n; i++)
+    {
+        char name[DL_NAME_MAX];
+        dl_param_t param;
+        data_logger_stats_t st;
+
+        snprintf(name, sizeof(name), "%s%04d", prefix, i);
+
+        if (data_logger_register_param(source, name, &param) != ESP_OK)
+        {
+            refused++;
+            continue;
+        }
+
+        held++;
+
+        /* pace against a writer that drains (as `logger test` does), for
+           two seconds at most: a paused or parked one never does */
+        for (int naps = 0; naps < 100 && data_logger_stats(&st) == ESP_OK &&
+                           st.running && !st.paused && st.queued > 384; naps++)
+        {
+            vTaskDelay(pdMS_TO_TICKS(20));
+        }
+
+        (void)data_logger_write(param, (double)i);
+    }
+
+    cmdline_printf("names: %d held, %d refused (%s.%s0000 ..)\n", held,
+                   refused, source, prefix);
+    return 0;
+}
+
 static int cmd_logger(int argc, char **argv)
 {
     data_logger_stats_t st;
@@ -168,6 +222,11 @@ static int cmd_logger(int argc, char **argv)
     if (argc >= 3 && strcmp(argv[1], "test") == 0)
     {
         return cmd_logger_test(argc, argv);
+    }
+
+    if (argc >= 3 && strcmp(argv[1], "names") == 0)
+    {
+        return cmd_logger_names(argc, argv);
     }
 
     if (argc >= 3 && strcmp(argv[1], "frametest") == 0)
@@ -203,6 +262,10 @@ static int cmd_logger(int argc, char **argv)
                    (unsigned long)st.errors,
                    (unsigned long)st.rotations,
                    (unsigned long)st.can_rotations);
+    cmdline_printf("  names:  %lu of %lu, refused %lu\n",
+                   (unsigned long)st.names_used,
+                   (unsigned long)st.names_cap,
+                   (unsigned long)st.names_refused);
     cmdline_printf("  clock:  %s (%s), %lu step(s) this boot, %lu rotation(s) "
                    "by the clock, journal %lu B\n",
                    st.clock_valid ? "valid" : "not set",
@@ -232,7 +295,8 @@ esp_err_t data_logger_register_cli(void)
         .command = "logger",
         .help = "Data logger status; `logger test <rows> [<source> <name> "
                 "[<age_s> [<step_ms>]]]` / `logger frametest <n>` queue "
-                "synthetic records",
+                "synthetic records; `logger names <n> [<source> [<prefix>]]` "
+                "registers n names",
         .func = cmd_logger,
     };
 

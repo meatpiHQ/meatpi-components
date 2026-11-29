@@ -60,6 +60,7 @@
 #pragma once
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 
 #include "esp_err.h"
@@ -87,6 +88,12 @@ typedef struct
     uint32_t dropped;      /**< ring overflows since boot               */
     uint32_t errors;       /**< storage errors since boot (both streams)*/
     uint32_t rotations;    /**< file rotations since boot               */
+    /* the name table (2026-11-29, issue #1107; README "The name table") */
+    uint32_t names_used;   /**< `source.name` pairs it holds            */
+    uint32_t names_cap;    /**< pairs it can hold                       */
+    uint32_t names_refused;/**< registrations it did not take, since
+                                boot: the table was full, or the name
+                                too long (a sink's value is then lost)  */
 
     /* CAN stream (can_<epoch>.<ext>, `can_format`/`can_log` settings) */
     bool     can_enabled;        /**< can_log setting                   */
@@ -135,9 +142,18 @@ esp_err_t data_logger_start(void);
 esp_err_t data_logger_stop(void);
 
 /** Register (or look up) parameter `source`.`name`. Cheap, RAM-only;
- *  callable before start. Same pair returns the same handle. */
+ *  callable before start. Same pair returns the same handle; a handle is
+ *  good until the next restart (the names nothing writes any more are
+ *  freed at boot), so a producer registers again after one.
+ *  ESP_ERR_INVALID_ARG: a part is missing, empty or too long (15 and 31
+ *  characters); ESP_ERR_NO_MEM: the table is full. Both are counted in
+ *  `names_refused`, and a full table latches `logger_names_full`. */
 esp_err_t data_logger_register_param(const char *source, const char *name,
                                      dl_param_t *out);
+
+/** The name table's occupancy (standard 12: main prints it on the
+ *  `WICAN CAPS` line; `GET /api/logger` carries it as `names`). */
+void data_logger_capacity(size_t *used, size_t *cap);
 
 /** Queue one record stamped with the current system time (rtc_manager
  *  restores the clock at boot, so epochs are sane; a record queued
@@ -155,7 +171,9 @@ esp_err_t data_logger_stats(data_logger_stats_t *out);
 /** autopid → params-stream glue (main wires it:
  *  `autopid_set_value_sink(data_logger_autopid_sink)`). Gated by the
  *  `autopid_log` setting (`off | changed | all`); registers params as
- *  `autopid.<name>` lazily. Poller-task context, never blocks. */
+ *  `autopid.<name>` lazily. Poller-task context, never blocks. A name the
+ *  table does not take loses its values: counted (`names_refused`), the
+ *  first one said in the log. */
 void data_logger_autopid_sink(const char *name, const char *unit,
                               double value, bool changed);
 

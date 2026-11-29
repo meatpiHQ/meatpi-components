@@ -49,8 +49,15 @@
 
 #include "data_logger.h"
 
-#define DL_MAX_PARAMS   256  /* PSRAM registry; a real autopid profile
-                                carries hundreds of params */
+#define DL_MAX_PARAMS   2304 /* the name table (PSRAM, 56 B a name): autopid
+                                alone takes 2048 parameters (AP_MAX_PARAMS),
+                                the rest is room for the device's own values,
+                                the rule-written ones and the GPS. At 256 a
+                                config of 351 parameters lost 118 of them
+                                without a word (issue #1107, 2026-11-29) */
+#define DL_REG_HASH     4096 /* the cells of the name table's index: a power
+                                of two, under two thirds full at the cap   */
+#define DL_REG_NONE     0xFFFFu /* an empty cell of the index              */
 #define DL_SOURCE_MAX   16
 #define DL_NAME_MAX     32
 #define DL_RING_LEN     2048  /* param ring (PSRAM)                     */
@@ -68,9 +75,10 @@
 #define DL_BYTES_PER_FRAME 44 /* sqlite frames-table size estimate     */
 /* the PSRAM .noinit envelope's layout version: 2 since the record grew
  * its monotonic stamp (2026-10-13); 3 since every record carries a check
- * and the rings count their pushes (2026-11-22); an older ring is
- * discarded once */
-#define DL_PS_VERSION 3u
+ * and the rings count their pushes (2026-11-22); 4 since the name table
+ * holds DL_MAX_PARAMS = 2304 names and its check is a fold of one value per
+ * name (2026-11-29, issue #1107); an older ring is discarded once */
+#define DL_PS_VERSION 4u
 
 /* record kinds */
 #define DL_REC_PARAM 0
@@ -467,12 +475,8 @@ bool        dl_writer_stream_active(int st);
 const char *dl_writer_engine_name(int st);        /* "jsonl", "mf4", ...            */
 void        dl_writer_stats(data_logger_stats_t *out); /* the stream + storage fields */
 
-/* the core's rings and registry as the writer sees them (data_logger.c) */
-bool              dl_core_pop(int st, dl_record_t *rec);
-uint32_t          dl_core_fill(int st);
-dl_param_entry_t *dl_core_param(int idx);
-void              dl_core_forget_db_ids(void);  /* after every open of the params file */
-void              dl_core_commit_indices(void); /* after a batch reached the card */
+/* the name table and the two rings, what the logger keeps across a warm
+ * reset, and the name table's pure rules: data_logger_envelope.h */
 
 /* ---- recovery helpers (data_logger_recover.c: PURE, host-tested) ---------- */
 size_t   dl_recover_text_keep(const char *buf, size_t len);

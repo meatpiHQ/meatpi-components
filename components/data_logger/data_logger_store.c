@@ -45,6 +45,7 @@
 #include "dev_status_manager.h"
 #include "rtc_manager.h"
 
+#include "data_logger_envelope.h"
 #include "data_logger_private.h"
 
 static const char *TAG = "data_logger";

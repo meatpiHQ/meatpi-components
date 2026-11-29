@@ -36,8 +36,9 @@ void test_record_layout_is_32_bytes_with_the_stamps_in_the_padding(void)
     TEST_ASSERT_EQUAL_size_t(25, offsetof(dl_record_t, flags));
     TEST_ASSERT_EQUAL_size_t(26, offsetof(dl_record_t, check));
     TEST_ASSERT_EQUAL_size_t(28, offsetof(dl_record_t, mono_ms));
-    /* the envelope moved on: 2 with the stamps, 3 with the record's check */
-    TEST_ASSERT_EQUAL_UINT32(3, DL_PS_VERSION);
+    /* the envelope moved on: 2 with the stamps, 3 with the record's check,
+       4 with the name table of 2304 names and its folded check */
+    TEST_ASSERT_EQUAL_UINT32(4, DL_PS_VERSION);
 }
 
 void test_rebase_adds_the_steps_that_came_after_the_record(void)

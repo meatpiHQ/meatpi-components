@@ -50,6 +50,9 @@ void test_journal_trim_cuts_at_a_line_boundary(void);
 void test_relative_rows_take_the_offset(void);
 void test_mf4_prelude_keeps_the_start_at_the_patch_offsets(void);
 
+/* test_registry.c: the name table's rules, run as one block */
+void run_registry_tests(void);
+
 void setUp(void)
 {
 }
@@ -681,5 +684,6 @@ void app_main(void)
     RUN_TEST(test_journal_trim_cuts_at_a_line_boundary);
     RUN_TEST(test_relative_rows_take_the_offset);
     RUN_TEST(test_mf4_prelude_keeps_the_start_at_the_patch_offsets);
+    run_registry_tests();
     UNITY_END();
 }

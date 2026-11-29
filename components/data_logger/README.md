@@ -23,14 +23,63 @@ absorbing; producers never stall. Params and frames have SEPARATE
 rings so a CAN flood can never evict param records (frame ring sized
 by `ring_len`).
 
-Three files share that work (split 2026-10-13, the standard's 700-line
-rule): `data_logger.c` is the core (the registry, the rings, the
-lifecycle, the public API), `data_logger_writer.c` the writer (the task,
+Five files share that work (split 2026-10-13 and 2026-11-29, the
+standard's 700-line rule): `data_logger.c` is the lifecycle and the public
+API, `data_logger_envelope.c` what a warm reset keeps (the name table and
+the two rings, under one lock), `data_logger_registry.c` the name table's
+pure rules (host-tested), `data_logger_writer.c` the writer (the task,
 the two streams and their engine binding, the batches, the gate, the
 clock hooks) and `data_logger_store.c` the card side (open or resume a
 stream's file, rotate, retention, the set-aside of a corrupt file, the
-faults). The writer decides when, the store decides how; the core never
-touches a file.
+faults). The writer decides when, the store decides how; the envelope
+never touches a file.
+
+## The name table (2026-11-29, issue #1107)
+
+A record does not carry its name: it carries the number of a slot in the
+name table, and the writer looks the `source.name` pair up when it writes
+the row. Every producer goes through that table, by a handle it asked for
+(`data_logger_register_param()`) or by name with every value (the sinks,
+the `logger.write` action).
+
+- **Size:** `DL_MAX_PARAMS` = 2304 names of 15 + 31 characters, fixed, no
+  setting (PSRAM is there to be used). AutoPID alone takes 2048
+  parameters (`AP_MAX_PARAMS`, names of 31 characters like the table's);
+  the other 256 are for the device's own values, the rule-written ones
+  and the GPS. Until 2026-11-29 it was 256: a Nissan Ariya config of 351
+  parameters logged 256 names and lost 118 parameters.
+- **A name is found, not searched for:** an index (`dl_reg_index_t`, the
+  slot by the hash of `source.name`, built at boot) answers the lookup
+  every sample makes. A walk of the table with two string compares per
+  slot was the cost of every value before, and would be up to 129 KB of
+  PSRAM read per value at this size.
+- **A name the table does not take is told.** The sinks have nobody to
+  answer, and until 2026-11-29 a refused name lost its values with
+  `dropped` 0, `errors` 0 and no line. Now every refusal counts in
+  `names.refused` on `GET /api/logger` (and the `names:` line of the
+  `logger` command). The first refusal of a full table is one W line with
+  the name and latches the fault `logger_names_full` (detail: the name);
+  the first name that is too long is one W line. `ESP_ERR_NO_MEM` and
+  `ESP_ERR_INVALID_ARG` go back to a caller that has one.
+- **A name lives as long as something writes it.** The table is part of
+  what a warm reset keeps (the records queued over a reset point into
+  it), and nothing ever took a name out: after a config upload that
+  renamed parameters (`PUT /api/autopid/config` applies live) the old
+  names kept their slots through restarts and new files, until a power
+  cut. Now the boot keeps only the names a carried record points at and
+  frees the rest (`dl_reg_sweep`); every producer gives its name again
+  with its next value. So a handle is good until the next restart, and
+  any restart leaves the table with what is still written. Between two
+  restarts names only add up (the unit's sleep is a light sleep: a wake
+  is no boot and frees nothing): 2304 are what a unit can meet in one
+  run before `logger_names_full`, and a restart, not a power cut, is the
+  way out of it. Freeing names while the logger runs was left out on
+  purpose: a producer holds a slot number between its lookup and its
+  push, so a slot freed and given away in between would put a value
+  under another name.
+- **Occupancy:** `data_logger_capacity(&used, &cap)`; main prints it as
+  `WICAN CAPS logger_names=<used>/<cap>` at boot (standard 12),
+  `GET /api/logger` has it live as `names{used, cap, refused}`.
 
 ## Producers
 
@@ -121,7 +170,8 @@ Actions:
 
 - `GET /api/logger`: status JSON: param-stream fields at the top
   level (enabled/running/paused/storage_ok, file, rows, files,
-  written/dropped/errors/rotations) + a `can{}` block (enabled, file,
+  written/dropped/errors/rotations) + a `names{}` block (used, cap,
+  refused: "The name table", since 2026-11-29) + a `can{}` block (enabled, file,
   file_rows, files, queued, frames_written, frames_dropped,
   rotations) + a `clock{}` block (valid, source, steps_this_boot,
   rotations_by_clock, journal_bytes, journal: the "Time" section) +
@@ -290,9 +340,11 @@ case costs. In short: sqlite commits are atomic (the port syncs again,
 their torn tail cut on resume; a corrupt file is set aside as
 `<name>.corrupt` (fault `logger_file_corrupt`, best-effort salvage into a
 fresh file of the old name, `tools/db_recover.py` for the thorough pass)
-and logging goes on in a new file; the registry and both rings live in a
+and logging goes on in a new file; the name table and both rings live in a
 PSRAM `.noinit` envelope so a crash or watchdog loses as little of what
-is queued as can be (`salvaged` in `/api/logger`); every queued record
+is queued as can be (`salvaged` in `/api/logger`); the boot keeps the
+names those records point at and frees every other one (2026-11-29, "The
+name table"); every queued record
 carries a check and the next boot drops one that did not reach the PSRAM
 chip whole before the reset (`salvage_dropped`, case 6: without it such a
 record was written under another parameter's name); `data_logger_stop()`
@@ -331,7 +383,7 @@ no longer depends on the flash worker (`filesystem`, the stream helpers).
 
 ## Testing
 
-- Host: `host_test/` (51 tests: file-name/prefix rules, the export's start, `since` parse, line and window rules, hex filter
+- Host: `host_test/` (58 tests: file-name/prefix rules, the export's start, `since` parse, line and window rules, hex filter
   parse, `.wdl` + csv frame-encoder golden vectors, the recovery
   helpers (torn text/.wdl tails, set-aside names, salvage sanity, CRC,
   the floor under an open, the fault's detail, no corrupt verdict under
@@ -339,7 +391,18 @@ no longer depends on the flash worker (`filesystem`, the stream helpers).
   and the clock rules (the 32-byte record layout, the re-base incl. the
   modulo-32 stamp compare, the monotonic relative time under a backward
   wall step, the rotation rule, the journal lines and markers byte-exact,
-  the mf4 start offsets)).
+  the mf4 start offsets), and the name table's rules (`test_registry.c`,
+  2026-11-29: the name rule, a name found at its slot, every one of 2304
+  names taken and the next refused, the check that follows a new name
+  with one value and catches a changed, a missing and a swapped name, a
+  table from PSRAM judged before it is walked, the sweep that keeps what
+  a queued record points at)).
+- The name table: `tools/testbench/system/log_names_bench.py` (`.\test.ps1
+  lognames`, `LOG NAMES PASS`, issue #1107): 400 new names from the
+  console (`logger names`) all held and in the file with their records,
+  the table filled to its cap and 50 names beyond (counted, one W line,
+  the fault), a plain restart that frees the names while 5 records queued
+  behind the paused gate are written under their own name. TESTING.md.
 - Live: `tools/testbench/data_logger_bench.py` (`test.ps1` stage
   `live datalog`), the full format matrix with CONTENT validation
   (python sqlite3 / csv / wdl_dump byte-exact vs PCAN-sent frames),
@@ -365,9 +428,15 @@ for by the 5 s default batch.
 
 ## Footprint
 
-PSRAM: ~250 KB static (param ring 12 KB + frame ring 192 KB at the
-8192 cap + writer 10 KB + drain 3 KB stacks + registries + CAN queue)
-plus ALL sqlite heap (SQLITE_CONFIG_MALLOC → PSRAM). Internal: one 4 KB
+PSRAM, static, measured from the link map on 2026-11-29: the envelope
+456,864 B (`.ext_ram_noinit`: the name table 129,024 B = 2304 names of
+56 B, the param ring 65,536 B = 2048 records of 32 B, the frame ring
+262,144 B at the 8192 cap, the header) and the name table's index 8,192 B
+(`.ext_ram.bss`). The name table was 14,336 B until that day: the change
+of issue #1107 costs 122,880 B of PSRAM (the bench unit's PSRAM heap had
+2.4 MB free at its lowest before it). Not measured again: the writer's
+10 KB and the drain's 3 KB stacks and the CAN queue. Plus ALL sqlite heap
+(SQLITE_CONFIG_MALLOC → PSRAM). Internal: one 4 KB
 DMA-capable stdio buffer per ACTIVE stream of a format that writes
 through one (csv, jsonl, binary, candump, asc, mf4, blf; not sqlite):
 heap, taken when the logger starts and kept until the reboot (since

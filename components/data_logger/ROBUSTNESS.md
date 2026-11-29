@@ -33,7 +33,7 @@ on the card. The table below says what happens to each place per case.
 | 3 | Power cut mid-write, **binary .wdl** | a torn record made everything after it unreadable; the next boot appended after the garbage | resume walks the file and truncates to the last complete record (`dl_recover_wdl_scan`); files over 16 MB are not resumed (the walk is a full read): a new file starts. `wdl_dump.py` already stops at a torn tail | the torn record + the batch in flight |
 | 4 | Power cut, **mf4 / blf** | single-use files with in-place header patches per commit | unchanged: a cut leaves stale header counts, readers see fewer records | the batch in flight |
 | 5 | **Corrupt file** found: at resume (`PRAGMA quick_check`, files ≤ 8 MB) or at a write (`SQLITE_CORRUPT` / `SQLITE_NOTADB`) | reopen loop, no flag, every record dropped | the file is set aside as `<name>.corrupt` (its `-journal` deleted, at most 2 set-aside files per stream), fault code `logger_file_corrupt` latches in NVS (System Monitor, `/api/faults`), what sqlite can still read is copied into a fresh file with the **old name** (≤ 120 s budget; it keeps its place in the series. The salvaged file has no `ts` index: the port's VFS has no temp files for the sort, so the index build fails on the device and is logged as a warning, the file is complete, queries walk it; `CREATE INDEX records_ts ON records(ts)` on a PC adds it), logging continues in a **new** file. `/api/logger` reports `corrupt`; the Logger page shows a banner; the File Manager labels the file; `tools/db_recover.py` does the thorough pass on a PC | rows sqlite cannot read |
-| 6 | **Crash / watchdog / restart without the clean stop** | the rings were `.bss` (zeroed at boot): every queued record lost | registry + rings live in a PSRAM `.noinit` envelope (magic, version, caps, CRC over the registry names, index sanity, per-record sanity: `data_logger_recover.c`); the next boot writes them **before** anything new and reports `salvaged`. **Since 2026-11-22** (envelope version 3, "The data cache and a reset" below): every record carries a check over its fields and its push number, a record and a ring's indices are one cache line each, and the boot keeps a record only when its check holds for its place (`salvage_dropped` counts the rest) | the records whose cache line had not reached the PSRAM chip at the reset (the newest few; none after a planned restart, whose shutdown hook writes the envelope to the chip); the batch in flight is committed or rolled back (case 1) |
+| 6 | **Crash / watchdog / restart without the clean stop** | the rings were `.bss` (zeroed at boot): every queued record lost | registry + rings live in a PSRAM `.noinit` envelope (magic, version, caps, CRC over the registry names, index sanity, per-record sanity: `data_logger_recover.c`); the next boot writes them **before** anything new and reports `salvaged`. **Since 2026-11-22** (envelope version 3, "The data cache and a reset" below): every record carries a check over its fields and its push number, a record and a ring's indices are one cache line each, and the boot keeps a record only when its check holds for its place (`salvage_dropped` counts the rest). **Since 2026-11-29** (envelope version 4, issue #1107, "The name table and a reset" below): the name table has 2304 slots, a new name and the header reach the chip at once, and the boot keeps only the names a carried record points at | the records whose cache line had not reached the PSRAM chip at the reset (the newest few; none after a planned restart, whose shutdown hook writes the envelope to the chip); the batch in flight is committed or rolled back (case 1) |
 | 7 | **User restart** (web UI / CLI / MQTT), settings apply, OTA, factory reset | `esp_restart()` mid-write | an `esp_register_shutdown_handler` hook flushes and closes both files (synchronous `data_logger_stop`, ≤ 3 s) before the reset | nothing |
 | 8 | **Sleep entry** | `data_logger_stop()` only flagged the writer; main unmounted the card a few calls later, possibly with files open | `data_logger_stop()` waits for the writer to park (files closed) before returning | nothing |
 | 9 | Card removed while logging | writer parks, rings keep absorbing (drop-oldest), resumes on mount | unchanged | ring overflow while the card is out |
@@ -155,14 +155,64 @@ drops it, the rows around it are written). A reset between a batch's
 commit to the card and the write-back of the indices leaves that one
 batch twice in the file.
 
+## The name table and a reset (case 6, 2026-11-29, issue #1107)
+
+A record names its parameter by a slot number of the name table, so the
+table rides in the envelope with the rings: a record carried over a
+reset is written under the name its slot holds. Two things followed from
+that, and neither had been seen as a fault of the envelope:
+
+- **A name was kept for ever.** Nothing took a name out of the table, and
+  a warm reset kept the table whole. A unit that never loses power (the
+  OBD socket of a car) collected every name it ever logged. With 256
+  slots a config of 351 parameters did not fit to begin with, and after
+  an upload that renamed parameters the old names held slots the new ones
+  needed, through restarts and new files; only a power cut (the envelope
+  fails its check) cleared them. The reporter's routine had become "new
+  log file, then pull the power for 30 s".
+- **A full table said nothing.** The sinks returned, the value was gone,
+  `dropped` and `errors` stayed 0.
+
+Since envelope version 4:
+
+- The boot adopts the rings first and then keeps only the names a
+  carried record points at (`dl_reg_sweep`, pure, host-tested); every
+  other slot is freed. A producer gives its name again with its next
+  value, so nothing is lost by it, and the table after any restart holds
+  what is still written (a wake from the unit's light sleep is no boot
+  and frees nothing). A carried record keeps its slot and
+  its name: the kept slots stay where they are, new names take the free
+  ones.
+- The table's check in the header is a fold of one value per name (the
+  CRC of its source and name, mixed with its slot number by a
+  multiplication: a plain XOR of CRCs is the same with two names in each
+  other's slots, which the host test caught). A new name updates it with
+  that one value, and the name and the header are written to the chip at
+  once (`esp_cache_msync`), so the envelope on the chip fits a reset at
+  any moment. The sweep's result goes to the chip the same way, and so
+  does a clean start: without it the header of a later name would sit on
+  the chip beside slots still holding what the power-up left there.
+- An envelope of version 3 is discarded once, at the first boot of the
+  new firmware (a planned restart: its shutdown hook had flushed the
+  files, nothing was queued).
+
+What stays as it was: between two restarts names only add up. 2304 are
+what a unit can meet in one run; then the first refused name is a W line
+and the fault `logger_names_full`, every refusal counts in
+`names.refused`, and a restart (not a power cut) frees the table.
+
 ## Surfaces
 
+- `GET /api/logger`: `names{used, cap, refused}` (the name table: what it
+  holds, what it can hold, the names it did not take since boot).
 - `GET /api/logger`: `salvaged` (records carried over the last warm
   reset), `salvage_dropped` (carried records the boot dropped: their
   check did not hold), `corrupt` (set-aside files on the card).
 - Fault codes: `logger_file_corrupt` (detail = the file), `logger_storage_error`
   (detail = the stream, `params` or `can`: the card; `params: out of internal
-  RAM`: the unit's memory, the card is not the problem, case 14).
+  RAM`: the unit's memory, the card is not the problem, case 14),
+  `logger_names_full` (detail = the first name the full table refused; a
+  restart frees the table, 2026-11-29).
 - Events: `logger.error {count}` fires for "corrupt" as it does for
   "write".
 - Logger page: a banner while set-aside files exist; a chip when records
@@ -175,7 +225,35 @@ batch twice in the file.
 - Host: `host_test/`, text tail, .wdl resync, set-aside names, record
   and ring sanity, CRC, the record check and the ring's keep rule
   (test_recover.c), the export's query values (test_main.c); 49 tests
-  pass (2026-11-22).
+  pass (2026-11-22). The name table's rules (test_registry.c, 7 cases,
+  2026-11-29); 58 tests pass.
+- Bench, 2026-11-29, the name table (issue #1107): `.\test.ps1 lognames`
+  (`tools/testbench/system/log_names_bench.py`) on the bench unit, the
+  logger on as sqlite with `autopid_log` changed (the reporter's
+  settings), the names from the console.
+
+  | Build | 400 new names | Names in the file | `names` on /api/logger | Table filled to its cap + 50 | After a plain restart |
+  |---|---|---|---|---|---|
+  | 6.0.0-beta.15 | 225 held, 175 refused | 256 | not there (`dropped` 0, `errors` 0, no line) | not run: no cap to read | a new name is refused; taken only after a 30 s power cut (`internal/issue_1107/tools/registry_repro.py`) |
+  | this change | 400 held, 0 refused | 432 (the 400, the restart leg's one, the unit's own 31) | used 31 -> 432, refused 0 | 1872 held, 50 refused, refused 51 with one more name, ONE W line and the fault `logger_names_full`, both naming `lognames.f1872`; 2304 names in the file | used 32, a new name taken, 5 records queued behind the paused gate written under their own name (`salvaged` 5) |
+
+  No E line of data_logger, no unexpected reset in 3 planned restarts, the
+  writer's stack headroom 5680 B, the internal heap's floor 42 KB.
+- Bench, 2026-11-29, the records carried over a reset with envelope
+  version 4 (the names are swept at every boot now, so every boot gives
+  the names again while carried records still point at the kept ones):
+  the loop of 2026-11-22 below, `internal/issue_wrong_log_row/
+  repro_restart_rows.py`, on the image `d190232c...`.
+
+  | Reset | Resets | Wrong rows | Records carried over | Dropped by their check | Places with a row missing |
+  |---|---|---|---|---|---|
+  | a crash (`restart_tracker --panic`) | 12 | 0 | 47 | 18 | 2 |
+  | `POST /api/restart` | 12 | 0 | 154 | 0 | 0 |
+
+  With the logger switched off again the records queued at that restart
+  stay queued (12 after the loop, `names.used` 12: the names they point
+  at are kept); they are written when the logger is next switched on, or
+  gone with a power cut.
 - Bench, 2026-11-22, the records carried over a reset (case 6 and "The
   data cache and a reset"): `internal/issue_wrong_log_row/repro_restart_rows.py`
   on the bench unit with ECU sim v2 standing still (30 parameters, a row

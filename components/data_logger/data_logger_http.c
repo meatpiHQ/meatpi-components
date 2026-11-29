@@ -45,7 +45,7 @@ static const char *TAG = "data_logger";
 static esp_err_t logger_handler(httpd_req_t *req)
 {
     data_logger_stats_t st;
-    char body[1152];
+    char body[1280];
 
     (void)data_logger_stats(&st);
     snprintf(body, sizeof(body),
@@ -56,6 +56,7 @@ static esp_err_t logger_handler(httpd_req_t *req)
              "\"queued\":%lu,"
              "\"written\":%lu,\"dropped\":%lu,\"errors\":%lu,"
              "\"rotations\":%lu,"
+             "\"names\":{\"used\":%lu,\"cap\":%lu,\"refused\":%lu},"
              "\"can\":{\"enabled\":%s,\"file\":\"%s\","
              "\"file_rows\":%lu,\"files\":%lu,\"queued\":%lu,"
              "\"frames_written\":%lu,\"frames_dropped\":%lu,"
@@ -78,6 +79,8 @@ static esp_err_t logger_handler(httpd_req_t *req)
              (unsigned long)st.queued,
              (unsigned long)st.written, (unsigned long)st.dropped,
              (unsigned long)st.errors, (unsigned long)st.rotations,
+             (unsigned long)st.names_used, (unsigned long)st.names_cap,
+             (unsigned long)st.names_refused,
              st.can_enabled ? "true" : "false",
              st.can_file,
              (unsigned long)st.can_file_rows,

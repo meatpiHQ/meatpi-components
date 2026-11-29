@@ -1,5 +1,7 @@
 idf_component_register(
     SRCS "data_logger.c"
+         "data_logger_envelope.c"
+         "data_logger_registry.c"
          "data_logger_writer.c"
          "data_logger_store.c"
          "data_logger_settings.c"

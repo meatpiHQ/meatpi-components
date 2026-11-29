@@ -36,5 +36,13 @@ TEST DONE
 ```
 
 `Failed to post esp_http_server event` log lines are benign (no default event
-loop in this app; tracked in CHECKLIST). Last verified green: 2026-07-02 on
-WiCAN Pro.
+loop in this app; tracked in CHECKLIST). Last verified green: 2026-11-29 on
+WiCAN Pro (every marker above, `errors=0`).
+
+**The runner's judge is not the markers' judge.** `.\test.ps1 target` passes a
+run that reaches `TEST DONE` without a crash; it does not compare the markers
+above. Read them. On 2026-11-29 the app reached `TEST DONE` with `FSFILE`,
+`MISS1` and `MISS2` at 404 and two E lines: the server task's stack moved to
+PSRAM on 2026-10-31, every file it touches goes through the flash worker
+since, and this app never started the worker (`flash_jobs_init()`, which main
+does). The app starts it now, as main does.

@@ -18,6 +18,7 @@
 #include "nvs_flash.h"
 
 #include "filesystem.h"
+#include "flash_jobs.h"
 #include "http_server_manager.h"
 
 static const char *TAG = "hsm_test";
@@ -92,6 +93,11 @@ static int http_get(const char *path, char *body, size_t body_len)
 void app_main(void)
 {
     ESP_ERROR_CHECK(nvs_flash_init());
+    /* the server task's stack is in PSRAM since 2026-10-31: every file it
+       reads or writes goes through the flash worker, as in main. Without
+       this the three file legs below answered 404 behind a green "TEST
+       DONE" (found 2026-11-29) */
+    ESP_ERROR_CHECK(flash_jobs_init());
     ESP_ERROR_CHECK(esp_netif_init());   /* loopback needs the netif/lwIP stack */
     /* httpd posts lifecycle events; without a default loop every request
        logs "Failed to post esp_http_server event: ESP_ERR_INVALID_STATE" */

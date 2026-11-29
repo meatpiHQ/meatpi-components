@@ -63,7 +63,17 @@ TEST DONE
 ```
 
 Phase 2 cleans up (restores `api_test` defaults, deletes the marker), so
-re-runs behave identically. Last verified green: 2026-07-03 on WiCAN Pro.
+re-runs behave identically. Last verified green: 2026-11-29 on WiCAN Pro
+(every marker above, `errors=0`).
+
+**The app starts the flash worker, as main does** (`flash_jobs_init()`, since
+2026-11-29). The server task's stack is in PSRAM since 2026-10-31 and every
+settings write and file route reaches the flash only through the worker.
+Without it the app logged `'api_test' persist failed`, answered `FS-INFO
+ok=0` and `PUT-OK ok=0`, never restarted and never printed `TEST DONE`
+(found 2026-11-29, a month after the change that broke it). A run that
+dies between the two phases leaves the marker behind and the next run
+starts in phase 2 with `value7=0` and `planned=0`: run it once more.
 
 ## Not covered here
 

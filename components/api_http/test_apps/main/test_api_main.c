@@ -25,6 +25,7 @@
 #include "api_http.h"
 #include "dev_status_manager.h"
 #include "filesystem.h"
+#include "flash_jobs.h"
 #include "http_server_manager.h"
 #include "log_manager.h"
 #include "restart_tracker.h"
@@ -250,6 +251,12 @@ void app_main(void)
     ESP_ERROR_CHECK(err);
 
     /* ---- compose like main (ARCHITECTURE §11 boot order) ------------------ */
+    /* the flash worker first, as in main: the server task's stack is in
+       PSRAM since 2026-10-31, so a settings PUT or a file route reaches the
+       flash only through it. Without it every such leg failed (`persist
+       failed`, FS-INFO ok=0) and the app never got to its restart (found
+       2026-11-29) */
+    ESP_ERROR_CHECK(flash_jobs_init());
     ESP_ERROR_CHECK(log_manager_init());
     ESP_ERROR_CHECK(restart_tracker_init());
     ESP_ERROR_CHECK(dev_status_manager_init());

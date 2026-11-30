@@ -807,7 +807,7 @@ a chip down with wire notes, a chip left on V2.3.22, and a self-test pass).
   offer still opens once after the power came on.
   The popup rules (`.qs-pop*`, `.qs-spin`) live in index.html since both
   pages use them. Probes: `probe_chip_prompt.mjs` (six scenes); bench:
-  `.	est.ps1 chipprompt`.
+  `.\test.ps1 chipprompt`.
 - **Automate > Data destinations.** One status chip per row in a fixed
   column with a fixed vocabulary (`Not applied yet`, `Destinations
   paused`, `Paused`, `Waiting for <names>`, `Failing · retry in N s`,

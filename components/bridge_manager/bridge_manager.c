@@ -257,7 +257,18 @@ esp_err_t bridge_manager_losses(const char *bridge_name, bool side_b,
         return ESP_ERR_INVALID_ARG;
     }
 
-    return bm_pump_losses(bridge_name, side_b, out, cap, count);
+    return bm_pump_losses(bridge_name, side_b, false, out, cap, count);
+}
+
+esp_err_t bridge_manager_held(const char *bridge_name, bool side_b,
+                              bridge_loss_t *out, int cap, int *count)
+{
+    if (bridge_name == NULL || out == NULL || count == NULL || cap < 0)
+    {
+        return ESP_ERR_INVALID_ARG;
+    }
+
+    return bm_pump_losses(bridge_name, side_b, true, out, cap, count);
 }
 
 const char *bridge_manager_reason(const char *bridge_name)

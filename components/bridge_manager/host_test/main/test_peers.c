@@ -103,7 +103,7 @@ static void test_an_end_that_empties_is_reported_once(void)
     TEST_ASSERT_EQUAL(0, s_gone);
 
     s_clients = 0;                   /* and leaves */
-    bm_peers_poll(&st, &TCP, &CHIP);
+    TEST_ASSERT_EQUAL_UINT(BM_PEERS_A_GONE, bm_peers_poll(&st, &TCP, &CHIP));
     TEST_ASSERT_EQUAL(1, s_gone);
     TEST_ASSERT_EQUAL_PTR(&TCP, s_gone_from);
 
@@ -151,8 +151,17 @@ static void test_an_end_that_cannot_count_is_never_reported(void)
     s_clients = 1;
     bm_peers_poll(&st, &TCP, &UART);
     s_clients = 0;
-    bm_peers_poll(&st, &TCP, &UART);
+    /* ... but the look still says that the end emptied (2026-11-30: the
+       bridge's codec hears of it), once */
+    TEST_ASSERT_EQUAL_UINT(BM_PEERS_A_GONE, bm_peers_poll(&st, &TCP, &UART));
+    TEST_ASSERT_EQUAL_UINT(0, bm_peers_poll(&st, &TCP, &UART));
     TEST_ASSERT_EQUAL(0, s_gone);
+
+    /* the server written as end b */
+    s_clients = 1;
+    TEST_ASSERT_EQUAL_UINT(0, bm_peers_poll(&st, &UART, &TCP));
+    s_clients = 0;
+    TEST_ASSERT_EQUAL_UINT(BM_PEERS_B_GONE, bm_peers_poll(&st, &UART, &TCP));
 }
 
 void run_peers_tests(void)

@@ -18,6 +18,8 @@ void run_autobaud_tests(void);
 void run_timing_tests(void);
 /* test_tx_slots.c: the driver's transmit slots and a bus-off (can_tx_slots.c) */
 void run_tx_slots_tests(void);
+/* test_id_list.c: a connection row's list of CAN IDs (can_id_list.c) */
+void run_id_list_tests(void);
 
 /* ---- filter / mask match ------------------------------------------------ */
 
@@ -300,6 +302,7 @@ void app_main(void)
     run_autobaud_tests();
     run_timing_tests();
     run_tx_slots_tests();
+    run_id_list_tests();
 
     UNITY_END();
 }

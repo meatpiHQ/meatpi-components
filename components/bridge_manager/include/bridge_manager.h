@@ -35,7 +35,7 @@
  *                components (translator_slcan, …) register codecs; only "raw"
  *                (byte-transparent) is built in.
  *  - BRIDGE:     one settings-configured pairing {name, a, b, translator,
- *                enabled}. Built once at start() from the boot-applied
+ *                enabled, can_ids}. Built once at start() from the boot-applied
  *                settings (standard §4.2 reboot-to-apply: the spec's "live
  *                re-apply" is superseded by the standard, which wins).
  *
@@ -143,7 +143,24 @@ typedef struct
      *  (The `obd` jack: an app that went away in the middle of its monitor
      *  held the OBD chip until a cap of two minutes.) */
     void (*far_gone)(const void *from);
+    /** OPTIONAL (2026-11-30). An endpoint that can hand ONE bridge a part
+     *  of its stream, named by the text of the bridge's row (`can_ids`: the
+     *  `can` jack reads it as a list of CAN IDs). Both or neither.
+     *  select_check() says whether a text is one the endpoint takes, with
+     *  a sentence for the user in @p err when it is not (the settings
+     *  validator asks: any task, no I/O, nothing changes). subscribe_sel()
+     *  is subscribe() with that text, called in its place for a row that
+     *  carries one. NULL = the endpoint has one stream for every bridge. */
+    esp_err_t (*select_check)(const char *spec, char *err, size_t err_len);
+    esp_err_t (*subscribe_sel)(QueueHandle_t q, const char *spec);
+    /** OPTIONAL (2026-11-30). What the endpoint held back ON PURPOSE from
+     *  the bridge that subscribed with @p q, by name, since that subscribe
+     *  (the `can` jack: `not_listed`, the frames outside the row's list).
+     *  No loss: the row asked for it. Same shape and rules as losses(). */
+    int (*held)(QueueHandle_t q, bridge_loss_t *out, int cap);
 } bridge_endpoint_t;
+
+#define BRIDGE_MANAGER_SELECT_MAX 600 /* characters of a row's `can_ids` */
 
 /**
  * A translator: stateful stream codec (bytes arrive fragmented across
@@ -193,6 +210,18 @@ typedef struct
      *  (every pre-2026-07-22 translator) = old behavior exactly. */
     uint32_t  flush_ms;
     esp_err_t (*flush)(void *ctx, bridge_sink_fn_t sink, void *sink_arg);
+
+    /** OPTIONAL (2026-11-30). For a codec whose two directions share
+     *  state (slcan: a client sets its acceptance filter on encode, the
+     *  filter applies on decode). Called once per bridge, after both
+     *  ctx_init calls, with the two contexts. Both directions run in the
+     *  one pump task of their bridge: what they share needs no lock. */
+    void (*ctx_pair)(void *ctx_a2b, void *ctx_b2a);
+    /** OPTIONAL (2026-11-30). End `b` of the bridge had peers and has none
+     *  left (the last client of a TCP server went away): what a client set
+     *  for its session ends with it. From the pump task. Never called for
+     *  an end that cannot count its peers (a UART, a UDP port). */
+    void (*peers_gone)(void *ctx_a2b, void *ctx_b2a);
 } bridge_translator_t;
 
 typedef struct
@@ -232,6 +261,13 @@ esp_err_t bridge_manager_stats(const char *bridge_name, bridge_stats_t *out);
  *  runs. `/api/bridges` shows them as `losses.a` and `losses.b`. */
 esp_err_t bridge_manager_losses(const char *bridge_name, bool side_b,
                                 bridge_loss_t *out, int cap, int *count);
+
+/** What one end of a running bridge held back on purpose, as its endpoint
+ *  reports it (bridge_endpoint_t.held): the same call as
+ *  bridge_manager_losses(). `/api/bridges` shows it as `held.a` and
+ *  `held.b`. */
+esp_err_t bridge_manager_held(const char *bridge_name, bool side_b,
+                              bridge_loss_t *out, int cap, int *count);
 
 /** Why a configured, ENABLED bridge is not running since start (2026-10-29):
  *  the endpoint or translator its row names was never registered in this

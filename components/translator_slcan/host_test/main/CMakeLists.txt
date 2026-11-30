@@ -6,7 +6,9 @@ set(root "${comp_dir}/..")
 
 idf_component_register(
     SRCS "test_main.c"
+         "test_accept.c"
          "${comp_dir}/translator_slcan_codec.c"
+         "${comp_dir}/translator_slcan_accept.c"
     INCLUDE_DIRS
         "${comp_dir}"
         "${root}/bridge_manager/include"

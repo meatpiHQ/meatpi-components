@@ -145,6 +145,12 @@ esp_err_t bm_settings_register(void);
 
 const bm_bridge_cfg_t *bm_core_bridge_cfg(int idx);/* NULL past end        */
 
+/** The `can_ids` text of the row bm_core_bridge_cfg(@p idx) returns ("" for
+ *  a row without one and past the end). Kept beside the config, not in it:
+ *  bm_validate_bridges holds a table of bm_bridge_cfg_t on its caller's
+ *  stack, and the text may be BRIDGE_MANAGER_SELECT_MAX characters. */
+const char *bm_core_bridge_can_ids(int idx);
+
 int  bm_settings_count(void);         /* configured bridge slots            */
 bool bm_settings_is_configured(void); /* boot apply ran (standard §4.3)     */
 
@@ -154,9 +160,10 @@ esp_err_t bm_pump_start_all(void);
 void      bm_pump_stop_all(void);
 esp_err_t bm_pump_stats(const char *bridge_name, void *stats_out);
 
-/** bridge_manager_losses(): @p out is a bridge_loss_t array. */
-esp_err_t bm_pump_losses(const char *bridge_name, bool side_b, void *out,
-                         int cap, int *count);
+/** bridge_manager_losses() and, with @p held, bridge_manager_held():
+ *  @p out is a bridge_loss_t array. */
+esp_err_t bm_pump_losses(const char *bridge_name, bool side_b, bool held,
+                         void *out, int cap, int *count);
 
 /** Why a configured, enabled bridge was not built at the last start: a
  *  short sentence (the unregistered endpoint or translator named, or a

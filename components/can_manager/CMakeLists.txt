@@ -12,6 +12,7 @@ idf_component_register(
          "can_core_node.c"
          "can_core_link.c"
          "can_core_filter.c"
+         "can_id_list.c"
          "can_core_recovery.c"
          "can_autobaud_core.c"
          "can_timing_core.c"

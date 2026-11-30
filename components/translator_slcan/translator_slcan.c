@@ -27,6 +27,8 @@
  */
 #include "translator_slcan.h"
 
+#include <inttypes.h>
+
 #include "esp_log.h"
 
 #include "bridge_manager.h"
@@ -50,6 +52,30 @@ static void slcan_state_bitrate(uint16_t kbps)
     }
 }
 
+/* an slcan client changed its acceptance filter (M / m / W). Said at I
+   once, when a filter comes into force, so that a client that receives
+   less than the bus carries can be told why from the log; every later
+   change of it is at D (standard §10: the transition at INFO, what may
+   repeat at DEBUG: a client writes these commands as often as it likes) */
+static void slcan_say_filter(uint32_t code, uint32_t mask, bool single,
+                             bool was_open)
+{
+    const char *mode = single ? "single" : "dual";
+
+    if (was_open && mask != UINT32_MAX)
+    {
+        ESP_LOGI(TAG, "a client set its acceptance filter: code %08" PRIX32
+                      ", mask %08" PRIX32 ", %s filter mode", code, mask,
+                 mode);
+    }
+    else
+    {
+        ESP_LOGD(TAG, "a client's acceptance filter now: code %08" PRIX32
+                      ", mask %08" PRIX32 ", %s filter mode%s", code, mask,
+                 mode, (mask == UINT32_MAX) ? " (every frame passes)" : "");
+    }
+}
+
 esp_err_t translator_slcan_init(void)
 {
     esp_err_t err = bridge_manager_register_translator(&translator_slcan_desc);
@@ -57,6 +83,7 @@ esp_err_t translator_slcan_init(void)
     if (err == ESP_OK)
     {
         slcan_bitrate_hook = slcan_state_bitrate;
+        slcan_filter_hook = slcan_say_filter;
         ESP_LOGI(TAG, "registered 'slcan' codec");
     }
     return err;

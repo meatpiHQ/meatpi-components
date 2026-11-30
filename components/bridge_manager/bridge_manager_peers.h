@@ -52,13 +52,17 @@ esp_err_t bm_peers_send(const bridge_endpoint_t *dst,
                         const bridge_endpoint_t *src, const uint8_t *data,
                         size_t len);
 
+#define BM_PEERS_A_GONE 1u /* end `a` had peers and has none now */
+#define BM_PEERS_B_GONE 2u /* end `b` likewise                   */
+
 /** One look at both ends of a bridge (the pump, about ten times a second):
  *  an end that had peers and has none now is reported to the other end
  *  (far_gone), once per time it empties. An end that cannot count its
  *  peers is never reported; an end that does not want to know is not
- *  told. */
-void bm_peers_poll(bm_peers_t *st, const bridge_endpoint_t *a,
-                   const bridge_endpoint_t *b);
+ *  told. Returns the ends that emptied at this look (BM_PEERS_x_GONE,
+ *  since 2026-11-30: the bridge's codec hears of end `b`). */
+unsigned bm_peers_poll(bm_peers_t *st, const bridge_endpoint_t *a,
+                       const bridge_endpoint_t *b);
 
 #ifdef __cplusplus
 }

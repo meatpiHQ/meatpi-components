@@ -34,8 +34,15 @@
  * TX from any bridge serializes through can_manager_send. ONE ingress
  * filter for the whole jack (bep_can_set_filter, mqtt_can's setting):
  * with several consumers attached the filter restricts what ALL of them
- * see, per-consumer filters are out of scope (documented in the README).
- * The pump runs only while at least one bridge is subscribed.
+ * see. The pump runs only while at least one bridge is subscribed.
+ *
+ * A list of CAN IDs per bridge since 2026-11-30 (the row's `can_ids`,
+ * can_manager/include/can_id_list.h): a bridge that subscribed with one
+ * gets the frames of its list alone, packed into chunks of its own, and
+ * the others keep the whole stream. Asked for by a client that wanted
+ * about 20 IDs of a bus with 1130 frames a second: it received them all
+ * over WiFi (21 KB/s) and threw the rest away. It works behind the
+ * jack-wide filter: a frame that one holds back reaches no list.
  */
 #include <string.h>
 
@@ -47,12 +54,16 @@
 
 #include "bridge_manager.h"
 #include "can_frame_wire.h"
+#include "can_id_list.h"
 #include "can_manager.h"
 #include "can_core.h"
 
 #include "bridge_endpoints_private.h"
 
 #define BEP_CAN_MAX_SUBS 4
+
+_Static_assert(BRIDGE_MANAGER_SELECT_MAX <= CAN_ID_LIST_TEXT_MAX,
+               "a bridge row may carry a longer CAN ID list than the jack reads");
 
 static const char *TAG = "bridge_endpoints";
 
@@ -82,6 +93,14 @@ static volatile bool s_can_pump_run;
    when a bridge takes the slot): each bridge's own share on /api/bridges */
 static uint32_t s_can_rx_drops[BEP_CAN_MAX_SUBS];
 static uint32_t s_can_tx_malformed;     /* chunks that were not whole frames   */
+
+/* the list of CAN IDs of each subscriber slot (count 0 = the whole stream),
+   written while the slot is free and read by the pump while it is taken;
+   the frames a list held back; the chunk the pump packs for a slot with a
+   list. PSRAM: 4 x (388 + 130) bytes */
+static can_id_list_t s_can_sel[BEP_CAN_MAX_SUBS] EXT_RAM_BSS_ATTR;
+static uint32_t s_can_not_listed[BEP_CAN_MAX_SUBS] EXT_RAM_BSS_ATTR;
+static bridge_chunk_t s_can_own[BEP_CAN_MAX_SUBS] EXT_RAM_BSS_ATTR;
 
 /* ---- TX: a queue of the jack's own, so no bridge pump waits for the bus ------
  *
@@ -318,7 +337,21 @@ static void can_pump_task(void *arg)
     {
         if (xQueueReceive(s_can_rx_q, &f, pdMS_TO_TICKS(100)) == pdTRUE)
         {
-            c.len = (uint16_t)can_wire_encode(&f, c.data);
+            /* the subscribers of this pass. Snapshot under the lock, send
+             * OUTSIDE it (queue API is forbidden inside an IDF critical
+             * section). */
+            QueueHandle_t qs[BEP_CAN_MAX_SUBS];
+
+            portENTER_CRITICAL(&s_can_lock);
+            memcpy(qs, (const void *)s_can_qs, sizeof(qs));
+            portEXIT_CRITICAL(&s_can_lock);
+
+            c.len = 0;
+
+            for (int i = 0; i < BEP_CAN_MAX_SUBS; i++)
+            {
+                s_can_own[i].len = 0;
+            }
 
             /* COALESCE: pack whatever the bus already queued into the
              * same chunk (a chunk is a plain concatenation of wire
@@ -326,25 +359,45 @@ static void can_pump_task(void *arg)
              * Lifts frame-bound transports (WS was 1 frame = 1 WS
              * frame = ~676 fps) toward bus rate at zero added latency
              * (only frames ALREADY waiting are packed; an idle bus
-             * still ships 1-frame chunks immediately). */
-            while (c.len + CAN_WIRE_MAX <= BRIDGE_MANAGER_CHUNK_SIZE &&
-                   xQueueReceive(s_can_rx_q, &f, 0) == pdTRUE)
+             * still ships 1-frame chunks immediately). A bridge with a
+             * list of CAN IDs gets a chunk of its own, of the frames of
+             * its list (never longer than the full one). */
+            do
             {
-                c.len += (uint16_t)can_wire_encode(&f, c.data + c.len);
-            }
+                const uint8_t *wire = c.data + c.len;
+                uint16_t n = (uint16_t)can_wire_encode(&f, c.data + c.len);
 
-            /* fan-out: every subscribed bridge gets a full copy.
-             * Snapshot under the lock, send OUTSIDE it (queue API is
-             * forbidden inside an IDF critical section). */
-            QueueHandle_t qs[BEP_CAN_MAX_SUBS];
+                c.len += n;
 
-            portENTER_CRITICAL(&s_can_lock);
-            memcpy(qs, (const void *)s_can_qs, sizeof(qs));
-            portEXIT_CRITICAL(&s_can_lock);
+                for (int i = 0; i < BEP_CAN_MAX_SUBS; i++)
+                {
+                    if (qs[i] == NULL || s_can_sel[i].count == 0)
+                    {
+                        continue;
+                    }
 
+                    if (can_id_list_match(&s_can_sel[i], f.id, f.ext))
+                    {
+                        memcpy(s_can_own[i].data + s_can_own[i].len, wire, n);
+                        s_can_own[i].len += n;
+                    }
+                    else
+                    {
+                        s_can_not_listed[i]++;
+                    }
+                }
+            } while (c.len + CAN_WIRE_MAX <= BRIDGE_MANAGER_CHUNK_SIZE &&
+                     xQueueReceive(s_can_rx_q, &f, 0) == pdTRUE);
+
+            /* fan-out: every subscribed bridge gets a full copy of its
+             * chunk; a list that let nothing pass sends nothing */
             for (int i = 0; i < BEP_CAN_MAX_SUBS; i++)
             {
-                if (qs[i] != NULL && xQueueSend(qs[i], &c, 0) != pdTRUE)
+                const bridge_chunk_t *out =
+                    (s_can_sel[i].count == 0) ? &c : &s_can_own[i];
+
+                if (qs[i] != NULL && out->len > 0 &&
+                    xQueueSend(qs[i], out, 0) != pdTRUE)
                 {
                     s_can_rx_drops[i]++; /* that bridge's queue is full */
                 }
@@ -383,9 +436,36 @@ void bep_can_bind_restart(void)
     can_manager_on_bus_up(bep_can_rebind);
 }
 
+esp_err_t bep_can_select_check(const char *spec, char *err, size_t err_len)
+{
+    return can_id_list_parse(spec, NULL, err, err_len) ? ESP_OK
+                                                       : ESP_ERR_INVALID_ARG;
+}
+
+int bep_can_held(QueueHandle_t q, bridge_loss_t *out, int cap)
+{
+    for (int i = 0; i < BEP_CAN_MAX_SUBS; i++)
+    {
+        if (s_can_qs[i] == q && s_can_sel[i].count > 0 && cap > 0)
+        {
+            /* the frames outside this bridge's list of CAN IDs */
+            out[0] = (bridge_loss_t){ "not_listed", s_can_not_listed[i] };
+            return 1;
+        }
+    }
+
+    return 0; /* a bridge without a list: nothing is held back */
+}
+
 esp_err_t bep_can_subscribe(QueueHandle_t q)
 {
+    return bep_can_subscribe_sel(q, "");
+}
+
+esp_err_t bep_can_subscribe_sel(QueueHandle_t q, const char *spec)
+{
     int slot = -1;
+    char why[96] = "";
 
     portENTER_CRITICAL(&s_can_lock);
 
@@ -405,6 +485,22 @@ esp_err_t bep_can_subscribe(QueueHandle_t q)
     }
 
     s_can_rx_drops[slot] = 0;
+    s_can_not_listed[slot] = 0;
+
+    /* the slot is free: the pump does not read its list. A text that does
+       not read is refused when it is saved (select_check), so one that
+       reaches this place was stored by another firmware: the bridge runs
+       on with the whole stream, said at W, and is not held up for it */
+    if (!can_id_list_parse(spec, &s_can_sel[slot], why, sizeof(why)))
+    {
+        ESP_LOGW(TAG, "can: a connection's list of CAN IDs is not read (%s), "
+                 "it gets every frame", why);
+    }
+    else if (s_can_sel[slot].count > 0)
+    {
+        ESP_LOGI(TAG, "can: a connection gets the frames of its list of "
+                 "CAN IDs only (%d entries)", (int)s_can_sel[slot].count);
+    }
 
     if (s_can_nsubs > 0)
     {

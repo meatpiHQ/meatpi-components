@@ -1521,6 +1521,17 @@ preview, in-use marking; chunk `web/files.js`) · Logs · System Monitor
 
 ## Connections card (Settings page: the bridge builder)
 
+**The list of CAN IDs of a row (`can_ids`, 2026-11-30; Ali chose the layout with a button).** A row with the CAN bus has a
+button at the right edge of its second line: `CAN IDs: All`, or `CAN IDs: <entries>` in the primary tint when a list is set.
+A click opens the field under the row (`.bridsbox`): the heading with an info bubble (`CANIDS_INFO`), the list as typed, a
+line that counts the entries while typing or says why the text is no list, and Clear. `canIdsCheck()` reads the list as the
+firmware does (`can_manager/can_id_list.c`) and answers in the same words; a list that does not read opens its field by
+itself, shows `CAN IDs: check`, and holds the staging back like every other error of the card. The list is a key of the
+row: read from the device, written back by `compile()` for rows of the CAN bus when it is not empty, and kept in the row
+while the interface is switched to the OBD chip and back. The second line of every row was regrouped the same day: each
+label and its field are one group (`.brf`), so a wrapped line never parts them. Probe: `probe_can_ids.mjs`
+(`CAN IDS PROBE PASS`, 28 checks).
+
 Pure settings composition, ZERO firmware surface: each row is
 [interface ▾] ⇄ [connection ▾] with contextual fields (TCP/UDP → port,
 WebSocket → path, CAN → protocol raw/slcan/gvret/realdash) + enabled +

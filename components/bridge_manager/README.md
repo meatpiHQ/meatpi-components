@@ -19,6 +19,7 @@ one translator component. No combinatorial code.
 | `bridge_manager_register_translator(tr)` | Pre-start only; the translator component registers itself in its `_init()` (a legitimate downward edge). `ctx_size ≤ 256`. |
 | `bridge_manager_stats(name, *out)` | Per-bridge chunk/byte counters + send/codec errors. |
 | `bridge_manager_losses(name, side_b, out, cap, &count)` | What the endpoint at one end of a running bridge lost, by name (2026-11-18): the endpoint's optional `losses` hook, asked with the queue that bridge subscribed. `count` 0 = the endpoint reports none. |
+| `bridge_manager_held(name, side_b, out, cap, &count)` | What that end held back from the bridge on purpose, by name (2026-11-30): the endpoint's optional `held` hook, the same call as `bridge_manager_losses()`. The `can` jack reports `not_listed` for a row with `can_ids`. |
 
 ## Data path
 
@@ -111,10 +112,52 @@ one translator component. No combinatorial code.
   OBD chip until a cap of two minutes. A translated bridge calls `send()`:
   no codec sits on the chip's jack.
 
+## A row's part of a stream (`can_ids`, 2026-11-30)
+
+A bridge gets the whole stream of each of its ends. A client that wanted
+about 20 CAN IDs of a bus with 1,130 frames a second received them all
+over WiFi and threw the rest away. A row may now carry a text, `can_ids`,
+that names the part it wants. This component does not read the text; the
+endpoint that takes one does, through optional members of
+`bridge_endpoint_t` (`bridge_manager_select.c`, host-tested):
+
+- `select_check(spec, err, err_len)`: is the text one the endpoint reads?
+  The settings validator asks at a runtime PUT and returns the endpoint's
+  sentence with the row's name in front (`br_slcan: CAN IDs: 'XYZ' is not
+  a CAN ID (hex, up to 1FFFFFFF)`). A row with a text and no end that
+  takes one is refused (`a list of CAN IDs needs the CAN bus at one end`).
+  The boot pass asks nobody: the jacks register after it.
+- `subscribe_sel(q, spec)`: `subscribe(q)` with the text, called in its
+  place for a row that carries one. A text the endpoint cannot read must
+  not fail the subscribe (a refused subscribe other than
+  `ESP_ERR_INVALID_STATE` stops every bridge): the `can` jack subscribes
+  to the whole stream and says so at W.
+- `held(q, out, cap)`: what the endpoint held back from that bridge on
+  purpose, in the shape of `losses`. No loss, so it has its own place on
+  `/api/bridges` (`held.a`, `held.b`).
+
+The one endpoint that takes a text today is the `can` jack: a list of CAN
+IDs (`can_manager/include/can_id_list.h` has the grammar,
+`bridge_endpoints/README.md` what the jack does with it). A stored text on
+a row whose ends take none is not used and said at W when the bridge is
+built.
+
+Two optional members of `bridge_translator_t` came with it, for the slcan
+codec's acceptance filter (`bridge_manager_codec.c`, host-tested):
+`ctx_pair(ctx_a2b, ctx_b2a)`, called once after both `ctx_init` calls, for
+a codec whose two directions share state (both run in the one pump task
+of their bridge, so no lock); and `peers_gone(ctx_a2b, ctx_b2a)`, called
+when end `b` had peers and has none left, so that what a client set for
+its session ends with it. `bm_peers_poll()` returns the ends that emptied
+for this.
+
 ## Settings (`"bridge_manager"`, version 2)
 
 `bridges`: bounded array (maxItems `BRIDGE_MANAGER_MAX_BRIDGES`, 6) of
-`{name, a, b, translator (default "raw"), enabled (default false)}`.
+`{name, a, b, translator (default "raw"), enabled (default false),
+can_ids (default "", up to 600 characters)}`. `can_ids` is new on
+2026-11-30, an optional key with a default: no version bump, a stored row
+without it reads as before, and an older firmware ignores it.
 `on_validate` (pure `bm_validate_bridges`) enforces: translator names
 registered (a codec is a compile-time registration, so a name nobody
 registered is a typo), `a != b`, unique bridge names, and the
@@ -175,11 +218,21 @@ the providers' `_start()` (their subscribe/send must be live).
 |---|---|---|
 | PSRAM `.bss` | 4 bridges × (2 queues × 64 × 130 B + 4 KB stack + 2 × 256 B ctx + 1 KB coalescing buffer) | ~88 KB |
 | PSRAM `.bss` | endpoint (8) + translator (4) + config (4) tables | ~1.5 KB |
+| PSRAM `.bss` | the rows' `can_ids` texts, 6 × 601 B (2026-11-30; computed from the declaration, not measured) | 3.6 KB |
 | Internal `.bss` | queue/task control blocks | ~1 KB |
 
 ## Tests
 
-- **Host (`host_test/`, 27 tests)**: the peers at the far end
+- **Host (`host_test/`, 39 tests)**: a row's `can_ids` and the codec's
+  contexts (`test_select.c`, 12 cases, 2026-11-30: rows without a text not
+  looked at, a text the bus end reads accepted either way round, one it
+  cannot read refused with the row's name, a text on a row without the
+  bus refused, the boot pass asking nobody; the end that takes the text
+  subscribed with it, a row without one subscribed as before, a text no
+  end takes reported unused, a refusal of end `b` taking end `a` off
+  again; contexts inited, given the reply header and paired, a codec
+  without the new members as before, the codec told of end `b` only);
+  the peers at the far end
   (`test_peers.c`, 4 cases, 2026-11-25: the source named for an endpoint
   that asks and `send()` for one that does not, an end that empties
   reported once, a bridge written either way round, an end that cannot
@@ -191,7 +244,7 @@ the providers' `_start()` (their subscribe/send must be live).
   **translator contract** driven by a line-splitter test codec:
   fragmentation reassembly across chunk boundaries, zero/one/many outputs
   per input, ctx isolation between directions. **Green on rpi001
-  2026-10-29.**
+  2026-11-30.**
 - **Target (`test_apps/`)**: stub-endpoint pump (ordered + lossless +
   measured ceiling), overflow drop-and-count under a slow consumer, a
   REAL end-to-end leg, TCP client ↔ socket_manager(`tcp0`) ↔ bridge ↔ echo
@@ -223,7 +276,11 @@ by another bridge. The bench: `.\test.ps1 connections` (`CONNECTIONS PASS`).
 Since 2026-11-18 a running bridge also carries `losses`: `{"a":{...},
 "b":{...}}`, what the endpoint at each end lost, by the names it reports
 (`bridge_manager_losses()`); an end whose endpoint reports nothing is left
-out. The bench: the firmware repo's `tools/testbench/can/
+out. Since 2026-11-30 every row also shows its `can_ids` (when the row has
+the key) and a running bridge `held`, in the shape of `losses`: what an
+end held back on purpose (`"held":{"a":{"not_listed":217}}` on a row of
+the CAN bus with a list; absent on a row without one). The bench:
+`.	est.ps1 slcan`, leg F. The bench: the firmware repo's `tools/testbench/can/
 mqtt_can_batch_bench.py`, leg C (a tx message dropped for its length shows
 as `losses.b.tx_oversize` on the `mqtt0` end, and every running bridge
 reports both its ends).

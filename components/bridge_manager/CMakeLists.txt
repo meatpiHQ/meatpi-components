@@ -5,6 +5,8 @@ idf_component_register(
          "bridge_manager_batch.c"
          "bridge_manager_peers.c"
          "bridge_manager_config.c"
+         "bridge_manager_select.c"
+         "bridge_manager_codec.c"
     INCLUDE_DIRS "include"
     PRIV_INCLUDE_DIRS "."
     # Public header exposes only esp_err/FreeRTOS queue types -> all private.

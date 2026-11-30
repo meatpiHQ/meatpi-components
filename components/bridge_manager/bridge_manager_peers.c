@@ -55,28 +55,31 @@ esp_err_t bm_peers_send(const bridge_endpoint_t *dst,
 }
 
 /** One direction: @p src is the end whose peers are counted, @p dst the
- *  end that is told. */
-static void poll_one(bool *had, const bridge_endpoint_t *src,
+ *  end that is told. True when @p src emptied since the last look. */
+static bool poll_one(bool *had, const bridge_endpoint_t *src,
                      const bridge_endpoint_t *dst)
 {
-    if (src->peers == NULL || dst->far_gone == NULL)
+    if (src->peers == NULL)
     {
-        return;
+        return false;
     }
 
     bool has = (src->peers() > 0);
+    bool gone = (*had && !has);
 
-    if (*had && !has)
+    if (gone && dst->far_gone != NULL)
     {
         dst->far_gone(src);
     }
 
     *had = has;
+    return gone;
 }
 
-void bm_peers_poll(bm_peers_t *st, const bridge_endpoint_t *a,
-                   const bridge_endpoint_t *b)
+unsigned bm_peers_poll(bm_peers_t *st, const bridge_endpoint_t *a,
+                       const bridge_endpoint_t *b)
 {
-    poll_one(&st->had[0], a, b);
-    poll_one(&st->had[1], b, a);
+    unsigned gone = poll_one(&st->had[0], a, b) ? BM_PEERS_A_GONE : 0;
+
+    return gone | (poll_one(&st->had[1], b, a) ? BM_PEERS_B_GONE : 0);
 }

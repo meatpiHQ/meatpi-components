@@ -31,6 +31,7 @@
  */
 #pragma once
 
+#include <stdbool.h>
 #include <stdint.h>
 
 #ifdef __cplusplus
@@ -38,6 +39,18 @@ extern "C" {
 #endif
 
 extern void (*slcan_bitrate_hook)(uint16_t kbps);
+
+/** A second edge of the same kind (2026-11-30): a client changed its
+ *  acceptance filter with `M`, `m` or `W` (translator_slcan_accept.h).
+ *  Called with the filter as it now stands, and only when a command
+ *  changed it; @p was_open says that every frame passed until this
+ *  command (the mask was all ones). translator_slcan.c says it in the log:
+ *  once at I when a filter comes into force, at D for every later change
+ *  (standard §10: a client may write these commands as often as it likes).
+ *  NULL = nobody is told. The filter itself needs no hook: it lives in the
+ *  codec. */
+extern void (*slcan_filter_hook)(uint32_t code, uint32_t mask, bool single,
+                                 bool was_open);
 
 /** Lawicel `S` code to kbit/s: S0 10 ... S6 500, S8 1000 (python-can's
  *  S9 = 83.3). 0 for a code this codec does not know. */

@@ -9,7 +9,7 @@ component that may depend on bridge_manager AND the providers
 | Jack | Wraps | Registered |
 |---|---|---|
 | `obd` | `obd_chip` (MIC3624; **multi_consumer**: the chip's RX fan-out copies every chunk to every subscriber, TX serialized, so obd may sit in several enabled bridges: TCP+USB+WS defaults) | init (fixed) |
-| `can` | `can_manager`: frame⇄chunk pump task, owned here (**multi_consumer** since 2026-07-26: up to 4 bridges at once, slcan + mqtt_can together; RX chunks fan out to every subscriber, TX serializes via `can_manager_send`; ONE jack-wide ingress filter `bep_can_set_filter`, per-consumer filters out of scope. Since 2026-11-17 (pull request 2, Elias Kotlyar): one `send()` may carry several wire frames, each is transmitted; since 2026-11-18 `send()` only puts the frames into the jack's TX queue (1024 frames) and a task of the jack (`can_bridge_tx`) hands them to the controller, waiting for room first (`can_manager_tx_room`, up to 100 ms a frame), so a client's burst leaves at the bus's pace where the frame behind the 16 in flight used to be refused at once and lost with the rest of its batch. The jack's `tx_ready` tells the bridge pump when the queue has no room for one more pass from each of its bridges: the pump leaves the client's chunks queued, the client's TCP holds it back, and the pump keeps serving the other direction (a wait for the bus inside `send()` lost the client 162 frames of a bus streaming 1100 frames a second to it, bench 2026-11-18). A line that frees no slot for 100 ms gets the next second's frames without a wait (one W line; the controller refuses them and they are dropped), so a dead bus cannot hold a client for ever; a node that may not talk (listen-only, stopped) refuses in `send()` at once, as before; and the jack joins the bus again by itself when it comes back after a stop (`can_manager_on_bus_up`: a script's `can_stop()` / `can_start()`), so its bridges keep receiving) | init (fixed) |
+| `can` | `can_manager`: frame⇄chunk pump task, owned here (**multi_consumer** since 2026-07-26: up to 4 bridges at once, slcan + mqtt_can together; RX chunks fan out to every subscriber, TX serializes via `can_manager_send`; ONE jack-wide ingress filter `bep_can_set_filter`, and since 2026-11-30 a list of CAN IDs per bridge, the row's `can_ids` (see "A list of CAN IDs per connection" below). Since 2026-11-17 (pull request 2, Elias Kotlyar): one `send()` may carry several wire frames, each is transmitted; since 2026-11-18 `send()` only puts the frames into the jack's TX queue (1024 frames) and a task of the jack (`can_bridge_tx`) hands them to the controller, waiting for room first (`can_manager_tx_room`, up to 100 ms a frame), so a client's burst leaves at the bus's pace where the frame behind the 16 in flight used to be refused at once and lost with the rest of its batch. The jack's `tx_ready` tells the bridge pump when the queue has no room for one more pass from each of its bridges: the pump leaves the client's chunks queued, the client's TCP holds it back, and the pump keeps serving the other direction (a wait for the bus inside `send()` lost the client 162 frames of a bus streaming 1100 frames a second to it, bench 2026-11-18). A line that frees no slot for 100 ms gets the next second's frames without a wait (one W line; the controller refuses them and they are dropped), so a dead bus cannot hold a client for ever; a node that may not talk (listen-only, stopped) refuses in `send()` at once, as before; and the jack joins the bus again by itself when it comes back after a stop (`can_manager_on_bus_up`: a script's `can_stop()` / `can_start()`), so its bridges keep receiving) | init (fixed) |
 | `ble` | `ble_manager` GATT pipe | init (fixed) |
 | `cli` | `cmdline_manager` | init (fixed) |
 | `usb_obd` | USB port-B UART (UART2 TX17/RX18 @2 Mbaud), owned here | init (fixed) |
@@ -102,10 +102,55 @@ the socket/WS jack NAMES come from those components' own settings.
 Glue: no host suite (thin wrappers + two FreeRTOS adapters with no
 isolatable pure logic; the frame⇄chunk codec it uses is host-tested in
 `can_manager`'s `can_frame_wire`). Covered live by the bridge benches:
-translator suites (slcan/gvret TCP+WS), the USB passthrough leg, and
+translator suites (slcan/gvret TCP+WS), the USB passthrough leg, leg F of
+`.\test.ps1 slcan` (a row's list of CAN IDs, 2026-11-30), and
 since 2026-11-18 the firmware repo's `tools/testbench/usb/
 usb_obd_pipe_bench.py` (`USB OBD PIPE PASS`: the `usb_obd` jack bridged
 raw to a TCP server, a short write's delay, every byte of a stream, the
 bytes lost during a flash write in `rx_overruns`) and leg C of
 `tools/testbench/can/mqtt_can_batch_bench.py` (every running bridge
 reports the losses of both its ends).
+
+## A list of CAN IDs per connection (`can_ids`, 2026-11-30)
+
+A bridge row with the CAN bus at one end may carry `can_ids`, a list of the
+CAN IDs that connection wants (`0C0, 1F9, 280, 7E8-7EF, 18DAF110`: hex,
+commas or spaces, `first-last` for a range, up to 32 entries; an ID above
+7FF or written with eight digits is a 29-bit ID;
+`can_manager/include/can_id_list.h` has the grammar). Asked for by a user
+whose client on TCP 3333 only listens and wanted about 20 IDs of a car that
+sends 1,130 frames a second: it received them all over WiFi, 21 KB/s.
+
+The `can` jack takes the text through `select_check` (the settings
+validator: a text that does not read is refused at the PUT with the
+reason) and `subscribe_sel` (bridge_manager calls it in place of
+`subscribe`). Its pump then packs two kinds of chunk in the same pass: the
+full one, as before, for every bridge without a list, and one of its own
+for each bridge with a list, holding the frames of that list. A pass in
+which a list let nothing through sends that bridge nothing, so its pump is
+not even woken. The frames a list held back are counted per bridge and
+reported through the `held` hook as `not_listed` (`/api/bridges`
+`held.a.not_listed`): no loss, the row asked for it.
+
+- It applies to what the bus sends to that connection. What the connection
+  sends to the bus is not filtered, and every other bridge on the jack
+  (the CAN monitor, MQTT, a second server) keeps the whole stream.
+- It works behind the jack-wide filter (`bep_can_set_filter`, the setting
+  of CAN over MQTT): a frame that one holds back reaches no list.
+- An slcan client's own acceptance filter (`M` / `m` / `W`,
+  `translator_slcan/README.md`) works behind the list: a frame has to pass
+  both.
+- A stored text the jack cannot read (written by another firmware: a PUT
+  refuses one) does not hold the bridge up: it gets the whole stream and
+  one W line says so.
+- Memory: 4 x (388 + 130 + 4) bytes of PSRAM `.bss` for the lists, the
+  chunks and the counters, 2.1 KB (computed from the declarations, not
+  measured). No internal RAM, no task, no stack of its own: the work runs in
+  the jack's pump task (`can_bridge`, a 3 KB PSRAM stack), which gained no
+  local buffer.
+  The check per frame is a walk over at most 32 entries per bridge with a
+  list.
+
+Bench: `.\test.ps1 slcan`, leg F (the frames of the list whole and in
+order, no other ID, the monitor beside it still whole, every frame of the
+bus delivered or counted as `not_listed`).

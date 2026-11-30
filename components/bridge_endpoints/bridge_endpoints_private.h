@@ -62,6 +62,15 @@ esp_err_t bep_can_unsubscribe(QueueHandle_t q);
 int bep_can_losses(QueueHandle_t q, bridge_loss_t *out, int cap);
 void bep_can_bind_restart(void);
 
+/** A list of CAN IDs for one bridge (2026-11-30, bridge_endpoint_t
+ *  select_check / subscribe_sel / held): the check of a row's `can_ids`
+ *  text, the subscribe that carries it (a text it cannot read subscribes
+ *  to the whole stream, said at W), and `not_listed`, the frames the list
+ *  held back from that bridge. */
+esp_err_t bep_can_select_check(const char *spec, char *err, size_t err_len);
+esp_err_t bep_can_subscribe_sel(QueueHandle_t q, const char *spec);
+int bep_can_held(QueueHandle_t q, bridge_loss_t *out, int cap);
+
 /** The jack's TX queue and its task (init phase, once). */
 void bep_can_tx_init(void);
 

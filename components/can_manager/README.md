@@ -353,9 +353,26 @@ tile flags `BUS-OFF · auto-recovering`. Fault-injection bench:
 blasting while the DUT transmits → real bus-off → verifies both
 counters and traffic after recovery).
 
+## A list of CAN IDs as text (`can_id_list.c`, 2026-11-30)
+
+`can_id_list_parse()` reads what a user types for a connection row's
+`can_ids` (`0C0, 1F9, 280, 7E8-7EF, 18DAF110`) into at most 32 entries,
+and `can_id_list_match()` says whether a frame's ID lies in one of them.
+Pure, no FreeRTOS, host-tested; the `can` jack of `bridge_endpoints` uses
+it per bridge. The grammar (the header has it with examples): entries
+separated by commas or spaces; an entry is one ID or `first-last`; every
+number hex, with or without `0x`, 1 to 8 digits; an ID up to 7FF is an
+11-bit ID, an ID above 7FF or one written with all eight digits
+(`000007E8`) a 29-bit ID; the two ends of a range are the same kind. An
+empty text is no list and passes everything. A text that is refused comes
+back with a sentence for the user (`CAN IDs: '7F0-900' mixes an 11-bit and
+a 29-bit ID`). The 11-bit ID 7E8 and the 29-bit ID 000007E8 are two IDs:
+an entry passes frames of its own kind only.
+
 ## Tests
 
-- Host: `.\test.ps1 host can_manager` (53 tests: filters, recovery policy,
+- Host: `.\test.ps1 host can_manager` (61 tests: a list of CAN IDs as text
+  (`test_id_list.c`, 8 tests, 2026-11-30), filters, recovery policy,
   the listen-before-talk policy, the bit timing, and since 2026-11-18 the
   transmit slots, `test_tx_slots.c`, 7 tests: full and free again, which
   frame the controller holds, a bus-off gives that frame's slot back and

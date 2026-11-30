@@ -47,6 +47,7 @@
 #include "bridge_manager.h"
 #include "bridge_manager_private.h"
 #include "bridge_manager_peers.h"
+#include "bridge_manager_select.h"
 
 static const char *TAG = "bridge_manager";
 
@@ -145,14 +146,6 @@ static esp_err_t pump_sink(void *arg, const uint8_t *out, size_t out_len)
     }
 
     return err;
-}
-
-/* reply channel (§6): a sink that writes back to the near endpoint (the side
- * the command came from), stored in the codec ctx for wants_reply codecs. */
-static esp_err_t reply_sink(void *arg, const uint8_t *out, size_t out_len)
-{
-    const bridge_endpoint_t *ep = arg;
-    return ep->send(out, out_len);
 }
 
 /** May the destination of a direction take a pass now? An endpoint
@@ -403,12 +396,15 @@ static void pump_task(void *arg)
             pump_flush_due(br, esp_timer_get_time() / 1000);
         }
 
-        /* an end that had peers and has none left: the other end is told */
+        /* an end that had peers and has none left: the other end is told,
+           and the codec when it was the client's end */
         if ((TickType_t)(xTaskGetTickCount() - br->peers_tick) >=
                 pdMS_TO_TICKS(100))
         {
             br->peers_tick = xTaskGetTickCount();
-            bm_peers_poll(&br->peers, br->a, br->b);
+            bm_codec_peers_gone(br->tr,
+                                bm_peers_poll(&br->peers, br->a, br->b),
+                                br->ctx_a2b, br->ctx_b2a);
         }
     }
 
@@ -513,25 +509,12 @@ static esp_err_t build_bridge(int idx, const bm_bridge_cfg_t *cfg)
         return ESP_ERR_NOT_FOUND;
     }
 
-    if (br->tr != NULL)
+    /* the codec's two contexts: init, reply header, pairing
+       (bridge_manager_codec.c) */
+    if (br->tr != NULL && bm_codec_ctx_setup(br->tr, br->ctx_a2b, br->ctx_b2a,
+                                             br->a, br->b) != ESP_OK)
     {
-        if (br->tr->ctx_init != NULL &&
-            (br->tr->ctx_init(br->ctx_a2b) != ESP_OK ||
-             br->tr->ctx_init(br->ctx_b2a) != ESP_OK))
-        {
-            return ESP_FAIL;
-        }
-
-        /* reply channel: the encode ctx (b→a) answers the client on side b;
-         * the decode ctx (a→b) answers side a. Fill AFTER ctx_init (which
-         * zeroed the header). Requires ctx_size >= sizeof(bridge_reply_hdr_t). */
-        if (br->tr->wants_reply)
-        {
-            ((bridge_reply_hdr_t *)br->ctx_b2a)->reply = reply_sink;
-            ((bridge_reply_hdr_t *)br->ctx_b2a)->reply_arg = (void *)br->b;
-            ((bridge_reply_hdr_t *)br->ctx_a2b)->reply = reply_sink;
-            ((bridge_reply_hdr_t *)br->ctx_a2b)->reply_arg = (void *)br->a;
-        }
+        return ESP_FAIL;
     }
 
     br->qa = xQueueCreateStatic(BM_QUEUE_DEPTH, sizeof(bridge_chunk_t),
@@ -555,16 +538,16 @@ static esp_err_t build_bridge(int idx, const bm_bridge_cfg_t *cfg)
     xQueueAddToSet(br->qa, br->set);
     xQueueAddToSet(br->qb, br->set);
 
-    esp_err_t err = br->a->subscribe(br->qa);
+    /* both ends, the one that takes the row's `can_ids` with it
+       (bridge_manager_select.c) */
+    bool unused = false;
+    esp_err_t err = bm_select_subscribe(br->a, br->qa, br->b, br->qb,
+                                        bm_core_bridge_can_ids(idx), &unused);
 
-    if (err == ESP_OK)
+    if (err == ESP_OK && unused)
     {
-        err = br->b->subscribe(br->qb);
-
-        if (err != ESP_OK)
-        {
-            br->a->unsubscribe(br->qa);
-        }
+        ESP_LOGW(TAG, "%s: its list of CAN IDs is not used, neither end is "
+                 "the CAN bus", cfg->name);
     }
 
     if (err != ESP_OK)
@@ -659,8 +642,8 @@ const char *bm_pump_reason(const char *bridge_name)
     return NULL;
 }
 
-esp_err_t bm_pump_losses(const char *bridge_name, bool side_b, void *out,
-                         int cap, int *count)
+esp_err_t bm_pump_losses(const char *bridge_name, bool side_b, bool held,
+                         void *out, int cap, int *count)
 {
     for (int i = 0; i < BRIDGE_MANAGER_MAX_BRIDGES; i++)
     {
@@ -669,9 +652,11 @@ esp_err_t bm_pump_losses(const char *bridge_name, bool side_b, void *out,
         if (br->in_use && strcmp(br->cfg->name, bridge_name) == 0)
         {
             const bridge_endpoint_t *ep = side_b ? br->b : br->a;
+            int (*fn)(QueueHandle_t, bridge_loss_t *, int) =
+                held ? ep->held : ep->losses;
 
-            *count = (ep->losses == NULL)
-                         ? 0 : ep->losses(side_b ? br->qb : br->qa, out, cap);
+            *count = (fn == NULL)
+                         ? 0 : fn(side_b ? br->qb : br->qa, out, cap);
             return ESP_OK;
         }
     }

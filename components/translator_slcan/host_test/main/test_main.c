@@ -19,6 +19,13 @@
 
 extern const bridge_translator_t translator_slcan_desc;
 
+/* room and alignment for one context of the codec (it holds numbers and a
+   pointer since 2026-11-30, and no longer fits 64 bytes) */
+#define SLCAN_CTX(name) uint64_t name[32]
+
+/* test_accept.c: the client's acceptance filter (M / m / W) */
+void run_accept_tests(void);
+
 /* ---- sink collectors --------------------------------------------------- */
 
 /* encode emits CAN-wire chunks; collect them decoded back into frames */
@@ -62,7 +69,7 @@ static void reset(void)
 /* feed a whole string to encode through one fresh ctx */
 static void enc(const char *s)
 {
-    uint8_t ctx[64];
+    SLCAN_CTX(ctx);
     translator_slcan_desc.ctx_init(ctx);
     translator_slcan_desc.encode(ctx, (const uint8_t *)s, strlen(s),
                                  frame_sink, NULL);
@@ -71,7 +78,7 @@ static void enc(const char *s)
 /* feed a string byte-by-byte (worst-case fragmentation) through one ctx */
 static void enc_fragmented(const char *s)
 {
-    uint8_t ctx[64];
+    SLCAN_CTX(ctx);
     translator_slcan_desc.ctx_init(ctx);
     for (size_t i = 0; s[i]; i++)
     {
@@ -83,7 +90,7 @@ static void enc_fragmented(const char *s)
 static void dec(const can_core_frame_t *f)
 {
     uint8_t wire[CAN_WIRE_MAX];
-    uint8_t ctx[64];
+    SLCAN_CTX(ctx);
     size_t n = can_wire_encode(f, wire);
     translator_slcan_desc.ctx_init(ctx);
     translator_slcan_desc.decode(ctx, wire, n, ascii_sink, NULL);
@@ -240,7 +247,7 @@ void test_decode_coalesced_chunk(void)
     n += can_wire_encode(&b, wire + n);
     n += can_wire_encode(&c, wire + n);
 
-    uint8_t ctx[64];
+    SLCAN_CTX(ctx);
 
     translator_slcan_desc.ctx_init(ctx);
     translator_slcan_desc.decode(ctx, wire, n, ascii_sink, NULL);
@@ -283,7 +290,7 @@ void test_roundtrip_encode_decode(void)
 /* feed a whole string to encode through one fresh ctx: what encode returned */
 static esp_err_t enc_rc(const char *s)
 {
-    uint8_t ctx[64];
+    SLCAN_CTX(ctx);
 
     translator_slcan_desc.ctx_init(ctx);
     return translator_slcan_desc.encode(ctx, (const uint8_t *)s, strlen(s),
@@ -327,7 +334,7 @@ void test_decode_reports_a_malformed_chunk(void)
        can jack): reported, and the frames in front of them still go out */
     can_core_frame_t a = { .id = 0x100, .dlc = 1, .data = { 0x11 } };
     uint8_t wire[2 * CAN_WIRE_MAX];
-    uint8_t ctx[64];
+    SLCAN_CTX(ctx);
     size_t n = can_wire_encode(&a, wire);
 
     translator_slcan_desc.ctx_init(ctx);
@@ -360,7 +367,7 @@ void test_encode_overlong_line_dropped_to_its_cr(void)
        read what followed as a line of its own: frame 0x100 went to the bus
        though the client never wrote that line */
     char big[48 + 16];
-    uint8_t ctx[64];
+    SLCAN_CTX(ctx);
     esp_err_t rc;
 
     memset(big, 'A', 48);
@@ -387,7 +394,7 @@ void test_encode_overlong_line_across_chunks(void)
        chunk is reported when a byte of it was dropped, never before the
        line is too long, and nothing of the line reaches the bus */
     char big[60 + 16];
-    uint8_t ctx[64];
+    SLCAN_CTX(ctx);
     size_t len;
 
     memset(big, 'A', 60);
@@ -437,5 +444,6 @@ void app_main(void)
     RUN_TEST(test_decode_reports_a_malformed_chunk);
     RUN_TEST(test_encode_overlong_line_dropped_to_its_cr);
     RUN_TEST(test_encode_overlong_line_across_chunks);
+    run_accept_tests();
     UNITY_END();
 }

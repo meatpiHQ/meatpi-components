@@ -28,6 +28,7 @@
  *        table).
  */
 #include <inttypes.h>
+#include <stdio.h>
 
 #include "esp_attr.h"
 #include "esp_log.h"
@@ -36,6 +37,7 @@
 
 #include "bridge_manager.h"
 #include "bridge_manager_private.h"
+#include "bridge_manager_select.h"
 
 static const char *TAG = "bridge_manager";
 
@@ -48,6 +50,10 @@ static const settings_field_t BRIDGE_ITEMS[] =
     /* optional-key defaults mirror bm_parse_bridge's code defaults */
     SETTINGS_STR_LEN("translator", 1, 15, "raw"),
     SETTINGS_BOOL   ("enabled", false),
+    /* what this row wants of its CAN bus end, "" = everything (2026-11-30):
+       read by the end that takes one (bridge_manager_select.c). An optional
+       key with a default: no version bump (standard §5) */
+    SETTINGS_STR    ("can_ids", BRIDGE_MANAGER_SELECT_MAX, ""),
 };
 
 /* Defaults (meatpi 2026-07-18, legacy-parity): the OBD chip reachable out
@@ -79,12 +85,25 @@ static const settings_field_t FIELDS[] =
 /* clang-format on */
 
 static bm_bridge_cfg_t s_cfg[BRIDGE_MANAGER_MAX_BRIDGES] EXT_RAM_BSS_ATTR;
+/* each row's `can_ids`, by the index of s_cfg (PSRAM: 3.6 KB) */
+static char s_can_ids[BRIDGE_MANAGER_MAX_BRIDGES]
+                     [BRIDGE_MANAGER_SELECT_MAX + 1] EXT_RAM_BSS_ATTR;
 static int  s_cfg_count;
 static bool s_configured;
 
 const bm_bridge_cfg_t *bm_core_bridge_cfg(int idx)
 {
     return (idx >= 0 && idx < s_cfg_count) ? &s_cfg[idx] : NULL;
+}
+
+const char *bm_core_bridge_can_ids(int idx)
+{
+    return (idx >= 0 && idx < s_cfg_count) ? s_can_ids[idx] : "";
+}
+
+static const bridge_endpoint_t *endpoint_by_name(const char *name)
+{
+    return bm_core_endpoint(name);
 }
 
 int bm_settings_count(void)
@@ -130,8 +149,16 @@ static esp_err_t on_validate(const cJSON *settings, char *err, size_t err_len)
     int tr_count = bm_core_translator_names(tr_names,
                                             BRIDGE_MANAGER_MAX_TRANSLATORS);
 
-    return bm_validate_bridges(bridges, ep_names, ep_multi, ep_count,
-                               tr_names, tr_count, err, err_len);
+    esp_err_t ret = bm_validate_bridges(bridges, ep_names, ep_multi, ep_count,
+                                        tr_names, tr_count, err, err_len);
+
+    /* a row's `can_ids`: the end that takes one says whether it reads it
+       (the boot pass above cannot ask: the jacks are not registered yet,
+       and an end that cannot read a stored text says so when it is
+       subscribed) */
+    return (ret == ESP_OK)
+               ? bm_select_validate(bridges, endpoint_by_name, err, err_len)
+               : ret;
 }
 
 static esp_err_t on_apply(const cJSON *settings)
@@ -151,6 +178,11 @@ static esp_err_t on_apply(const cJSON *settings)
 
         if (bm_parse_bridge(item, &s_cfg[s_cfg_count]) == ESP_OK)
         {
+            const cJSON *ids = cJSON_GetObjectItemCaseSensitive(item,
+                                                                "can_ids");
+
+            snprintf(s_can_ids[s_cfg_count], sizeof(s_can_ids[0]), "%s",
+                     cJSON_IsString(ids) ? ids->valuestring : "");
             s_cfg_count++;
         }
     }

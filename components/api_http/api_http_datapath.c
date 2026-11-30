@@ -113,8 +113,11 @@ static void add_bridge(cJSON *item, const cJSON *bridges, const char *name)
    whose endpoint reports nothing is left out; a bridge with neither has no
    "losses". Until then a jack's own drop counters reached no route: a
    client's burst that the bus did not take, or a tx message that CAN over
-   MQTT threw away, left every number here at rest. */
-static void add_losses(cJSON *item, const char *name)
+   MQTT threw away, left every number here at rest.
+   "held" (2026-11-30), the same shape: what an end held back from this
+   bridge on purpose (bridge_endpoint_t.held; the CAN bus end of a row with
+   `can_ids`: `not_listed`). No loss, so it does not stand under "losses". */
+static void add_losses(cJSON *item, const char *name, bool held)
 {
     static const char *const ENDS[] = { "a", "b" };
     cJSON *losses = NULL;
@@ -123,17 +126,20 @@ static void add_losses(cJSON *item, const char *name)
     {
         bridge_loss_t l[BRIDGE_MANAGER_MAX_LOSSES];
         int n = 0;
+        esp_err_t err = held
+            ? bridge_manager_held(name, side == 1, l,
+                                  BRIDGE_MANAGER_MAX_LOSSES, &n)
+            : bridge_manager_losses(name, side == 1, l,
+                                    BRIDGE_MANAGER_MAX_LOSSES, &n);
 
-        if (bridge_manager_losses(name, side == 1, l,
-                                  BRIDGE_MANAGER_MAX_LOSSES, &n) != ESP_OK ||
-            n <= 0)
+        if (err != ESP_OK || n <= 0)
         {
             continue;
         }
 
         if (losses == NULL)
         {
-            losses = cJSON_AddObjectToObject(item, "losses");
+            losses = cJSON_AddObjectToObject(item, held ? "held" : "losses");
         }
 
         cJSON *end = cJSON_AddObjectToObject(losses, ENDS[side]);
@@ -148,7 +154,7 @@ static void add_losses(cJSON *item, const char *name)
 static esp_err_t bridges_handler(httpd_req_t *req)
 {
     static const char *const KEYS[] =
-        { "name", "a", "b", "translator", "enabled" };
+        { "name", "a", "b", "translator", "enabled", "can_ids" };
     const cJSON *cfg = NULL;
     cJSON *root = settings_array("bridge_manager", "bridges", &cfg);
     cJSON *resp = cJSON_CreateObject();
@@ -178,7 +184,8 @@ static esp_err_t bridges_handler(httpd_req_t *req)
             cJSON_AddNumberToObject(s, "b2a_bytes", st.b2a_bytes);
             cJSON_AddNumberToObject(s, "send_errors", st.send_errors);
             cJSON_AddNumberToObject(s, "codec_errors", st.codec_errors);
-            add_losses(item, name);
+            add_losses(item, name, false);
+            add_losses(item, name, true);
         }
         else
         {

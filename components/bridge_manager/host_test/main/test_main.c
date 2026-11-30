@@ -13,6 +13,7 @@ extern void run_config_tests(void);
 extern void run_contract_tests(void);
 extern void run_batch_tests(void);
 extern void run_peers_tests(void);
+extern void run_select_tests(void);
 
 void app_main(void)
 {
@@ -21,5 +22,6 @@ void app_main(void)
     run_contract_tests();
     run_batch_tests();
     run_peers_tests();
+    run_select_tests();
     UNITY_END();
 }

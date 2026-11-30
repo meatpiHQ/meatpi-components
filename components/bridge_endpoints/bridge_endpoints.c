@@ -333,10 +333,12 @@ esp_err_t bridge_endpoints_init(void)
         /* multi_consumer since 2026-07-26: the can pump fans RX chunks
            out to every subscribed bridge (slcan + mqtt_can together);
            TX serializes through can_manager_send. ONE jack-wide ingress
-           filter (bep_can_set_filter). */
+           filter (bep_can_set_filter), and since 2026-11-30 a list of
+           CAN IDs per bridge (the row's `can_ids`). */
         { "can", bep_can_send, bep_can_subscribe, bep_can_unsubscribe,
           .multi_consumer = true, .tx_ready = bep_can_tx_ready,
-          .losses = bep_can_losses },
+          .losses = bep_can_losses, .select_check = bep_can_select_check,
+          .subscribe_sel = bep_can_subscribe_sel, .held = bep_can_held },
         { "cli", cli_send, cli_subscribe, cli_unsubscribe,
           .losses = cli_losses },
         { "usb_obd", bep_usb_send, bep_usb_subscribe, bep_usb_unsubscribe,

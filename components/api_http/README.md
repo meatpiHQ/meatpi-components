@@ -55,7 +55,10 @@ wildcard matcher takes the first hit.
 the endpoints at its two ends lost, by the names each endpoint reports
 through bridge_manager (`bridge_manager_losses()`): `{"a":{"rx_drops":0},
 "b":{"rx_drops":0,"tx_drops":0}}`. The handler knows no endpoint: a new
-jack's counters appear without a change here. Reference:
+jack's counters appear without a change here. Since 2026-11-30 a row
+also shows its `can_ids`, and a running bridge `held`, in the same shape:
+what an end held back on purpose (`bridge_manager_held()`; the CAN bus end
+of a row with a list reports `not_listed`). Reference:
 `components/HTTP_API.md` §6e3 in the firmware repo.
 
 ## Reboot semantics

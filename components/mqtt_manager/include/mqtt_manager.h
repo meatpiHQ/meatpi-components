@@ -34,7 +34,10 @@
  * Preserved legacy on-wire contract:
  *  - status topic `<prefix>/status`, retained `{"status": "online"}` on
  *    connect and a retained LWT `{"status": "offline"}` (byte-identical
- *    payloads to the legacy firmware, dashboards keep working);
+ *    payloads to the legacy firmware, dashboards keep working). Since
+ *    2026-11-30 mqtt_manager_stop() publishes that `offline` itself before
+ *    it ends a session: a broker throws the will away on a DISCONNECT, so
+ *    the topic kept `online` through a sleep (GitHub issue 1111);
  *  - default prefix `wican/<device_id>`; keepalive 30 s; auto-reconnect
  *    every 5 s.
  *
@@ -78,6 +81,13 @@ esp_err_t mqtt_manager_init(void);
  *  configured uplink is up (no-op when disabled in settings).
  *  ESP_ERR_INVALID_STATE when unconfigured (§4.3 step 5). */
 esp_err_t mqtt_manager_start(void);
+
+/** Stop the client (the sleep entry, a planned restart). With a session
+ *  up it first publishes the retained `offline` on the status topic at
+ *  QoS 1 and waits up to 2 s for the broker's acknowledgement (changed
+ *  2026-11-30: it sent the DISCONNECT at once, and the topic kept
+ *  `online`). Blocks the caller for that long; never call it from the
+ *  MQTT task (a message handler), where the acknowledgement arrives. */
 esp_err_t mqtt_manager_stop(void);
 
 /** Connected to the broker right now (mirrors the dev-status bit). */

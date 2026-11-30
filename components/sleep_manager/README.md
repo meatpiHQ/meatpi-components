@@ -103,7 +103,10 @@ most; "The OBD chip firmware update holds the same way" below) →
 `sleep.entering {volts}` event (rules get one last MQTT/HTTP shot,
 BEFORE radios stop) → wait for autopid idle (≤20 s, only if enabled) →
 **main's prepare callback** (`main/main_sleep.c`: autopid,
-data_logger, mqtt, vpn, mdns, wifi, ble, external_storage, the
+data_logger, mqtt (since 2026-11-30 it says `offline` on its status
+topic first and waits up to 2 s for the broker's acknowledgement, so it
+must stay ahead of the radios: mqtt_manager's README), vpn, mdns, wifi,
+ble, external_storage, the
 composition root owns the order, so this component depends on none of
 them; its own dependencies are `battery_monitor`, `obd_chip`, since
 2026-11-21 `ota_manager` (a core service: is an image being received),

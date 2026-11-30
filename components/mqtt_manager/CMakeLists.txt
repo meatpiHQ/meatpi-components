@@ -5,6 +5,7 @@ idf_component_register(
          "mqtt_manager_item.c"
          "mqtt_manager_policy.c"
          "mqtt_manager_events.c"
+         "mqtt_manager_status.c"
          "mqtt_manager_tls.c"
     INCLUDE_DIRS "include"
     PRIV_INCLUDE_DIRS "."

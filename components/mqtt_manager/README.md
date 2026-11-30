@@ -13,9 +13,13 @@ registry as the `espressif/mqtt` managed component (`idf_component.yml`).
 
 - Status topic `<prefix>/status`: retained `{"status": "online"}` on
   connect, retained LWT `{"status": "offline"}`, byte-identical payloads
-  (existing dashboards keep working). Full cycle verified against
-  mosquitto on rpi001: online → device reboot → broker publishes offline
-  (LWT) → online.
+  (existing dashboards keep working; the host suite pins the bytes). Full
+  cycle verified against mosquitto on rpi001: online → device reboot →
+  broker publishes offline (LWT) → online.
+- Since 2026-11-30 the device says `offline` itself, retained, before it
+  ends a session on purpose (the sleep entry, a planned restart): the
+  will alone never came there ("The status topic when the device ends
+  the session itself" below).
 - Default prefix `wican/<device_id>`, default client id
   `wican_<device_id>`; keepalive 30 s; auto-reconnect 5 s.
 
@@ -25,7 +29,7 @@ registry as the `espressif/mqtt` managed component (`idf_component.yml`).
 |---|---|
 | `mqtt_manager_init()` | Settings + log descriptors. No network. |
 | `mqtt_manager_start()` | Builds the client; the link task (`mqtt_link`, the former starter's PSRAM stack) starts it when the uplink named by `connect_on` is up and stops it when that uplink goes, driven by `dev_status_manager_subscribe_changes()` (esp-mqtt owns the reconnects in between). No-op when disabled. |
-| `mqtt_manager_stop()` | Disconnect + clear the bit. Also what the pre-restart hook runs while a session is up (2026-10-27, below). |
+| `mqtt_manager_stop()` | With a session up: a retained `offline` on the status topic first (QoS 1, up to 2 s for the broker's acknowledgement, since 2026-11-30), then disconnect + clear the bit. What the sleep entry runs (main's prepare callback), and the pre-restart hook while a session is up (2026-10-27, below). Blocks its caller for that long; never from the MQTT task. |
 | `mqtt_manager_connected()` | Broker session up (mirrors `DEV_STATUS_BIT_MQTT_CONNECTED`). |
 | `mqtt_manager_topic_prefix()` | The resolved prefix: consumers build topics on it. |
 | `mqtt_manager_publish(topic, data, len, qos, retain)` | DIRECT path: thread-safe, but the socket write runs in YOUR context. Occasional messages only. |
@@ -110,12 +114,63 @@ there would wait on the library's reconnect timer) and a restart asked
 from the client's own task (the library refuses that with an E line of its
 own). Proof: `tools/testbench/system/restart_mqtt_quiet_bench.py`.
 
+### The status topic when the device ends the session itself (2026-11-30)
+
+GitHub issue 1111 (6.0.0-beta.16): "The mqtt status is always online, even
+when the device goes to sleep". A broker publishes a last will only for a
+session that DIED. A session the client ends with a DISCONNECT packet has
+its will thrown away (MQTT 3.1.1, 3.14.4), and `esp_mqtt_client_stop()`
+sends that packet. `mqtt_manager_stop()` runs in the sleep entry's
+teardown (main's prepare callback), so the retained `online` stood for as
+long as the device slept; the pre-restart hook above did the same to every
+planned restart since 2026-10-27. The 4.x firmware never said DISCONNECT:
+WiFi went down under its client and the broker published the will 1.5
+keepalives later.
+
+On the bench with the released 6.0.0-beta.16 image: the unit asleep at
+4.5 mA, the topic still `online` 75 s after the entry (the will's time is
+45 s), and mosquitto's own log line for the entry `Client wican_<id>
+disconnected.`, its word for a DISCONNECT packet.
+
+Now `mqtt_manager_stop()` says the will's own words itself before it stops
+a connected client (`mm_status_offline()`, `mqtt_manager_status.c`): a
+retained `{"status": "offline"}` at QoS 1, then a wait of at most 2 s for
+the broker's PUBACK of that message, then the stop as before. The wait is
+what proves the broker has it: the DISCONNECT and the socket's close follow
+at once, and at a planned restart WiFi goes down a moment later. The
+MQTT task hands every PUBACK's message id to the waiter through an
+8-entry queue (so the waiter needs no id before the publish has returned
+one); the rule for one such word is the pure `mm_bye_step()` (host test
+`test_bye_waits_for_its_own_ack`). Four ends, one line each:
+
+- acknowledged: I `status offline (acknowledged by the broker in N ms)`
+  (5 to 25 ms against the bench's broker, median 5, 2026-11-30).
+- the session went away while the manager waited (a DISCONNECTED event):
+  W, and nothing is lost, because a session that dies without DISCONNECT
+  gets its will from the broker.
+- no acknowledgement in 2 s: W `the broker did not acknowledge "offline"`,
+  the stop goes on, and the topic may keep `online` (bench leg E: a frozen
+  broker).
+- the library took no message (no memory, or the socket write failed): W
+  `"offline" could not be sent`, the stop goes on. Not provoked on the
+  bench.
+
+A client the link task stops because its uplink went away says nothing:
+there is no path to the broker, and the broker publishes the will when the
+keepalive runs out. So does a restart nobody planned (a crash, a power
+cut). Proof: `tools/testbench/sleep/mqtt_status_bench.py`
+(`.\test.ps1 mqttstatus`).
+
 ## Files
 
 - `mqtt_manager.c`: lifecycle, settings, client glue, handler registry,
   the async ring + publisher task, the link-following task (starts and
   stops the client with the uplink named by `connect_on`), the
   pre-restart hook (stops a connected client before a planned restart).
+- `mqtt_manager_status.c`: the status topic: its name, the retained
+  `online` of every connect, the session's last will, and the `offline`
+  said before a stop on purpose, with its wait for the broker's
+  acknowledgement.
 - `mqtt_manager_tls.c`: the mqtts:// verification material (a
   cert_manager set, a raw `ca_file` into one 8 KB PSRAM buffer, or the
   built-in bundle); split out 2026-10-27 when mqtt_manager.c passed 700
@@ -126,8 +181,16 @@ own). Proof: `tools/testbench/system/restart_mqtt_quiet_bench.py`.
 - `mqtt_manager_policy.c`: PURE settings policy: the `connect_on` parse
   and the v1 -> v2 migration rule (host-tested).
 
+Host suite (`.\test.ps1 host mqtt_manager`): 15 tests, the pure files
+above plus the two inline rules of the private header (`mm_link_wanted()`,
+`mm_bye_step()`) and the status payloads' bytes.
+
 ## Memory
 
 32 KB PSRAM async ring + 4 KB PSRAM publisher stack; starter task 3 KB
 PSRAM (self-deletes); esp-mqtt task + 4 KB in/out buffers (its own
-allocs); optional 8 KB PSRAM CA buffer. (estimated)
+allocs); optional 8 KB PSRAM CA buffer. (estimated) The status topic's
+goodbye adds a static 8-entry queue: 32 B of PSRAM `.bss` for its storage
+and one FreeRTOS queue object in internal RAM (about 80 B), no task and
+no heap; the topic's 80-byte name moved from internal RAM to PSRAM with
+it. (estimated)

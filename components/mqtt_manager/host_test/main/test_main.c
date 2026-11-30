@@ -2,8 +2,9 @@
  * @file test_main.c
  * @brief Host tests for mqtt_manager's pure logic: MQTT-spec topic-filter
  *        matching (+/#, $-topics, malformed filters), broker-URL
- *        validation, and the async-ring item codec.
- *        Expected: 11 Tests 0 Failures 0 Ignored.
+ *        validation, the async-ring item codec, the link policy, the
+ *        status payloads and the wait of a goodbye.
+ *        Expected: 15 Tests 0 Failures 0 Ignored.
  */
 #include <string.h>
 
@@ -45,6 +46,31 @@ static void test_connect_on_migration_and_parse(void)
     TEST_ASSERT_EQUAL(MM_CONNECT_WIFI, mm_parse_connect_on("wifi"));
     TEST_ASSERT_EQUAL(MM_CONNECT_WIFI, mm_parse_connect_on("garbage"));
     TEST_ASSERT_EQUAL(MM_CONNECT_WIFI, mm_parse_connect_on(NULL));
+}
+
+/* the status topic's two payloads are an on-wire contract since the 4.x
+   firmware: dashboards and availability templates match on the bytes,
+   the space after the colon included */
+static void test_status_payloads_are_the_legacy_bytes(void)
+{
+    TEST_ASSERT_EQUAL_STRING("{\"status\": \"online\"}", MM_STATUS_ONLINE);
+    TEST_ASSERT_EQUAL_STRING("{\"status\": \"offline\"}", MM_STATUS_OFFLINE);
+}
+
+/* GitHub issue 1111: before the client is stopped on purpose the manager
+   publishes "offline" at QoS 1 and waits for ITS acknowledgement: another
+   message's PUBACK keeps it waiting, its own ends the wait, and a session
+   that went away (or a publish that gave no id) ends it as lost, because
+   the broker then publishes the will itself */
+static void test_bye_waits_for_its_own_ack(void)
+{
+    TEST_ASSERT_EQUAL(MM_BYE_WAIT, mm_bye_step(7, 6));
+    TEST_ASSERT_EQUAL(MM_BYE_WAIT, mm_bye_step(7, 8));
+    TEST_ASSERT_EQUAL(MM_BYE_ACKED, mm_bye_step(7, 7));
+    TEST_ASSERT_EQUAL(MM_BYE_ACKED, mm_bye_step(65535, 65535));
+    TEST_ASSERT_EQUAL(MM_BYE_LOST, mm_bye_step(7, MM_BYE_LOST_WORD));
+    TEST_ASSERT_EQUAL(MM_BYE_LOST, mm_bye_step(-1, 7));
+    TEST_ASSERT_EQUAL(MM_BYE_LOST, mm_bye_step(0, 0));
 }
 
 static void test_exact_match(void)
@@ -197,5 +223,7 @@ void app_main(void)
     RUN_TEST(test_item_unpack_rejects_corrupt);
     RUN_TEST(test_link_wanted_policy);
     RUN_TEST(test_connect_on_migration_and_parse);
+    RUN_TEST(test_status_payloads_are_the_legacy_bytes);
+    RUN_TEST(test_bye_waits_for_its_own_ack);
     UNITY_END();
 }

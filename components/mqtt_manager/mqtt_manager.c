@@ -55,10 +55,6 @@ static const char *TAG = "mqtt_manager";
 _Static_assert(sizeof(((mm_config_t *)0)->cert_set) ==
                CERT_MANAGER_NAME_MAX + 1, "mm_config_t.cert_set size");
 
-/* legacy on-wire contract: byte-identical payloads */
-#define MM_STATUS_ONLINE  "{\"status\": \"online\"}"
-#define MM_STATUS_OFFLINE "{\"status\": \"offline\"}"
-
 #define MM_RX_BUF      4096
 #define MM_OUT_BUF     4096
 #define MM_RECONNECT_MS 5000       /* esp-mqtt retry while the uplink is up */
@@ -99,10 +95,10 @@ static mqtt_manager_stats_t s_stats;
 
 /* runtime identity: on_apply seeds these (mm_core_set_identity); start()
  * resolves the device-id defaults in place. The rest of the boot-applied
- * config lives in mqtt_manager_settings.c (mm_settings_config()). */
+ * config lives in mqtt_manager_settings.c (mm_settings_config()); the
+ * status topic built on the prefix in mqtt_manager_status.c. */
 static char s_client_id[64];
 static char s_prefix[64];
-static char s_status_topic[80];
 
 /* ---- settings glue (descriptor in mqtt_manager_settings.c) ----------------- */
 
@@ -171,8 +167,7 @@ static void mqtt_event(void *arg, esp_event_base_t base, int32_t id,
             s_connected = true;
             s_outage_logged = false;
             dev_status_manager_set(DEV_STATUS_BIT_MQTT_CONNECTED);
-            esp_mqtt_client_publish(s_client, s_status_topic,
-                                    MM_STATUS_ONLINE, 0, 0, 1);
+            mm_status_online(s_client);
             subscribe_all();
             ESP_LOGI(TAG, "connected (%s)", mm_settings_config()->url);
             break;
@@ -180,7 +175,12 @@ static void mqtt_event(void *arg, esp_event_base_t base, int32_t id,
         case MQTT_EVENT_DISCONNECTED:
             s_connected = false;
             dev_status_manager_clear(DEV_STATUS_BIT_MQTT_CONNECTED);
+            mm_status_session_lost();
             ESP_LOGI(TAG, "disconnected");
+            break;
+
+        case MQTT_EVENT_PUBLISHED:
+            mm_status_acked(evt->msg_id); /* a goodbye may wait for it */
             break;
 
         case MQTT_EVENT_DATA:
@@ -352,6 +352,7 @@ esp_err_t mqtt_manager_init(void)
         s_lock = xSemaphoreCreateMutexStatic(&s_lock_buf);
     }
 
+    mm_status_init();
     mm_events_register(); /* mqtt.rx source + mqtt.publish action */
     return mm_settings_register();
 }
@@ -359,11 +360,12 @@ esp_err_t mqtt_manager_init(void)
 /* A planned restart stops the WiFi stack under esp_restart() while the
    broker socket is open: esp-mqtt's task then reads an aborted socket and
    prints two E lines (errno 113) the health net had to whitelist (the Quick
-   Setup's Finish, 2026-10-27). Disconnecting first sends the DISCONNECT
-   packet, closes the socket and stops the task, so the broker sees a clean
-   end and the ring stays quiet. Only while a session is up: a stop during
-   an outage waits on the library's reconnect timer, and a client cannot be
-   stopped from its own task (the library refuses that, loudly). */
+   Setup's Finish, 2026-10-27). Stopping first says "offline" on the status
+   topic, sends the DISCONNECT packet, closes the socket and stops the task,
+   so the broker sees a clean end and the ring stays quiet. Only while a
+   session is up: a stop during an outage waits on the library's reconnect
+   timer, and a client cannot be stopped from its own task (the library
+   refuses that, loudly). */
 static void mm_on_pre_restart(restart_tracker_planned_reason_t reason,
                               restart_tracker_source_t source, uint32_t flags)
 {
@@ -413,8 +415,7 @@ esp_err_t mqtt_manager_start(void)
                  dev_status_manager_device_id());
     }
 
-    snprintf(s_status_topic, sizeof(s_status_topic), "%s/status",
-             s_prefix);
+    mm_status_set_prefix(s_prefix);
 
     if (!mc->enabled)
     {
@@ -428,15 +429,11 @@ esp_err_t mqtt_manager_start(void)
         .credentials.client_id = s_client_id,
         .network.reconnect_timeout_ms = MM_RECONNECT_MS,
         .session.keepalive = (int)mc->keepalive_s,
-        .session.last_will =
-        {
-            .topic = s_status_topic,
-            .msg = MM_STATUS_OFFLINE,
-            .retain = 1,
-        },
         .buffer.size = MM_RX_BUF,
         .buffer.out_size = MM_OUT_BUF,
     };
+
+    mm_status_fill_will(&cfg); /* a retained "offline" for a session that dies */
 
     if (mc->username[0] != '\0')
     {
@@ -537,6 +534,14 @@ esp_err_t mqtt_manager_stop(void)
         if (s_task != NULL)
         {
             xTaskNotifyGive(s_task);
+        }
+
+        /* the session ends on purpose (a sleep, a planned restart): the
+           DISCONNECT below makes the broker throw the last will away, so
+           the manager says "offline" itself first (GitHub issue 1111) */
+        if (s_connected)
+        {
+            (void)mm_status_offline(s_client);
         }
 
         esp_mqtt_client_stop(s_client);

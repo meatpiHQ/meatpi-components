@@ -132,8 +132,64 @@ bool mm_settings_is_configured(void);
 /** on_apply -> the runtime identity buffers (mqtt_manager.c). */
 void mm_core_set_identity(const char *client_id, const char *prefix);
 
-/* ---- mqtt_manager_tls.c: the mqtts:// material (device only) ---------------- */
+/* ---- mqtt_manager_status.c: the status topic (device only) ------------------
+ * The legacy on-wire contract: byte-identical payloads (dashboards and
+ * availability templates match on them; pinned by the host suite). */
+#define MM_STATUS_ONLINE  "{\"status\": \"online\"}"
+#define MM_STATUS_OFFLINE "{\"status\": \"offline\"}"
+
+struct esp_mqtt_client;
 struct esp_mqtt_client_config_t;
+
+/** Once, from mqtt_manager_init(): the queue a goodbye waits on. */
+void mm_status_init(void);
+
+/** The status topic is "<prefix>/status". */
+void mm_status_set_prefix(const char *prefix);
+
+/** The session's last will: a retained "offline" on the status topic. */
+void mm_status_fill_will(struct esp_mqtt_client_config_t *cfg);
+
+/** At every connect: a retained "online". */
+void mm_status_online(struct esp_mqtt_client *client);
+
+/** Before a connected client is stopped on purpose (a sleep, a planned
+ *  restart): a retained "offline" at QoS 1, then a bounded wait for the
+ *  broker's PUBACK. The DISCONNECT that follows makes the broker throw
+ *  the will away, so nothing else would say it. True = acknowledged.
+ *  Never from the MQTT task: the acknowledgement arrives there. */
+bool mm_status_offline(struct esp_mqtt_client *client);
+
+/** From the MQTT task's events, for a goodbye that waits: a PUBACK came,
+ *  the session went away. */
+void mm_status_acked(int msg_id);
+void mm_status_session_lost(void);
+
+/* PURE: a goodbye's wait, word by word (host-tested) */
+#define MM_BYE_LOST_WORD 0 /* the session went away (never a QoS 1 id) */
+
+typedef enum
+{
+    MM_BYE_WAIT = 0, /* another message's acknowledgement: keep waiting */
+    MM_BYE_ACKED,    /* the broker has "offline"                         */
+    MM_BYE_LOST,     /* no session left: the broker's will says it       */
+} mm_bye_t;
+
+/** What a word from the MQTT task (the message id of a PUBACK, or
+ *  MM_BYE_LOST_WORD) means to a goodbye that waits for the PUBACK of
+ *  message @p id. A publish that gave no id (<= 0: the write failed and
+ *  the library dropped the link) is lost whatever the word. */
+static inline mm_bye_t mm_bye_step(int id, int word)
+{
+    if (id <= 0 || word == MM_BYE_LOST_WORD)
+    {
+        return MM_BYE_LOST;
+    }
+
+    return (word == id) ? MM_BYE_ACKED : MM_BYE_WAIT;
+}
+
+/* ---- mqtt_manager_tls.c: the mqtts:// material (device only) ---------------- */
 /** Fill the client configuration's verification (and, with a cert set that
  *  carries a client cert + key, authentication) fields: a cert_manager set,
  *  else a raw ca_file into a PSRAM buffer, else the built-in bundle. */

@@ -688,6 +688,16 @@ prompt (bench 2026-11-07: `4F 4B 0D 0D 3E`) and sleeps on its own a second
 or two later, READY following that late (still awake 1.5 s after the OK),
 so the answer is the verdict, I `chip asleep by command (STSLEEP0 answered
 OK)`, and the first nap's READY check the ground truth, as before the word.
+The chip has to be left alone while it falls asleep: a word that reaches it
+in those two to three seconds undoes the sleep (bench 2026-11-30: one `ATI`
+right behind the `OK`, then 3.8 s of silence, and the chip still answered;
+with AutoPID polling about twice a second it never slept). A chip that has
+slept stays asleep whatever is written to it (the poller's `ATM0` got no
+answer in 8 s and woke nothing). The sleep entry stops the poller before
+the word, so nothing of the firmware writes in that time, and a chip that a
+late word of an app kept awake is met by the nap's READY check and slept
+again. Whoever else sends the word (a bench over the wire probe) has to
+keep the wire as long: the firmware repo's `testing/sleepword.md`.
 A refusal (a chip mid-monitor answers `?`, a dead wire nothing, a claim a
 stuck holder still has) is one W `chip did not take STSLEEP0 (...): the pin
 alone` and the pin as before; a chip that is asleep already or never came

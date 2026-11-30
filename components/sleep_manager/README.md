@@ -253,7 +253,9 @@ voltage" resumes polling at this wake voltage (one pair rules both).
 ## Footprint
 
 PSRAM: 4 KB task stack. Internal: FreeRTOS objects only. Host tests:
-`host_test/` (32 tests; six of them on the OBD chip through the naps,
+`host_test/` (34 tests; two of them on the busy check that holds a sleep
+entry while a script writes an ECU, `test_flash_hold.c`, 2026-11-27; six
+on the OBD chip through the naps,
 `test_chip_watch.c`, 2026-11-12: asleep all night, awake before it ever
 slept, a wake after sleeping flagged once per wake, the give-up behind six
 re-sleeps; the rest: the pure ladder incl. clock wrap, the wake hold

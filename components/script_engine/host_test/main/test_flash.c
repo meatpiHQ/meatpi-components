@@ -315,24 +315,95 @@ void test_lock_tx_gate(void)
 void test_lock_http_gate(void)
 {
     /* nothing held: everything passes */
-    TEST_ASSERT_TRUE(se_lock_http_allowed(SE_LOCK_IDLE, false, "/api/reboot", false));
+    TEST_ASSERT_TRUE(se_lock_http_allowed(SE_LOCK_IDLE, false, "/api/reboot"));
 
-    /* held: reads pass, changes don't */
-    TEST_ASSERT_TRUE(se_lock_http_allowed(SE_LOCK_COMMITTED, true, "/api/status", true));
-    TEST_ASSERT_FALSE(se_lock_http_allowed(SE_LOCK_COMMITTED, false, "/api/system/reboot", true));
-    TEST_ASSERT_FALSE(se_lock_http_allowed(SE_LOCK_COMMITTED, false, "/api/ota/upload", true));
-    TEST_ASSERT_FALSE(se_lock_http_allowed(SE_LOCK_COMMITTED, false, "/settings/can_manager", true));
+    /* a committed run: reads pass, changes don't */
+    TEST_ASSERT_TRUE(se_lock_http_allowed(SE_LOCK_COMMITTED, true, "/api/status"));
+    TEST_ASSERT_FALSE(se_lock_http_allowed(SE_LOCK_COMMITTED, false, "/api/system/reboot"));
+    TEST_ASSERT_FALSE(se_lock_http_allowed(SE_LOCK_COMMITTED, false, "/api/ota/upload"));
+    TEST_ASSERT_FALSE(se_lock_http_allowed(SE_LOCK_COMMITTED, false, "/settings/can_manager"));
+    TEST_ASSERT_FALSE(se_lock_http_allowed(SE_LOCK_COMMITTED, false, "/api/scripts/run"));
+    TEST_ASSERT_FALSE(se_lock_http_allowed(SE_LOCK_COMMITTED, false, NULL));
 
     /* the run's own controls pass */
-    TEST_ASSERT_TRUE(se_lock_http_allowed(SE_LOCK_COMMITTED, false, "/api/scripts/stop", true));
-    TEST_ASSERT_TRUE(se_lock_http_allowed(SE_LOCK_COMMITTED, false, "/api/scripts/answer", true));
-    TEST_ASSERT_TRUE(se_lock_http_allowed(SE_LOCK_FAILED, false, "/api/scripts/release", false));
-    TEST_ASSERT_FALSE(se_lock_http_allowed(SE_LOCK_COMMITTED, false, "/api/scripts/stopper", true));
+    TEST_ASSERT_TRUE(se_lock_http_allowed(SE_LOCK_COMMITTED, false, "/api/scripts/stop"));
+    TEST_ASSERT_TRUE(se_lock_http_allowed(SE_LOCK_COMMITTED, false, "/api/scripts/answer"));
+    TEST_ASSERT_TRUE(se_lock_http_allowed(SE_LOCK_COMMITTED, false, "/api/scripts/release"));
+    TEST_ASSERT_FALSE(se_lock_http_allowed(SE_LOCK_COMMITTED, false, "/api/scripts/stopper"));
+}
 
-    /* a recovery run: only from failed/recovery, only when nothing runs */
-    TEST_ASSERT_FALSE(se_lock_http_allowed(SE_LOCK_COMMITTED, false, "/api/scripts/run", true));
-    TEST_ASSERT_TRUE(se_lock_http_allowed(SE_LOCK_RECOVERY, false, "/api/scripts/run", false));
-    TEST_ASSERT_TRUE(se_lock_http_allowed(SE_LOCK_FAILED, false, "/api/scripts/run?x=1", false));
-    TEST_ASSERT_FALSE(se_lock_http_allowed(SE_LOCK_FAILED, false, "/api/scripts/run", true));
-    TEST_ASSERT_FALSE(se_lock_http_allowed(SE_LOCK_FAILED, false, NULL, false));
+/* A flash that failed, or a restart in the middle of one: nothing is being
+   written, the record is in NVS. The owner keeps the device (2026-11-30:
+   every change got 423 "an ECU is being flashed" in these states too, so a
+   Save of the WiFi settings failed without a reason, and so did a restart
+   and a firmware update). The bus stays locked there by the transmit gate
+   and the chip's bus lock. */
+void test_lock_http_gate_leaves_a_failed_flash_manageable(void)
+{
+    static const se_lock_state_t STATES[] = { SE_LOCK_FAILED, SE_LOCK_RECOVERY };
+    static const char *const CHANGES[] =
+    {
+        "/api/settings/wifi_manager", "/api/settings/submit", "/api/restart",
+        "/api/ota/upload?sha256=00", "/api/scripts/release",
+        "/api/scripts/run", "/api/scripts/run?x=1", "/api/fs/upload",
+    };
+
+    for (size_t s = 0; s < sizeof(STATES) / sizeof(STATES[0]); s++)
+    {
+        for (size_t i = 0; i < sizeof(CHANGES) / sizeof(CHANGES[0]); i++)
+        {
+            TEST_ASSERT_TRUE_MESSAGE(
+                se_lock_http_allowed(STATES[s], false, CHANGES[i]), CHANGES[i]);
+        }
+
+        TEST_ASSERT_TRUE(se_lock_http_allowed(STATES[s], false, NULL));
+        /* and nothing of theirs may transmit meanwhile */
+        TEST_ASSERT_FALSE(se_lock_tx_allowed(STATES[s], false));
+    }
+}
+
+/* What a start makes of NVS's answer about the commit record. A record
+   that cannot be read is one (a restart mid-flash never comes back
+   unlocked); no NVS at all is none: main goes on degraded when
+   nvs_flash_init() fails, and such a device was locked for good although it
+   never flashed anything (the release needs the same NVS). */
+void test_lock_record_verdict(void)
+{
+    TEST_ASSERT_TRUE(se_lock_record_found(SE_NVS_READ));
+    TEST_ASSERT_TRUE(se_lock_record_found(SE_NVS_ERROR));
+    TEST_ASSERT_FALSE(se_lock_record_found(SE_NVS_NOT_FOUND));
+    TEST_ASSERT_FALSE(se_lock_record_found(SE_NVS_NO_STORE));
+
+    TEST_ASSERT_EQUAL(SE_LOCK_RECOVERY,
+                      se_lock_on_boot(se_lock_record_found(SE_NVS_ERROR)));
+    TEST_ASSERT_EQUAL(SE_LOCK_IDLE,
+                      se_lock_on_boot(se_lock_record_found(SE_NVS_NO_STORE)));
+}
+
+/* Stop came while flash_commit() was writing its record: the commit is
+   refused. A recovery run's lock (failed, recovery) keeps a record, the
+   earlier label put back, so the next start is still locked; a device that
+   was not locked gets its record erased again (the contributor's fix of
+   2026-11-29: until then the erase came in both cases, and a recovery run
+   stopped at its commit left a half-written ECU unlocked after a restart). */
+void test_lock_refused_commit_keeps_a_held_locks_record(void)
+{
+    TEST_ASSERT_FALSE(se_lock_refused_commit_keeps_record(SE_LOCK_IDLE));
+    TEST_ASSERT_TRUE(se_lock_refused_commit_keeps_record(SE_LOCK_FAILED));
+    TEST_ASSERT_TRUE(se_lock_refused_commit_keeps_record(SE_LOCK_RECOVERY));
+}
+
+/* max_runtime_ms may be an hour since 2026-11-27 (an ECU read takes 17
+   minutes). That is for async runs: any other run holds its caller for all
+   of its time, the web server's one task included, and stops at two
+   minutes as before. */
+void test_run_budget_long_only_for_async_runs(void)
+{
+    TEST_ASSERT_EQUAL_UINT32(3600000, se_run_budget_ms(3600000, true));
+    TEST_ASSERT_EQUAL_UINT32(SE_SYNC_BUDGET_MAX_MS, se_run_budget_ms(3600000, false));
+    TEST_ASSERT_EQUAL_UINT32(120000, se_run_budget_ms(120000, false));
+    TEST_ASSERT_EQUAL_UINT32(120001, se_run_budget_ms(120001, true));
+    TEST_ASSERT_EQUAL_UINT32(120000, se_run_budget_ms(120001, false));
+    TEST_ASSERT_EQUAL_UINT32(10000, se_run_budget_ms(10000, false));
+    TEST_ASSERT_EQUAL_UINT32(0, se_run_budget_ms(0, false));
 }

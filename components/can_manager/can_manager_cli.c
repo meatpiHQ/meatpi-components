@@ -80,7 +80,18 @@ static int cmd_can_send(int argc, char **argv)
         return 1;
     }
 
-    if (can_manager_send(id, ext, rtr, data, (uint8_t)dlc) != ESP_OK)
+    esp_err_t err = can_manager_send(id, ext, rtr, data, (uint8_t)dlc);
+
+    if (err == ESP_ERR_NOT_ALLOWED)
+    {
+        /* the transmit gate (counted in tx_gated): it said "bus down or TX
+           queue full" for a bus that was up and locked (2026-11-30) */
+        cmdline_printf("send refused: the bus is locked (an ECU flash holds "
+                       "it: see `script status`)\nERROR\n");
+        return 1;
+    }
+
+    if (err != ESP_OK)
     {
         cmdline_printf("send failed (bus down or TX queue full)\nERROR\n");
         return 1;

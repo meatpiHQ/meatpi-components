@@ -8,8 +8,11 @@ The bindings ARE the scripting API; there is no privileged path (design:
 `event_manager/SCRIPTING.md`).
 
 Settings (`script_engine`, reboot-to-apply): `enabled` (default **off**),
-`max_runtime_ms` (100–3600000 since 2026-11-27, was 120000; default 10 s),
-`allow_reflash` (default off: gates UDS 0x34–0x37, `obd_transfer_file` and
+`max_runtime_ms` (100 to 3600000 since 2026-11-27, was 120000; default
+10 s; above 120000 it counts for async runs alone: a run that is not async
+holds its caller, the web server's one task included, and stops at 120000,
+`se_run_budget_ms()`, 2026-11-30),
+`allow_reflash` (default off: gates UDS 0x34 to 0x37, `obd_transfer_file` and
 every `flash_*` binding that transmits), `exclusive` (default
 **on**, 2026-09-16: from a script's first ECU access to the end of the run
 AutoPID polling and DTC scans stay off the bus: obd_gate's diagnostics
@@ -45,9 +48,9 @@ is run on the bench against the ECU simulator; keep them runnable.
 | `GET /api/scripts` | `{scripts:[{name,size}], dir, busy, enabled, max_runtime_ms}` |
 | `POST /api/scripts/run {src}` or `{name}` | run inline source (≤ 8 KB) or a stored script → `{ok, output}` (output ≤ 4 KB, `ERROR: <type>: <message>` + Berry's stack traceback appended on failure); 404 unknown name, 409 busy/disabled |
 | `POST /api/scripts/run {src\|name\|path, async: true[, params]}` | start a run and return at once: `202 {ok, async, run}` (`run` names it in the status). 400 no source or a bad name/path, 404 no such script, 413 over 64 KB, 503 no SD card, 409 busy/disabled. `path` is a script on the SD card (`/sd/....be`). `params` (an object) reaches the script through `flash_param(name)`. The only run that may start while an ECU flash holds the lock (a recovery run): a synchronous one then gets `423` |
-| `GET /api/scripts/status[?since=n]` | the last async run: `{lock, running, async, run, phase, progress{done,total}, ecu_state, commit, abort_requested, prompt{text,choices}?, result{run,ok,error}?, log[{n,ms,msg}], next, allow_reflash, output}`. `since` is the last log `n` you have: the lines after it come back (the last 96 are kept). A `since` at or past `next` means the device restarted: the whole log comes back. Synchronous, rule and console runs leave it alone |
+| `GET /api/scripts/status[?since=n]` | the last async run: `{lock, running, async, run, phase, progress{done,total}, ecu_state, commit, abort_requested, prompt{text,choices}?, result{run,ok,error}?, log[{n,ms,msg}], next, allow_reflash, output}`. `since` is the last log `n` you have: the lines after it come back (the last 96 are kept). A `since` at or past `next` means the device restarted: the whole log comes back. Synchronous, rule and console runs leave it alone. `?brief=1` (2026-11-30): the lock alone, `{lock, commit, running}`, for a page that shows it on every view and asks again and again (the web UI's bar) |
 | `POST /api/scripts/answer {value}` | answers an open `flash_ask()` prompt, once: 409 when none is open (a second answer included) |
-| `POST /api/scripts/release {ack: true}` | leaves a failed (or restart-interrupted) flash's lock: the NVS record is erased first, then the lock opens. 400 without `ack: true`, 409 when nothing is held or a run owns it, 500 when the record could not be erased (still locked) |
+| `POST /api/scripts/release {ack: true}` | leaves a failed (or restart-interrupted) flash's lock: the NVS record is erased first, then the lock opens: `{ok}`. 400 without `ack: true`, 409 when nothing is held or a run owns it. When the record could not be erased the lock opens all the same, for this start: `{ok, record_kept: true, note}`, and the next start locks again (2026-11-30; it was a 500 with the lock kept, which an NVS gone bad made permanent) |
 | `POST /api/scripts/stop` | kill switch (checked at every binding call); after `flash_commit()` a request the script reads with `flash_abort_requested()`: `{ok, abort_requested: true}` |
 
 Script files are plain files: create/replace with
@@ -84,21 +87,23 @@ short.
 | `script_engine_name.c` | script-name guard (pure) |
 | `script_engine_http.c` | `/api/scripts*` |
 | `script_engine_events.c` | the `script.run` action + `script.done` source |
-| `script_engine_settings.c` / `_cli.c` | settings descriptor, `script run|test|stop` console command |
-| `script_engine_flash.c` / `.h` | ECU flashing: the run's state (phase, progress, prompt, log), the lock and its NVS record, the TX / HTTP / sleep gates |
+| `script_engine_settings.c` / `_cli.c` | settings descriptor, the `script` console command: `run <name>`, `test`, `stop`, and since 2026-11-30 `status` and `release yes` (the ECU flash lock) |
+| `script_engine_flash.c` / `.h` | ECU flashing: the run's state (phase, progress, prompt, log), the lock, what the TX / HTTP / sleep gates answer |
+| `script_engine_flash_record.c` | the lock's NVS record (`se_flash`/`commit`), read and written through `flash_jobs`; split from `script_engine_flash.c` at the 700-line limit (2026-11-30) |
 | `script_engine_flash_bind.c` | the `flash_*` bindings: sessions, raw frames, the commit, the table |
-| `script_engine_flash_bind_data.c` | the `flash_*` bindings on data: SD files and checks |
+| `script_engine_flash_bind_data.c` | the `flash_*` bindings on SD files |
 | `script_engine_flash_bind_run.c` | the `flash_*` bindings that describe the run: state, phase, progress, log, prompts, parameters |
-| `script_engine_flash_core.c` / `.h` | the lock's states and rules, CRC / Adler-32 / word sums (pure) |
+| `script_engine_flash_core.c` / `.h` | the lock's states and rules, the reading of the NVS record, a run's budget (pure) |
 | `script_engine_tp_core.c` / `.h` | ISO 15765-2 frames: segmentation, reassembly, flow control, extended addressing (pure) |
-| `script_engine_tp.c` | ISO-TP sessions and raw frames on the runner: queue subscriptions, consecutive-frame pacing |
-| `script_engine_flash_file.c` | SD-card reads, writes and SHA-256 through `flash_jobs` (an internal stack) |
+| `script_engine_tp.c` | ISO-TP sessions and raw frames on the runner: queue subscriptions, consecutive-frame pacing, waits that a Stop ends |
+| `script_engine_flash_file.c` | SD-card reads and writes through `flash_jobs` (an internal stack) |
 | `script_engine_doc_flash.c` | the reference entries of the `flash_*` bindings (pure) |
 | `script_engine_http_flash.c` | async runs, `/api/scripts/status`, `answer`, `release` |
 
-Host suite: `./test.ps1 host script_engine` (name guard, obd core, reflash
-streamer, reference + examples, the pin rule and the pulse plan, ISO-TP
-frames, the flash lock, the checksums).
+Host suite: `./test.ps1 host script_engine`, 51 tests (name guard, obd core,
+reflash streamer, reference + examples, the pin rule and the pulse plan,
+ISO-TP frames, the flash lock: its states, its three gates, the reading of
+its record, a run's budget).
 
 ## ECU flashing: the `flash_*` bindings and the lock (2026-11-27)
 
@@ -126,12 +131,29 @@ else. Everything runs on the runner task, so the frames are paced from one
 place and the lock can admit exactly them. `can_stop()` closes the
 sessions (the bus's subscriber table goes with it).
 
+**Stop and a long wait (2026-11-30).** A receive may wait up to an hour.
+The wait is taken in slices of 100 ms (`frame_before()`,
+`script_engine_tp.c`), and a Stop before the commit ends it there: the
+transport returns as on a timeout, and the binding (`flash_recv`,
+`flash_send`, `flash_can_recv`) checks the budget right behind a wait that
+brought nothing, which raises `killed`. Without that check the script got
+the `nil` of a timeout and could end well on it: the bench's first run on
+the sliced wait ended 0.1 s behind the Stop and was still reported ok. In
+one piece, a Stop 2.3 s into a `flash_can_recv` of 20 s was served at
+20.2 s and the run reported ok (2026-11-28). Behind `flash_commit()` Stop
+is a request the script reads, never a kill, and no wait is cut: keep the
+waits of a committed script short enough to look at
+`flash_abort_requested()` between them.
+
 **Data on the SD card.** `flash_file_size`, `flash_file_read` (4 KiB a
 call) and `flash_file_write` (a backup, a readback). They run through
 `flash_jobs`, on an
 internal stack, as a precaution: one run reading SD through
 `obd_file_read` on the runner's PSRAM stack ended in a "Cache error" reset
-(2026-11-27, firmware 6.0.0-beta.12) whose cause is not established.
+(2026-11-27, firmware 6.0.0-beta.12) whose cause is not established. On our
+bench it did not come: 1500 `obd_file_read` calls of 512 bytes on the
+runner's stack, no reset (2026-11-28). Not a known issue until somebody
+reproduces it.
 No checksum is computed in C. The tool that stages a job checks its staged
 files (reading them back through `/api/fs/download`) and corrects an
 image's own checksums before staging it. A check the ECU's protocol needs
@@ -164,18 +186,22 @@ then locks the device:
   `can_manager`'s TX gate refuses every other sender (SLCAN, J2534, GVRET,
   RealDash, MQTT, other components), counted in `tx_gated`.
 - The OBD chip, the second node on the same bus, sends nothing:
-  obd_gate's bus lock refuses `obd_chip_send`/`obd_chip_request` (the
-  bridged ELM327 apps, AutoPID, the chip transports of J2534 and
-  uds_manager), and a diagnostics hold of the lock's own keeps AutoPID's
-  pollers paused.
+  obd_gate's bus lock refuses an app's bytes (`obd_chip_send`) and, on the
+  firmware's own path (`obd_chip_request`), every bus request, protocol
+  switch and wake-up message (the bridged ELM327 apps, AutoPID, the chip
+  transports of J2534 and uds_manager), and a diagnostics hold of the
+  lock's own keeps AutoPID's pollers paused. The chip's own words pass
+  since 2026-11-30 (its sleep word, its resets, what it reads about
+  itself): the lock can outlive its run for days, and the device must still
+  be able to put its chip to sleep (obd_chip's README).
 - In the script, the bindings that reach the bus through other tasks
   (`uds`, `obd_*`, `dtc_*`, `can_tx`, `can_send`, `can_start`, `can_stop`)
   raise: past the commit only `flash_*` reach the bus.
-- HTTP requests that change anything get `423 Locked`, except
-  `/api/scripts/stop|answer|release` (and an async recovery run once the
-  lock is failed or recovering): no reboot, OTA, settings or file changes
-  under a half-written ECU (http_server_manager's lock gate). No rule,
-  console or synchronous run starts.
+- While the committed run is under way, HTTP requests that change anything
+  get `423 Locked`, except `/api/scripts/stop|answer|release`: no reboot,
+  OTA, settings or file changes under an ECU that is being written
+  (http_server_manager's lock gate). No rule, console or synchronous run
+  starts while the lock holds, in any of its states.
 - `sleep_manager` holds the low-voltage countdown away for as long as the
   run lasts (reason `ecu_flash`; the critical floor keeps its cap), and
   `script_engine_busy_reason()` is there for the composition root's
@@ -189,6 +215,28 @@ then locks the device:
   back locked (`recovery`; a record it cannot read counts as one). Either
   is left by an async recovery run that commits and ends well, or by
   `POST /api/scripts/release {"ack": true}`.
+
+**A flash that did not finish (`failed`, `recovery`), since 2026-11-30.**
+Nothing is being written then, and the record is in NVS. What stays
+locked is the bus: only the runner transmits (so no polling, no ELM327
+app, no J2534, no `can.send`), and no rule, console or synchronous run
+starts. What does not stay locked is the device: its settings, its
+firmware update and a restart work, and it comes back in `recovery`. As
+written on 2026-11-27 every change got `423` there too, with the text "an
+ECU is being flashed": the owner of a device whose flash had failed could
+not change its WiFi, and no page told them why. They are told now: the web
+page shows a notice with the commit's label and a Release button on every
+view (web_ui_v2), `script status` and `script release yes` do the same on
+the console, and `GET /api/scripts/status` carries `lock` and `commit` as
+before. Two more rules of that day:
+
+- A start without any NVS (`nvs_flash_init()` failed, `main` goes on
+  degraded) is no record: one W line, no lock, and `flash_commit()` refuses
+  there because it cannot write its record first. Taken as a record, it
+  locked a device that had never flashed anything, and its release needed
+  the same NVS (`se_lock_record_found()`).
+- A release whose erase fails opens the lock for this start and says so
+  (the route's `record_kept`); the next start locks again.
 
 `flash_state('untouched'|'loader'|'unknown')`, `flash_phase`,
 `flash_progress`, `flash_log` and `flash_ask` (an operator prompt, e.g.
@@ -221,24 +269,37 @@ reflash. Memory (estimated): PSRAM ~51 KB static (4 session buffers of
 async output); internal RAM ~0.5 KB (queue and semaphore objects); no new
 task (the SD jobs ride the `flash_jobs` worker, at most 784 B of frame).
 
+Tests: the rules are pure and host-tested (`script_engine_flash_core.c`,
+`script_engine_tp_core.c`; `host_test/main/test_flash.c`, 51 tests in the
+suite). The lock on a unit is `.\test.ps1 flashlock` in the firmware
+repository (`testing/flashlock.md` there: the committed state and its three
+gates, a failed flash, a restart in the middle, the release, Stop inside a
+long wait, a recovery run, a sleep entry under a running flash; no ECU is
+written by it).
+
 ## Dependencies
 
 `PRIV_REQUIRES`: berry, uds_manager, can_manager, event_manager,
 filesystem, obd_gate, flash_jobs, autopid, settings_manager, log_manager,
 esp_timer, esp_mm, http_server_manager, esp_http_server, espressif__cjson,
 cmdline_manager, console, the GPIO/RMT drivers, esp_hw_support,
-esp_system, and since 2026-11-27 nvs_flash, external_storage,
-sleep_manager, esp_rom, ota_manager and obd_chip.
+esp_system, and since 2026-11-27 nvs_flash, external_storage, esp_rom,
+ota_manager and obd_chip.
 
 Order: `script_engine_init()` reads the flash record (through
-`flash_jobs`) and installs the TX gate, the HTTP lock gate and the sleep
-check, so `nvs_flash_init()` and `flash_jobs_init()` must come before it
-(they do in main) and every component's start comes after it: a device
-that restarted mid-flash is locked before anything can transmit, whatever
-the script engine's own settings say. `script_engine_start()` creates the
-runner, the one sender the gate then admits. The restart hold is the
-composition root's: it adds `script_engine_busy_reason()` to
-`restart_tracker_set_hold()`.
+`flash_jobs`), so `nvs_flash_init()` and `flash_jobs_init()` must come
+before it (they do in main), and it sets obd_gate's bus lock. The three
+gates that carry the lock to other components are the composition root's
+to wire, right behind that call and before any component starts
+(`main_glue_wire_flash_lock()`, since 2026-11-30; the init called the three
+setters itself before, and required sleep_manager for that alone):
+`script_engine_tx_allowed()` into `can_manager_set_tx_gate()`,
+`script_engine_http_allowed()` into `http_server_manager_set_lock_gate()`,
+`script_engine_busy_reason()` into `sleep_manager_set_busy_check()` and
+into the restart hold (`restart_tracker_set_hold()`). So a device that
+restarted mid-flash is locked before anything can transmit, whatever the
+script engine's own settings say. `script_engine_start()` creates the
+runner, the one sender the transmit gate then admits.
 
 ## A raw frame on any bus: `can_send` (2026-11-21, GitHub issue #1072)
 

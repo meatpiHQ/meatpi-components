@@ -80,8 +80,11 @@ and both requesters already depend on this policy component.
 ## Bus lock (2026-11-27, the script engine's ECU flash)
 
 `obd_gate_set_bus_lock(bool)` / `obd_gate_bus_locked()`: while set,
-`obd_chip_send()` and `obd_chip_request()` refuse with
-`ESP_ERR_INVALID_STATE` and count the refusal
+`obd_chip_send()` refuses everything and `obd_chip_request()` what would
+reach the bus (a request, a protocol switch, a wake-up message; the chip's
+own words, its sleep word and its resets among them, pass since
+2026-11-30: obd_chip's README, "An ECU flash on the bus") with
+`ESP_ERR_INVALID_STATE`, and they count the refusal
 (`obd_gate_bus_lock_refusals()`). It is the opposite of the rest of this
 component on purpose: not fail-open, not expiring, independent of
 `enabled`. The script engine sets it while its flash lock holds (from a
@@ -108,7 +111,7 @@ Internal `.bss`: one `og_core_t` (~40 B) + spinlock. No tasks, no heap.
 
 ## Tests
 
-- Host suite (`host_test/`, 11 tests): grant/deny, same-owner extension,
+- Host suite (`host_test/`, 14 tests): grant/deny, same-owner extension,
   hold-expiry reaping, wrong-owner release, force/steal, NULL args,
   waiter next-turn fairness, reservation expiry, expiry-honors-waiter,
   three-owner serialization.

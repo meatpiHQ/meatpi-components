@@ -49,6 +49,7 @@
 
 #include "obd_chip.h"
 #include "obd_chip_private.h"
+#include "obd_gate.h"
 
 static const char *TAG = "obd_chip";
 
@@ -113,6 +114,7 @@ static esp_err_t obd_chip_get_handler(httpd_req_t *req)
                           "\"reset\":{\"pulses\":%lu,\"refused\":%lu,"
                           "\"wake_ms\":%lu,\"wake_ready\":%s,"
                           "\"wake_pulsed\":%s},"
+                          "\"bus_lock\":{\"held\":%s,\"refused\":%lu},"
                           "\"subscribers\":[",
                           st.ready ? "true" : "false", st.claim,
                           (unsigned long)st.client_idle_ms,
@@ -160,7 +162,11 @@ static esp_err_t obd_chip_get_handler(httpd_req_t *req)
                           (unsigned long)st.reset_refused,
                           (unsigned long)st.wake_ms,
                           st.wake_ready ? "true" : "false",
-                          st.wake_pulsed ? "true" : "false");
+                          st.wake_pulsed ? "true" : "false",
+                          /* obd_gate's bus lock (an ECU flash from the TWAI
+                             side): what it kept off the bus (2026-11-30) */
+                          obd_gate_bus_locked() ? "true" : "false",
+                          (unsigned long)obd_gate_bus_lock_refusals());
 
     for (size_t i = 0; i < n_subs && n < sizeof(body) - 256; i++)
     {

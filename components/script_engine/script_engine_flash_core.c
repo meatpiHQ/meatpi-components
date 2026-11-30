@@ -19,7 +19,7 @@
 
 /**
  * @file script_engine_flash_core.c
- * @brief The flash lock's rules and the checksum helpers (pure).
+ * @brief The flash lock's rules (pure).
  */
 #include "script_engine_flash_core.h"
 
@@ -82,10 +82,14 @@ static bool path_is(const char *uri, const char *path)
     return strncmp(uri, path, n) == 0 && (uri[n] == '\0' || uri[n] == '?');
 }
 
-bool se_lock_http_allowed(se_lock_state_t s, bool read_only,
-                          const char *uri, bool run_active)
+bool se_lock_http_allowed(se_lock_state_t s, bool read_only, const char *uri)
 {
-    if (!se_lock_held(s) || read_only)
+    /* only a run past its point of no return refuses changes: in FAILED and
+       RECOVERY nothing is being written and the record is in NVS, so a
+       setting, an update or a restart loses nothing (it comes back locked)
+       and the owner keeps the device; the bus stays locked there by the
+       transmit gate and the chip's bus lock, not by this */
+    if (s != SE_LOCK_COMMITTED || read_only)
     {
         return true;
     }
@@ -95,21 +99,29 @@ bool se_lock_http_allowed(se_lock_state_t s, bool read_only,
         return false;
     }
 
-    /* the run's own controls: stop (an abort request once committed),
-       answering its prompt, and leaving a failed lock */
-    if (path_is(uri, "/api/scripts/stop") ||
-        path_is(uri, "/api/scripts/answer") ||
-        path_is(uri, "/api/scripts/release"))
+    /* the run's own controls: stop (an abort request now), answering its
+       prompt; release answers 409 itself (a running job is never released) */
+    return path_is(uri, "/api/scripts/stop") ||
+           path_is(uri, "/api/scripts/answer") ||
+           path_is(uri, "/api/scripts/release");
+}
+
+bool se_lock_record_found(se_nvs_said_t said)
+{
+    return said == SE_NVS_READ || said == SE_NVS_ERROR;
+}
+
+bool se_lock_refused_commit_keeps_record(se_lock_state_t s)
+{
+    return se_lock_held(s);
+}
+
+uint32_t se_run_budget_ms(uint32_t setting_ms, bool async)
+{
+    if (async || setting_ms <= SE_SYNC_BUDGET_MAX_MS)
     {
-        return true;
+        return setting_ms;
     }
 
-    /* a recovery script, only while nothing runs and only from a held
-       lock that no run owns (failed or recovery) */
-    if (path_is(uri, "/api/scripts/run") || path_is(uri, "/api/scripts/check"))
-    {
-        return s != SE_LOCK_COMMITTED && !run_active;
-    }
-
-    return false;
+    return SE_SYNC_BUDGET_MAX_MS;
 }

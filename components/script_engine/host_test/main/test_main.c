@@ -53,6 +53,10 @@ void test_tp_block_size_flow_control(void);
 void test_lock_lifecycle(void);
 void test_lock_tx_gate(void);
 void test_lock_http_gate(void);
+void test_lock_http_gate_leaves_a_failed_flash_manageable(void);
+void test_lock_record_verdict(void);
+void test_lock_refused_commit_keeps_a_held_locks_record(void);
+void test_run_budget_long_only_for_async_runs(void);
 
 void test_gpio_denylist(void);
 void test_gpio_can_alias_needs_stop(void);
@@ -180,6 +184,10 @@ void app_main(void)
     RUN_TEST(test_lock_lifecycle);
     RUN_TEST(test_lock_tx_gate);
     RUN_TEST(test_lock_http_gate);
+    RUN_TEST(test_lock_http_gate_leaves_a_failed_flash_manageable);
+    RUN_TEST(test_lock_record_verdict);
+    RUN_TEST(test_lock_refused_commit_keeps_a_held_locks_record);
+    RUN_TEST(test_run_budget_long_only_for_async_runs);
 
     UNITY_END();
 }

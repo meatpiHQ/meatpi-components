@@ -509,10 +509,13 @@ static esp_err_t request_in_session(const char *cmd, char *resp,
 esp_err_t obd_chip_request(const char *cmd, char *resp, size_t resp_len,
                            TickType_t timeout)
 {
-    if (obd_gate_bus_locked())
+    if (cmd != NULL && obd_gate_bus_locked() &&
+        obd_parse_bus_lock_refuses(cmd))
     {
         /* an ECU is being flashed from the TWAI side (obd_gate's bus lock,
-           2026-11-27): AutoPID, uds_manager and J2534 through the chip wait */
+           2026-11-27): AutoPID, uds_manager and J2534 through the chip wait.
+           The chip's own words pass (2026-11-30): its sleep word, its
+           resets, what it reads about itself */
         obd_gate_bus_lock_refused();
 
         if (resp != NULL && resp_len > 0)

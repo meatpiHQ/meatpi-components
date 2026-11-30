@@ -541,14 +541,41 @@ start-up's version question on a silent wire ends the engine with
 console `update:  idle; not checked: the chip did not answer (nothing was
 written)` where both said "last update: ESP_ERR_TIMEOUT", which the reporter
 of #1075 read as a failed chip write. `last` keeps the error name.
+
 ## An ECU flash on the bus: obd_gate's bus lock (2026-11-27)
 
 While a script engine ECU flash holds its lock, `obd_gate_bus_locked()` is
-true and `obd_chip_send()` and `obd_chip_request()` refuse at once with
-`ESP_ERR_INVALID_STATE` (counted in `obd_gate_bus_lock_refusals()`): the
-bridged apps, AutoPID, and the J2534 and uds_manager chip transports put
-nothing on the bus of a half-written ECU. Checked after the bring-up wait
-and the update guard, before the EEPROM guard.
+true and the chip's two ways in refuse with `ESP_ERR_INVALID_STATE`
+(counted in `obd_gate_bus_lock_refusals()`): the bridged apps, AutoPID, and
+the J2534 and uds_manager chip transports put nothing on the bus of a
+half-written ECU.
+
+- `obd_chip_send()`, an app's bytes: everything, checked after the bring-up
+  wait and the update guard, before the EEPROM guard.
+- `obd_chip_request()`, the firmware's own words: what
+  `obd_parse_bus_lock_refuses()` names (`obd_chip_class.c`, pure,
+  `test_bus_lock.c`), checked first. That is a bus request (hex data, a bare
+  CR, `ATFI`, `ATSI`, `ATRTR`, `STPX`, `VTFullyRequestCk`), a protocol switch
+  (the chip's CAN node would sit on the bus at that protocol's bit rate, under
+  the flash), and the wake-up message words (`ATW..` but `ATWS`, `VTCAN_WM`,
+  `VTISO_WM`: once set the chip sends by itself).
+
+The chip's own words pass the request path since 2026-11-30: its sleep word,
+its resets, what it reads about itself. As written on 2026-11-27 the lock
+refused every word, and a lock outlives its run (a flash that failed, a
+restart in the middle: until a recovery run or a release, which can be
+days). The sleep entry sends `STSLEEP0` through this path and the nap's
+re-sleep `ATI` and `ATWS`: with the lock held the sleep bench read
+`chip did not take STSLEEP0 (ESP_ERR_INVALID_STATE '')` (2026-11-28), and a
+chip whose PowerEn pin does not sleep it would have gone through six
+re-sleeps to a recovery restart, into the same lock. `GET
+/api/obd_chip/report` reads the chip under a lock again too.
+
+`GET /api/obd_chip` carries the lock as the chip sees it, read only:
+`"bus_lock":{"held","refused"}` (the gate's flag and its count of refused
+requests since the start). On the unit: `.\test.ps1 flashlock` in the
+firmware repository (an app's bytes counted as refused, the chip report and
+the sleep word passing, under a held lock).
 
 ## Firmware update (verified legacy flow: do not improvise)
 
@@ -866,7 +893,8 @@ subscribe and transaction API for the CAN self-test.
   the reset, the monitor's hold, the app that goes away, the silent app,
   the cap: `APP CHIP PASS`), the row and the page in the app repo's
   TESTING.md.
-- **Host (`host_test/`, 80 tests):** since 2026-11-25 how the chip changes
+- **Host (`host_test/`, 83 tests; three of them on obd_gate's bus lock,
+  `test_bus_lock.c`, 2026-11-27 and 2026-11-30):** since 2026-11-25 how the chip changes
   hands (`test_client_turn.c`, 7 cases: the connection that wrote last and
   has gone, another connection's leaving, the poller's turn refused while
   an app drives the chip, a write during a turn, the mute and its

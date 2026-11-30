@@ -47,10 +47,6 @@
 #include "flash_jobs.h"
 #include "log_manager.h"
 
-#include "can_manager.h"
-#include "http_server_manager.h"
-#include "sleep_manager.h"
-
 #include "script_engine_doc.h"
 #include "script_engine_flash.h"
 #include "script_engine_private.h"
@@ -112,7 +108,8 @@ void se_check_budget(bvm *vm)
         be_raise(vm, "killed", "script stopped by request");
     }
 
-    uint32_t budget_ms = se_settings_max_runtime_ms();
+    uint32_t budget_ms = se_run_budget_ms(se_settings_max_runtime_ms(),
+                                          se_flash_run_is_async());
 
     if (budget_ms > 0 &&
         (esp_log_timestamp() - s_run_start_ms) > budget_ms)
@@ -292,8 +289,10 @@ static esp_err_t run_common(const char *src, char *out, size_t cap, bool check)
     xSemaphoreGive(s_go);
 
     /* wait out the budget plus margin; if the runner is truly stuck the
-     * kill switch + cooperative checks bring it back */
-    TickType_t wait = pdMS_TO_TICKS(se_settings_max_runtime_ms() + 3000);
+     * kill switch + cooperative checks bring it back. This run is not async:
+     * its budget ends at SE_SYNC_BUDGET_MAX_MS, it holds its caller */
+    TickType_t wait = pdMS_TO_TICKS(
+        se_run_budget_ms(se_settings_max_runtime_ms(), false) + 3000);
 
     if (xSemaphoreTake(s_done, wait) != pdTRUE)
     {
@@ -383,15 +382,6 @@ esp_err_t script_engine_run_async(char *src, cJSON *params, uint32_t *run_id)
 const char *se_async_output(void)
 {
     return s_async_out;
-}
-
-/* the lock gate for http_server_manager */
-static bool http_lock_gate(int method, const char *uri)
-{
-    bool read_only = method == HTTP_GET || method == HTTP_HEAD ||
-                     method == HTTP_OPTIONS;
-
-    return script_engine_http_allowed(read_only, uri);
 }
 
 /* ---- stored scripts (/data/scripts/<name>.be) ------------------------------- */
@@ -522,15 +512,15 @@ esp_err_t script_engine_init(void)
 
     /* ECU flashing, at init so no start of another component can come
        first: a restart in the middle comes back locked (the NVS record,
-       read through flash_jobs: NVS and flash_jobs are up before this);
-       while the lock holds only the runner transmits, the OBD chip sends
-       nothing, HTTP changes are refused (423) and no sleep entry starts
-       under a committed run. Independent of the settings: a degraded
-       script engine still keeps a half-written ECU locked. */
+       read through flash_jobs: NVS and flash_jobs are up before this), and
+       the OBD chip sends nothing on the bus from here on (obd_gate's bus
+       lock). Independent of the settings: a degraded script engine still
+       keeps a half-written ECU locked. The three gates that make the lock
+       reach other components (only the runner transmits, HTTP changes are
+       refused under a committed run, no sleep entry and no restart under
+       one) are wired by the composition root right behind this call
+       (2026-11-30; include/script_engine.h). */
     se_flash_boot();
-    can_manager_set_tx_gate(script_engine_tx_allowed);
-    (void)http_server_manager_set_lock_gate(http_lock_gate);
-    sleep_manager_set_busy_check(script_engine_busy_reason);
 
     return se_settings_register();
 }

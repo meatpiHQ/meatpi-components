@@ -15,6 +15,7 @@ idf_component_register(
          "script_engine_tp.c"
          "script_engine_flash_core.c"
          "script_engine_flash.c"
+         "script_engine_flash_record.c"
          "script_engine_flash_bind.c"
          "script_engine_flash_bind_data.c"
          "script_engine_flash_bind_run.c"
@@ -31,8 +32,9 @@ idf_component_register(
                   cmdline_manager console
                   esp_driver_gpio esp_driver_rmt esp_hw_support esp_system
                   # ECU flashing (2026-11-27): the lock's NVS record, SD files,
-                  # the sleep check, µs pacing
-                  nvs_flash external_storage sleep_manager esp_rom
+                  # µs pacing (the sleep check, like the two other gates, is
+                  # wired by the composition root since 2026-11-30)
+                  nvs_flash external_storage esp_rom
                   # the commit waits for no firmware update (2026-11-27)
                   ota_manager obd_chip
 )

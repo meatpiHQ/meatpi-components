@@ -326,6 +326,7 @@ static int b_send(bvm *vm)
 
     if (err != ESP_OK)
     {
+        se_check_budget(vm); /* a wait cut by Stop ends the run as "killed" */
         be_raise(vm, FL_ERR, esp_err_to_name(err));
     }
 
@@ -345,11 +346,16 @@ static int b_recv(bvm *vm)
 
     if (err == ESP_ERR_TIMEOUT)
     {
+        /* a wait that Stop cut short is not a timeout the script may read as
+           "no answer" and end well on (a run stopped 2 s into a 20 s wait
+           ended at once and was reported ok, 2026-11-30): it raises "killed" */
+        se_check_budget(vm);
         be_return_nil(vm);
     }
 
     if (err != ESP_OK)
     {
+        se_check_budget(vm);
         be_raise(vm, FL_ERR, esp_err_to_name(err));
     }
 
@@ -405,6 +411,7 @@ static int b_can_recv(bvm *vm)
 
     if (se_raw_recv(ids, n, ms_arg(vm, 1, 1000), &f) != ESP_OK)
     {
+        se_check_budget(vm); /* cut by Stop: "killed", not a nil to end well on */
         be_return_nil(vm);
     }
 

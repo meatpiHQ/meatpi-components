@@ -45,11 +45,14 @@
 
 #include "can_manager.h"
 
+#include "script_engine_private.h" /* se_run_killed() */
+
 static const char *TAG = "script_engine";
 
 #define SE_TP_QLEN    128 /* frames per session queue (drop-oldest)      */
 #define SE_RAW_QLEN   128
 #define SE_FC_WAITS   10  /* WAIT flow controls tolerated per block       */
+#define SE_WAIT_SLICE_MS 100 /* how soon a kill is seen inside a wait     */
 
 typedef struct
 {
@@ -87,6 +90,35 @@ static uint32_t ms_left(int64_t deadline_us)
     int64_t left = deadline_us - esp_timer_get_time();
 
     return (left <= 0) ? 0 : (uint32_t)((left + 999) / 1000);
+}
+
+/* One frame from @p q before @p deadline. The wait is taken in slices and
+   ends when the run was killed (Stop before a commit): a script may ask for
+   up to an hour, and a wait in one piece served Stop only at its end (Stop
+   2.3 s into a flash_can_recv of 20 s: the run ended at 20.2 s and reported
+   ok; 2026-11-28). The caller sees a timeout, and the binding checks the
+   budget right behind it, which raises "killed" (script_engine_flash_bind.c;
+   without that check the script got a nil and could end well on it). Behind
+   flash_commit() Stop is a request the script reads, never a kill, and no
+   wait is cut. A deadline that passed (or 0 ms) still looks at the queue
+   once. */
+static bool frame_before(QueueHandle_t q, can_core_frame_t *f, int64_t deadline)
+{
+    while (true)
+    {
+        uint32_t left = ms_left(deadline);
+        uint32_t slice = (left > SE_WAIT_SLICE_MS) ? SE_WAIT_SLICE_MS : left;
+
+        if (xQueueReceive(q, f, ms_ticks(slice)) == pdTRUE)
+        {
+            return true;
+        }
+
+        if (left <= slice || se_run_killed())
+        {
+            return false;
+        }
+    }
 }
 
 int se_tp_open(uint32_t tx_id, uint32_t rx_id, bool ext,
@@ -198,7 +230,7 @@ static esp_err_t await_fc(se_tp_session_t *s, int64_t deadline,
     while (true)
     {
         /* a deadline that passed still looks at the queue once */
-        if (xQueueReceive(s->q, &f, ms_ticks(ms_left(deadline))) != pdTRUE)
+        if (!frame_before(s->q, &f, deadline))
         {
             return ESP_ERR_TIMEOUT;
         }
@@ -299,7 +331,7 @@ esp_err_t se_tp_recv(int h, const uint8_t **out, size_t *len,
     while (true)
     {
         /* a deadline that passed (or 0 ms) still looks at the queue once */
-        if (xQueueReceive(s->q, &f, ms_ticks(ms_left(deadline))) != pdTRUE)
+        if (!frame_before(s->q, &f, deadline))
         {
             return ESP_ERR_TIMEOUT;
         }
@@ -422,7 +454,7 @@ esp_err_t se_raw_recv(const uint32_t *ids, size_t n_ids, uint32_t timeout_ms,
 
     while (true)
     {
-        if (xQueueReceive(s_raw_q, out, ms_ticks(ms_left(deadline))) != pdTRUE)
+        if (!frame_before(s_raw_q, out, deadline))
         {
             return ESP_ERR_TIMEOUT;
         }

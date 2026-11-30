@@ -21,8 +21,9 @@
  * @file script_engine_flash.h
  * @brief Internals of ECU flashing from scripts (device side): the ISO-TP
  *        sessions and raw frames of script_engine_tp.c, the SD file access
- *        of script_engine_flash_file.c, and the run state, lock and
- *        bindings of script_engine_flash.c.
+ *        of script_engine_flash_file.c, the run state, lock and bindings of
+ *        script_engine_flash.c, and the lock's NVS record of
+ *        script_engine_flash_record.c.
  */
 #pragma once
 
@@ -130,6 +131,8 @@ void se_flash_boot(void);
 se_lock_state_t se_flash_lock_state(void);
 /** The lock holds (committed, failed or recovery). */
 bool se_flash_lock_held(void);
+/** The label of the commit the held lock stands for; "" while idle. */
+void se_flash_lock_label(char *out, size_t cap);
 /** The run in flight was started async (POST /api/scripts/run async). */
 bool se_flash_run_is_async(void);
 
@@ -147,8 +150,12 @@ cJSON *se_flash_status(uint32_t since);
 esp_err_t se_flash_answer(const char *value);
 
 /** POST /api/scripts/release. ESP_ERR_INVALID_STATE: nothing to release
- *  (or committed: a running job is never released). */
-esp_err_t se_flash_release(void);
+ *  (or committed: a running job is never released). ESP_OK opens the lock;
+ *  @p record_kept (may be NULL) is set when the NVS record could not be
+ *  erased (@p why names the error): the lock is open for this start and the
+ *  next start locks again (2026-11-30: a record that cannot be erased no
+ *  longer keeps the device locked against its owner's own release). */
+esp_err_t se_flash_release(bool *record_kept, esp_err_t *why);
 
 /** True while a committed run is past max_runtime_ms's reach. */
 bool se_flash_budget_exempt(void);
@@ -172,11 +179,19 @@ esp_err_t    se_flash_ask(const char *text, const char *choices,
                           bool (*alive)(void *), void *ctx,
                           char *answer, size_t cap);
 
-/* ---- the gates (script_engine_flash.c), wired by script_engine_init ------- */
+/* ---- the lock's NVS record (script_engine_flash_record.c) ------------------ */
 
-/** can_manager's TX gate: while the lock holds, only the runner sends. */
-bool script_engine_tx_allowed(void);
-/** http_server_manager's lock gate: 423 for changes while it holds. */
-bool script_engine_http_allowed(bool read_only, const char *uri);
-/* script_engine_busy_reason() is public (include/script_engine.h): the
-   sleep check here, the restart hold in main */
+#define SE_LABEL_MAX 64 /* commit label: stored, read back, shown */
+
+/** Write the record (@p label), or erase it (NULL). Through flash_jobs. */
+esp_err_t se_record_write(const char *label);
+
+/** What NVS says about the record (through flash_jobs). @p label gets the
+ *  stored label, "unreadable" for a record that cannot be read, "" for
+ *  none; @p err (may be NULL) the NVS error behind the verdict. */
+se_nvs_said_t se_record_read(char *label, size_t cap, esp_err_t *err);
+
+/* The three gates (the transmit gate, the web server's lock gate, the sleep
+   check and restart hold) are public, in include/script_engine.h: the
+   composition root wires them (2026-11-30), right behind
+   script_engine_init(). */

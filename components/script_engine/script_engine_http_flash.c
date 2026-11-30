@@ -27,11 +27,14 @@
  *          GET  /api/scripts/status[?since=n]
  *               -> lock, running, phase, progress, ecu_state, prompt,
  *                  result, log lines after n, next, output
+ *          GET  /api/scripts/status?brief=1 -> {lock, commit, running}
  *          POST /api/scripts/answer {"value": "..."} -> the open prompt
  *          POST /api/scripts/release {"ack": true}
  *               -> leave a failed (or restart-interrupted) flash's lock;
- *               409 nothing held, 500 the record was not cleared (held)
+ *               409 nothing held; 200 {ok} or, when the record could not be
+ *               erased, 200 {ok, record_kept, note}: open for this start
  */
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -40,6 +43,7 @@
 #include "esp_http_server.h"
 
 #include "http_server_manager.h"
+#include "script_engine.h"
 
 #include "script_engine_doc.h"
 #include "script_engine_flash.h"
@@ -258,11 +262,31 @@ static esp_err_t status_handler(httpd_req_t *req)
     char query[48];
     char since[16];
     uint32_t n = 0;
+    bool brief = false;
 
-    if (httpd_req_get_url_query_str(req, query, sizeof(query)) == ESP_OK &&
-        httpd_query_key_value(query, "since", since, sizeof(since)) == ESP_OK)
+    if (httpd_req_get_url_query_str(req, query, sizeof(query)) == ESP_OK)
     {
-        n = (uint32_t)strtoul(since, NULL, 10);
+        if (httpd_query_key_value(query, "since", since, sizeof(since)) == ESP_OK)
+        {
+            n = (uint32_t)strtoul(since, NULL, 10);
+        }
+
+        brief = httpd_query_key_value(query, "brief", since, sizeof(since)) == ESP_OK;
+    }
+
+    if (brief)
+    {
+        /* the lock alone, for a page that shows it on every view and asks
+           again and again (the web UI's notice, 2026-11-30): no log lines,
+           no output */
+        char label[SE_LABEL_MAX];
+        cJSON *b = cJSON_CreateObject();
+
+        se_flash_lock_label(label, sizeof(label));
+        cJSON_AddStringToObject(b, "lock", se_lock_state_str(se_flash_lock_state()));
+        cJSON_AddStringToObject(b, "commit", label);
+        cJSON_AddBoolToObject(b, "running", script_engine_busy());
+        return reply(req, NULL, b);
     }
 
     cJSON *o = se_flash_status(n);
@@ -320,23 +344,32 @@ static esp_err_t release_handler(httpd_req_t *req)
                     "{\"ack\": true} confirms the ECU may not start");
     }
 
-    esp_err_t err = se_flash_release();
+    bool record_kept = false;
+    esp_err_t why = ESP_OK;
+    esp_err_t err = se_flash_release(&record_kept, &why);
 
-    if (err == ESP_ERR_INVALID_STATE)
+    if (err != ESP_OK)
     {
         return fail(req, "409 Conflict",
                     "nothing to release (a running flash is never released)");
     }
 
-    if (err != ESP_OK)
-    {
-        return fail(req, "500 Internal Server Error",
-                    "the record was not cleared: still locked");
-    }
-
     cJSON *o = cJSON_CreateObject();
 
     cJSON_AddBoolToObject(o, "ok", true);
+
+    if (record_kept)
+    {
+        /* the lock is open; what the owner has to know is that it is not
+           gone (2026-11-30: this was a 500 with the lock kept) */
+        char note[160];
+
+        snprintf(note, sizeof(note), "released for this start; the record "
+                 "could not be erased (%s), so the next start locks again",
+                 esp_err_to_name(why));
+        cJSON_AddBoolToObject(o, "record_kept", true);
+        cJSON_AddStringToObject(o, "note", note);
+    }
     return reply(req, NULL, o);
 }
 

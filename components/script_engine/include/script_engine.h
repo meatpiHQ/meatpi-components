@@ -40,7 +40,9 @@
  * flash_commit(). From then until it ends well (or an operator releases a
  * failed one) the device is locked: the budget and the kill switch no
  * longer apply to it, Stop becomes a request the script reads, only the
- * runner transmits, and no other run starts.
+ * runner transmits, and no other run starts. A run that is not async stops
+ * at 120000 ms whatever max_runtime_ms says (2026-11-30: it holds its
+ * caller, the web server's one task included, for all of its time).
  */
 #pragma once
 
@@ -93,12 +95,37 @@ void script_engine_kill(void);
 bool script_engine_busy(void);
 
 /**
+ * The ECU flash lock's three gates. The composition root wires them right
+ * behind script_engine_init(), before any other component starts (changed
+ * 2026-11-30: script_engine_init() called the three setters itself, and
+ * so depended on can_manager, http_server_manager and sleep_manager for
+ * nothing but that). script_engine_init() has read the lock's record by
+ * then, so a start that follows a restart in the middle of a flash is
+ * locked from its first frame.
+ */
+
+/**
  * Why the device must not sleep or restart now, or NULL: a run past its
- * flash_commit() is writing an ECU. The script engine feeds it to
- * sleep_manager itself; the composition root adds it to the restart hold
- * (restart_tracker_set_hold), next to the OBD chip's update.
+ * flash_commit() is writing an ECU. For sleep_manager_set_busy_check() and
+ * for the restart hold (restart_tracker_set_hold), next to the OBD chip's
+ * update.
  */
 const char *script_engine_busy_reason(void);
+
+/**
+ * May the calling task transmit on the CAN bus? While the lock holds
+ * (committed, failed, recovery) only the script runner may. For
+ * can_manager_set_tx_gate().
+ */
+bool script_engine_tx_allowed(void);
+
+/**
+ * May this HTTP request run? @p read_only: GET, HEAD or OPTIONS; @p uri may
+ * carry a query. False only while a committed run is under way, for every
+ * change but that run's own controls. In failed and recovery the device
+ * stays manageable (2026-11-30). For http_server_manager_set_lock_gate().
+ */
+bool script_engine_http_allowed(bool read_only, const char *uri);
 
 esp_err_t script_engine_register_http(void); /* /api/scripts* */
 

@@ -22,10 +22,11 @@
 
 /**
  * @file obd_chip_class.c
- * @brief Two small classifiers of the request engine (pure, no IDF deps,
+ * @brief Three small classifiers of the request engine (pure, no IDF deps,
  *        host-tested), kept out of obd_chip_parse.c, which is at the
  *        700-line limit: which words make the chip transmit on the vehicle
- *        bus, and which protocol an `ATDPN` answer names.
+ *        bus, which protocol an `ATDPN` answer names, and which words
+ *        obd_gate's bus lock refuses (an ECU flash from the TWAI side).
  *
  * The request engine holds the bus words back while a protocol switch is owed
  * (obd_chip_cmd.c, 2026-11-10): a switch the driver refused left the chip on
@@ -139,4 +140,37 @@ bool obd_parse_is_bus_request(const char *cmd)
     }
 
     return true; /* hex data, or anything the chip would try to send */
+}
+
+bool obd_parse_bus_lock_refuses(const char *cmd)
+{
+    if (obd_parse_is_bus_request(cmd) || obd_parse_sets_protocol(cmd))
+    {
+        return true; /* sent on the bus, or the chip's node on another bit rate */
+    }
+
+    /* the wake-up messages: once set, the chip sends them by itself */
+    char c[10];
+    size_t n = 0;
+
+    for (const char *p = cmd;
+         *p != '\0' && *p != '\r' && *p != '\n' && *p != ';' &&
+         n < sizeof(c) - 1; p++)
+    {
+        if (*p == ' ' || *p == '\t')
+        {
+            continue;
+        }
+
+        c[n++] = (char)toupper((unsigned char)*p);
+    }
+
+    c[n] = '\0';
+
+    if (strncmp(c, "ATW", 3) == 0)
+    {
+        return strncmp(c, "ATWS", 4) != 0; /* ATWS is the warm start */
+    }
+
+    return strncmp(c, "VTCAN_WM", 8) == 0 || strncmp(c, "VTISO_WM", 8) == 0;
 }

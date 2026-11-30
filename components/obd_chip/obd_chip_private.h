@@ -126,6 +126,17 @@ obd_reset_t obd_parse_reset_word(const char *buf, size_t len);
  *  (obd_chip_class.c). */
 bool obd_parse_is_bus_request(const char *cmd);
 
+/** True when obd_gate's bus lock (an ECU flashed from the TWAI side) must
+ *  keep @p cmd from the chip: a bus request (above), a protocol switch (it
+ *  puts the chip's CAN node on that protocol's bit rate), and the wake-up
+ *  message words (`ATW..` but `ATWS`, `VTCAN_WM`, `VTISO_WM`: the chip sends
+ *  by itself once they are set). The chip's own words pass: the sleep word
+ *  (`STSLEEP0`), its resets, what it reads about itself. A lock can outlive
+ *  its run for days, and a chip that cannot be told to sleep or to answer
+ *  `ATI` goes through the re-sleep loop to a recovery restart (2026-11-30).
+ *  @p cmd is one word, not NULL. Pure, host-tested (obd_chip_class.c). */
+bool obd_parse_bus_lock_refuses(const char *cmd);
+
 /** The protocol an `ATDPN` answer names, as one of the ELM numbers: `6` ->
  *  '6', `A6` -> '6' with @p automatic set (the chip searches when 6 fails),
  *  `A` -> 'A' (J1939), `AA` -> 'A' automatic; blanks and line ends around it

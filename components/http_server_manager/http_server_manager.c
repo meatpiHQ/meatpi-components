@@ -84,8 +84,11 @@ static esp_err_t lock_reject(httpd_req_t *req)
 {
     httpd_resp_set_status(req, "423 Locked");
     httpd_resp_set_type(req, "application/json");
+    /* the one lock there is: a script past its point of no return. What is
+       true, and what the caller can do (2026-11-30) */
     return httpd_resp_sendstr(
-        req, "{\"error\":\"locked: an ECU is being flashed\"}");
+        req, "{\"error\":\"locked: a script is writing an ECU. Wait for it to "
+             "end, or ask it to stop (POST /api/scripts/stop)\"}");
 }
 
 uint16_t http_server_manager_port(void)

@@ -136,7 +136,8 @@ esp_err_t http_server_manager_set_request_gate(http_request_gate_fn_t fn);
  * included). Return false to refuse it with 423 Locked: while an ECU is
  * being written, nothing may reboot, update or reconfigure the device.
  * WebSocket frames are not asked (their handshake, a GET, was). Fast and
- * non-blocking (httpd task). NULL removes it. One gate.
+ * non-blocking (httpd task). NULL removes it. One gate; the composition
+ * root wires it (to script_engine_http_allowed(), 2026-11-30).
  */
 typedef bool (*http_lock_gate_fn_t)(int method, const char *uri);
 esp_err_t http_server_manager_set_lock_gate(http_lock_gate_fn_t fn);

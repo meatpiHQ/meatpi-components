@@ -1143,6 +1143,38 @@ share an ECU set); the page says so now. The status poll's `vehicle` summary
   the bar, one pending car alone, a set-up car current). Bench:
   `tools/testbench/obd/autopid_newcar_bench.py`.
 
+## The ECU flash lock bar (2026-11-30)
+
+A script that flashes an ECU locks the device from its point of no return
+(`script_engine`, meatpi-components pull request 18). A run that fails
+there, or a restart in the middle, keeps the vehicle bus locked: no
+polling, no OBD app. Until this bar the page said nothing of it and the way
+out was a POST by hand.
+
+- **The bar** (`#flashbar`, under the header on every page, Quick Setup
+  included; `paintFlashBar()`): up while `GET /api/scripts/status?brief=1`
+  says a lock other than `idle`. `refreshFlashLock()` asks at the page's
+  start, every 30 s from the status poll, and at once when the device comes
+  back (`setConn()`); one small request, no log lines. A device without the
+  route (a 404) shows nothing.
+- **`failed`, `recovery`** (the fault kind): "An ECU flash did not finish
+  ("label"). The vehicle bus is locked: no polling and no OBD apps until
+  the flashing tool recovers it, or you release the lock." and one button
+  at the right, **Release…**. It opens a dialog (`flashReleaseDialog()`)
+  that names the flash, says the ECU may not start and points at the tool's
+  recovery first; **Release the lock** posts `/api/scripts/release
+  {"ack": true}`. A reply with `record_kept` (the record could not be
+  erased: open for this start only) gets a dialog with the device's own
+  sentence, not a toast that passes; a refusal is shown in the device's
+  words.
+- **`committed`** (the warning kind, no button): "A script is writing an ECU
+  ("label"). Settings cannot be saved and WiCAN cannot be restarted until
+  it ends.", which is why a Save answers 423 at that moment.
+- The label is the script's own text: it goes into the page as text, never
+  as markup.
+- Probe: `probe_flash_lock.mjs` (42 checks). On a unit:
+  `.\test.ps1 flashlock` in the firmware repository.
+
 ## On-demand page chunks (2026-09-07)
 
 The main page must not grow (meatpi: "we cannot increase the size of the

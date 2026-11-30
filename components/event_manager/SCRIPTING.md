@@ -96,11 +96,13 @@ vehicle) is done and bench-proven:
 A script can flash an ECU from a firmware file on the **SD card**:
 - `obd_file_size("/sd/..")` → bytes; `obd_file_read("/sd/..", off, len)`
   → hex (SD-only paths, no `..`; `/data` rejected: internal-flash reads
-  would fault the PSRAM runner stack, SD/SDMMC is cache-safe). Known issue
-  (2026-11-27, 6.0.0-beta.12): one run reading SD this way ended in a
-  "Cache error" reset whose cause is not established; the `flash_file_*`
-  bindings read and write SD through `flash_jobs` (an internal stack) as a
-  precaution.
+  would fault the PSRAM runner stack, SD/SDMMC is cache-safe). The
+  `flash_file_*` bindings read and write SD through `flash_jobs` (an
+  internal stack) all the same. One run reading SD on the runner's stack
+  was reported to end in a "Cache error" reset on 6.0.0-beta.12
+  (2026-11-27); 1500 such reads on our bench did not reproduce it
+  (2026-11-28) and its cause is not established, so it is not listed as a
+  known issue.
 - `obd_transfer_file("/sd/..", off, size, block_len[, bsc])` → bytes sent
   (nil on fail); streams UDS `36 <bsc> <block>` C-side (no MB image
   through Berry strings), awaits each `76 <bsc>`, honors the ECU's

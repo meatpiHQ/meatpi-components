@@ -166,7 +166,8 @@ same day.
 | `autopid_resp.c` | PURE ELM text → bytes: the framing-free payload for the parsers and the guard (`ap_resp_to_payload`: headers on/off, ISO-TP single/multi, lowest-responder rule, noise/error lines, an extended address byte before the PCI, the chip's 29-bit header print `18 DA F1 xx` and a row's own 29-bit id by hint, `7F xx 78` response-pending lines dropped) and the reply as the chip prints it with headers on for the expressions (`ap_resp_frames`, 2026-10-24, issue #1014; headers-off replies rebuilt into that shape, rows in arrival order), from the ECU a row reads when several answer one request (`ap_resp_row_frames`, 2026-11-27: the lowest id for a standard row, the first ECU that answers the request for a custom or vehicle row; see "Which ECU a row reads") |
 | `autopid_resp_echo.c` | PURE (split out of `autopid_resp.c` 2026-11-27): the cross-talk guard (`ap_payload_matches_cmd`: a second chip master's response can't be cached as ours; service 22 is compared on both identifier bytes; a row with CAN formatting off (`ATCAF0`) is compared on the request behind its ISO-TP length byte, and a GMLAN `$AA` packet read, whose UUDT answer has no response service, on its receive filter alone: `ap_raw_cmd_request`). The same check tells the ECU that answered a request from one that refused it |
 | `autopid_proto.h` / `autopid_proto.c` | PURE (2026-11-12): the vehicle protocols the OBD chip speaks as ONE table (`ap_proto()`: the ELM number, the name, the kind of bus, the pins, the bit rate, the id width, how a reply is framed, what it costs to start the bus and how long its session lasts), the two checksums of the pre-CAN frames, the walk a detection takes behind the CAN protocols and the poller's K-line keep-alive rule. See "The pre-CAN protocols" |
-| `autopid_cut.c` | a reply longer than a row reads (2026-12-02, GitHub issue #1114, see "A reply longer than a row reads"): the chip's text that filled its buffer loses its last, half line (`ap_cut_text()`, PURE), a cut reply is counted and its row due in the log once (`ap_cut_note()`, `ap_cut_stats()`), and the sentence the log, the console and the test route say it with (`ap_cut_sentence()`). Host-tested |
+| `autopid_cut.c` | a reply a row did not get whole (2026-12-02, GitHub issue #1114, see "A reply longer than a row reads"): longer than a row reads, or ended early by the chip (`ap_cut_short()` over `ap_resp_end_t`); the chip's text that filled its buffer loses its last, half line (`ap_cut_text()`, PURE), such a reply is counted and its row due in the log once (`ap_cut_note()`, `ap_cut_stats()`), and the sentence the log, the console and the test route say it with (`ap_cut_sentence()`). Host-tested |
+| `autopid_resp_frames.c` | PURE (split out of `autopid_resp.c` 2026-12-02, 700-line rule): the frames view's helpers: the copy that keeps counting behind its buffer's end (`ap_resp_frames_put`), the frames a payload would have been printed as (`ap_resp_frames_from_payload`), and how much of a multi-frame reply came (`ap_resp_owed`: the bytes the first frame announces against the bytes its frames carry) |
 | `autopid_resp_precan.c` | PURE (2026-11-12): a K-line or J1850 reply (three header bytes or the ISO 14230 format byte, the data, a checksum) into the same per-ECU payloads a CAN reply gives, the ECU's address standing where the CAN id does; a service 09 answer that comes in several messages joined; taken only under the protocol hint (`ap_resp_set_proto_hint`) and only for lines whose checksum is right |
 | `autopid_resp_filter.c` | PURE ATMA monitor lines → frame data bytes: `ap_filter_frame` (one line carrying the wanted id) and the incremental stream collector `ap_flt_stream_*` the filter window feeds; split out of `autopid_resp.c` 2026-10-02 (700-line rule); `ap_flt_frame_line()` (2026-11-14): a captured frame as the transcript line of a filter's test; `ap_flt_window_proto()` (the same day): the protocol a window opens on, the sibling of the id's width (6 / 7, 8 / 9) |
 | `autopid_config.c` | PURE JSON parse/validate of the tables |
@@ -1685,9 +1686,10 @@ working. What is new:
   Test dialog shows the sentence in one line; the values behind the cut
   show `-`.
 - The poller counts it: `stats.replies_cut` on `GET /api/autopid` (since
-  boot) and `stats.replies_cut_row` (the row of the last one, present when
-  the count is above 0); the `autopid` console command prints `Replies cut:
-  N, the last one of row <name> (...)` when there are any.
+  boot), `stats.replies_cut_row` (the row of the last one) and
+  `stats.replies_cut_note` (its sentence), the two present when the count
+  is above 0; the `autopid` console command prints `Replies cut: N, the last
+  one of row <name> (...)` when there are any.
 - The row is named ONCE in the log, at W: `autopid: <row>: the reply is
   longer than a row reads (...)`, and again only after a reply of that row
   came whole or after the tables were loaded again (`ap_cut_note()`, a bit
@@ -1703,16 +1705,41 @@ working. What is new:
   behind its table's end, so an error line behind them (`CAN ERROR`) fails
   the reply as it does in a short one.
 
-**What is not changed.** The whole reply must arrive within the request's
-time (`AP_REQ_TIMEOUT`, 1.5 s). On the bench 70 frames with 20 ms between
-the ECU's frames took 1.43 s and were read; with 25 ms the request failed
-(`request failed/timeout`, a failed poll: not silent). 160 frames need a
-frame every 9 ms or faster; the played ECU sent them in 0.28 s. A reply on a
-pre-CAN protocol (K-line, J1850) is still one ECU's payload of
-`AP_PAYLOAD_MAX` 128 bytes, and so is the framing-free payload the parsers
-(VIN, DTC, the detection) read. A table is saved with an expression of any
-byte index, as before: one beyond B1279 never gets a value (a check at the
-save would also refuse a stored table at boot, the parser is the same).
+**A reply that ended early is said too.** The OBD chip ends a reply by
+itself: `ATST` is its wait for the NEXT frame (600 ms as the prelude sets
+it), and with adaptive timing on, the chip's default, that wait shrinks
+behind fast traffic (bench 2026-12-02: 100 ms between an ECU's frames ended
+a reply after 67 ms, behind the second frame; obd_chip README, "How long a
+request waits"). The row then holds the first frames of a reply whose first
+frame announced more, and until this day nothing said so either.
+`ap_resp_row_frames()` reports the bytes the first frame announced and the
+bytes its frames carried (`ap_resp_end_t`: `owed`, `got`; headers off: the
+length line), and a reply with fewer bytes than announced is reported the
+same way as one longer than a row reads: `cut` with the note `the reply
+ended early: 13 of 483 bytes came (the next frame did not come within the
+OBD chip's wait: ATST in the row's init sets it, ATAT0 keeps it from
+shrinking)`, counted in `replies_cut`, the row named once. The frames that
+came are published. `stats.replies_cut_note` holds the last one's sentence,
+so the status says which of the two it was. A raw row (the chip's CAN
+formatting off, `ATCAF0`) is not asked: no flow control goes out for it,
+its first frame is all it asks for. The chip's wait is the chip's, set by
+command: a row for a slow ECU says `ATAT0` or a longer `ATST` in its init
+(the chain restore puts `ATAT1` and `ATST96` back behind it).
+
+**How long a row waits.** `AP_REQ_TIMEOUT` (1.5 s) is the longest SILENCE of
+the chip a row accepts, not the length of the reply (the chip driver's rule
+since 2026-12-02, ten seconds in all): a reply the chip is still printing is
+never left. Until that day the 1.5 s ran over the whole reply: 70 frames
+with 20 ms between the ECU's frames took 1.43 s and were read, with 25 ms
+the request failed (`request failed/timeout`), though the chip delivered
+all of them in 1.8 s when nobody cut it off.
+
+**What is not changed.** A reply on a pre-CAN protocol (K-line, J1850) is
+still one ECU's payload of `AP_PAYLOAD_MAX` 128 bytes, and so is the
+framing-free payload the parsers (VIN, DTC, the detection) read. A table is
+saved with an expression of any byte index, as before: one beyond B1279
+never gets a value (a check at the save would also refuse a stored table at
+boot, the parser is the same).
 
 Memory: all of it is PSRAM `.bss`, 40,544 bytes more (measured: the
 symbols of the built image, `nm -S`): six text buffers of `AP_RESP_MAX`
@@ -1724,11 +1751,13 @@ to 6,404; the headers-off payload 128 to 1,280; the per-row bits and the
 last row's name 96 bytes. No internal RAM beyond the 4-byte counter, no
 stack: none of these sizes is on a task stack (`.\test.ps1 stackaudit`).
 
-Tests: host `test_cut.c` (6 cases: the report's record whole on 11-bit and
+Tests: host `test_cut.c` (7 cases: the report's record whole on 11-bit and
 29-bit ids, the line table's and the frames buffer's cut said with the front
-good, headers off whole, the half line taken off, a row named once); bench
-`.\test.ps1 longreply` (`AUTOPID LONG REPLY PASS`, 29 checks: firmware repo,
-`testing/longreply.md`); the page: `tools/webui_preview/probe_test_cut.mjs`.
+good, headers off whole, the half line taken off, a row named once, a reply
+that ended early behind an 11-bit and a 29-bit id, with headers off and
+behind an extended address byte); bench `.\test.ps1 longreply` (`AUTOPID
+LONG REPLY PASS`: firmware repo, `testing/longreply.md`); the page:
+`tools/webui_preview/probe_test_cut.mjs`.
 
 ## Filters (ATMA windows)
 

@@ -125,16 +125,22 @@ static esp_err_t autopid_get_handler(httpd_req_t *req)
     cJSON_AddNumberToObject(stats, "polls_ok", st.polls_ok);
     cJSON_AddNumberToObject(stats, "polls_failed", st.polls_failed);
 
-    /* replies longer than a row reads (autopid_cut.c): how many since
-       boot, and the row of the last one */
+    /* replies a row did not get whole (autopid_cut.c: longer than a row
+       reads, or ended early): how many since boot, the row of the last one
+       and what was said about it */
     char cut_row[AP_NAME_LEN];
-    uint32_t cut = ap_cut_stats(cut_row, sizeof(cut_row));
+    ap_resp_end_t cut_end;
+    uint32_t cut = ap_cut_stats(cut_row, sizeof(cut_row), &cut_end);
 
     cJSON_AddNumberToObject(stats, "replies_cut", cut);
 
     if (cut != 0)
     {
+        char why[192];
+
         cJSON_AddStringToObject(stats, "replies_cut_row", cut_row);
+        cJSON_AddStringToObject(stats, "replies_cut_note",
+                                ap_cut_sentence(&cut_end, why, sizeof(why)));
     }
 
     /* the J1939 rows (autopid_j1939.h): looks into the listener's store,

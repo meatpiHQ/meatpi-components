@@ -32,6 +32,7 @@ idf_component_register(
          "autopid_resp.c"
          "autopid_resp_echo.c"
          "autopid_resp_lines.c"
+         "autopid_resp_frames.c"
          "autopid_resp_filter.c"
          "autopid_resp_precan.c"
          "autopid_cut.c"

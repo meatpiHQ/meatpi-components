@@ -529,12 +529,12 @@ esp_err_t test_post_handler(httpd_req_t *req)
         s_raw[0] = '\0';
     }
 
-    /* a reply longer than a row reads (autopid_cut.c, issue #1114): the
-       text that filled the buffer loses its last, half line; the answer
-       says `cut` and why, the values in front of the cut stand */
+    /* a reply that is not whole (autopid_cut.c, issue #1114): the text
+       that filled the buffer loses its last, half line; the answer says
+       `cut` and why, the values in front of the reply's end stand */
     bool cut = (err == ESP_OK) && !is_pgn &&
                ap_cut_text(s_raw, sizeof(s_raw));
-    bool lost = false;
+    ap_resp_end_t end = { 0 };
 
     cJSON_AddStringToObject(o, "raw", s_raw);
     cJSON_AddStringToObject(o, "transcript", s_tr);
@@ -574,9 +574,10 @@ esp_err_t test_post_handler(httpd_req_t *req)
                                                     : NULL;
         const char *request = cmd->valuestring;
         bool answered = false;
+        bool raw = (ap_chain_moved(ap_chain_moved(0, type_init), row_init) &
+                    AP_SETS_RAW) != 0;
 
-        if ((ap_chain_moved(ap_chain_moved(0, type_init), row_init) &
-             AP_SETS_RAW) != 0)
+        if (raw)
         {
             request = ap_raw_cmd_request(cmd->valuestring);
         }
@@ -586,19 +587,25 @@ esp_err_t test_post_handler(httpd_req_t *req)
                             (tidx >= 0) ? ap_resp_pick_for((ap_pid_type_t)tidx)
                                         : AP_RESP_PICK_LOWEST,
                             s_frames, sizeof(s_frames), &n,
-                            &answered, &lost) == ESP_OK);
+                            &answered, &end) == ESP_OK);
         payload = s_frames;
+        end.over = end.over || cut;
+
+        if (raw)
+        {
+            end.owed = 0; /* a raw row's first frame is all it asks for */
+        }
 
         if (have_payload)
         {
-            char why[128];
+            char why[192];
 
-            cJSON_AddBoolToObject(o, "cut", cut || lost);
+            cJSON_AddBoolToObject(o, "cut", ap_cut_short(&end));
 
-            if (cut || lost)
+            if (ap_cut_short(&end))
             {
-                cJSON_AddStringToObject(o, "note",
-                                        ap_cut_sentence(why, sizeof(why)));
+                cJSON_AddStringToObject(
+                    o, "note", ap_cut_sentence(&end, why, sizeof(why)));
             }
         }
     }

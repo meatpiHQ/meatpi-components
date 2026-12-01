@@ -476,7 +476,7 @@ static bool row_ask(const ap_pid_t *pid, int pid_index,
 
     /* a text that filled the buffer ends in half a line (autopid_cut.c) */
     bool cut = ap_cut_text(resp, sizeof(resp));
-    bool lost = false;
+    ap_resp_end_t end = { 0 };
 
     if (pid->bus != AP_BUS_OBD)
     {
@@ -523,7 +523,7 @@ static bool row_ask(const ap_pid_t *pid, int pid_index,
 
     if (ap_resp_row_frames(resp, request, ap_resp_pick_for(pid->type),
                            s_frames, sizeof(s_frames), &n_frames,
-                           &answered, &lost) != ESP_OK)
+                           &answered, &end) != ESP_OK)
     {
         ESP_LOGD(TAG, "%s: no frames in response", pid->name);
         return false;
@@ -537,14 +537,23 @@ static bool row_ask(const ap_pid_t *pid, int pid_index,
         return false;
     }
 
-    /* a reply longer than a row reads (issue #1114): counted, and the row
-       named once; the values in front of the cut are published as ever */
-    if (ap_cut_note(pid->name, pid_index, cut || lost))
+    /* a reply that is not whole (issue #1114: longer than a row reads, or
+       ended early): counted, and the row named once; the values in front of
+       its end are published as ever. A raw row's first frame is all it
+       asks for (no flow control goes out): not an early end */
+    end.over = end.over || cut;
+
+    if ((mem->moved & AP_SETS_RAW) != 0)
     {
-        char why[128];
+        end.owed = 0;
+    }
+
+    if (ap_cut_note(pid->name, pid_index, &end))
+    {
+        char why[192];
 
         ESP_LOGW(TAG, "%s: %s", pid->name,
-                 ap_cut_sentence(why, sizeof(why)));
+                 ap_cut_sentence(&end, why, sizeof(why)));
     }
 
     return ap_runner_publish(pid, params, s_frames, n_frames,

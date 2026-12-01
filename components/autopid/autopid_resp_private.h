@@ -62,6 +62,29 @@ typedef struct
 int ap_resp_collect_lines(const char *resp, ap_line_t *lines, int max,
                           bool *saw_error, long *iso_total, int *dropped);
 
+/* ---- the frames view's helpers (autopid_resp_frames.c) ------------------- */
+
+/** Append @p count bytes at @p n of the frames view: what fits @p out_max is
+ *  copied, the count goes on behind it (a return above @p out_max is a reply
+ *  longer than the buffer). @return the new count. PURE. */
+size_t ap_resp_frames_put(uint8_t *out, size_t out_max, size_t n,
+                          const uint8_t *src, size_t count);
+
+/** The frames the chip would have printed with headers on for a reply it
+ *  gave headers off (normal addressing): `0L` + the bytes for one that
+ *  fits a frame, else `1L LL` + six bytes then `2N` + seven per
+ *  consecutive frame, the last padded with 0x00 (the ECU's padding is not
+ *  in the rows). @return the count, as ap_resp_frames_put. PURE. */
+size_t ap_resp_frames_from_payload(const uint8_t *payload, size_t len,
+                                   uint8_t *out, size_t out_max);
+
+/** How much of a multi-frame reply of @p id came (headers on): the bytes
+ *  its first frame announces (@p owed, 0 = the lines hold no first frame)
+ *  and how many of them its frames carry (@p got, never above @p owed: the
+ *  last frame's padding is not counted). PURE. */
+void ap_resp_owed(const ap_line_t *lines, int n_lines, uint32_t id,
+                  size_t *owed, size_t *got);
+
 /** The lines of a reply on a pre-CAN protocol (autopid_resp_precan.c: the
  *  hint of ap_resp_set_proto_hint says it is one) as one payload per ECU,
  *  the lowest address first, laid out as a CAN ECU's answer. @return the

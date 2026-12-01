@@ -27,6 +27,13 @@ static char    s_text[TEXT_MAX];
 static uint8_t s_rec[4096];
 static uint8_t s_sent[8 * 600];
 static uint8_t s_got[AP_FRAMES_MAX];
+static ap_resp_end_t s_end;     /* how the last reply read ended */
+
+/* a reply that came whole, one longer than a row reads, one that ended
+   behind its second frame (the bench's: 13 of 483 bytes) */
+static const ap_resp_end_t WHOLE = { false, 483, 483 };
+static const ap_resp_end_t OVER = { true, 1126, 1119 };
+static const ap_resp_end_t EARLY = { false, 483, 13 };
 
 /** The record: 62 01 23 + time stamps, @p total bytes. */
 static void record(size_t total)
@@ -105,10 +112,18 @@ static size_t read_row(size_t cap, bool *cut)
     memset(s_got, 0xEE, sizeof(s_got));
     ap_resp_set_id29_hint(0, false);
     ap_resp_set_proto_hint('\0');
+    memset(&s_end, 0xEE, sizeof(s_end));
     TEST_ASSERT_EQUAL(ESP_OK,
                       ap_resp_row_frames(s_text, "220123", AP_RESP_PICK_FIRST,
-                                         s_got, cap, &n, &answered, cut));
+                                         s_got, cap, &n, &answered,
+                                         (cut != NULL) ? &s_end : NULL));
     TEST_ASSERT_TRUE(answered);
+
+    if (cut != NULL)
+    {
+        *cut = s_end.over;      /* longer than a row reads */
+    }
+
     return n;
 }
 
@@ -137,6 +152,11 @@ static void test_cut_the_report_reads_whole(void)
     TEST_ASSERT_EQUAL_size_t(560, n);
     TEST_ASSERT_FALSE(cut);
     TEST_ASSERT_EQUAL_HEX8_ARRAY(s_sent, s_got, 560);
+
+    /* ... and all of the 483 bytes its first frame announced came */
+    TEST_ASSERT_EQUAL_size_t(483, s_end.owed);
+    TEST_ASSERT_EQUAL_size_t(483, s_end.got);
+    TEST_ASSERT_FALSE(ap_cut_short(&s_end));
 
     /* the stamps the bench asked for: frame 31 (the last one the firmware
        read until this day), frame 32 (the first one lost), frame 68 */
@@ -318,54 +338,145 @@ static void test_cut_a_row_is_named_once(void)
 {
     char row[AP_NAME_LEN] = "x";
     char why[128];
-    uint32_t before = ap_cut_stats(NULL, 0);
+    uint32_t before = ap_cut_stats(NULL, 0, NULL);
 
     /* whole replies: nothing counted, nothing due */
-    TEST_ASSERT_FALSE(ap_cut_note("DOOR_LOG", 7, false));
-    TEST_ASSERT_EQUAL_UINT32(before, ap_cut_stats(row, sizeof(row)));
+    TEST_ASSERT_FALSE(ap_cut_note("DOOR_LOG", 7, &WHOLE));
+    TEST_ASSERT_EQUAL_UINT32(before, ap_cut_stats(row, sizeof(row), NULL));
 
     /* the first cut reply of a row is due in the log, the next ones are
        counted only */
-    TEST_ASSERT_TRUE(ap_cut_note("DOOR_LOG", 7, true));
-    TEST_ASSERT_FALSE(ap_cut_note("DOOR_LOG", 7, true));
-    TEST_ASSERT_FALSE(ap_cut_note("DOOR_LOG", 7, true));
-    TEST_ASSERT_EQUAL_UINT32(before + 3, ap_cut_stats(row, sizeof(row)));
+    TEST_ASSERT_TRUE(ap_cut_note("DOOR_LOG", 7, &OVER));
+    TEST_ASSERT_FALSE(ap_cut_note("DOOR_LOG", 7, &OVER));
+    TEST_ASSERT_FALSE(ap_cut_note("DOOR_LOG", 7, &OVER));
+    TEST_ASSERT_EQUAL_UINT32(before + 3, ap_cut_stats(row, sizeof(row), NULL));
     TEST_ASSERT_EQUAL_STRING("DOOR_LOG", row);
 
     /* another row has its own turn, and is the last one named */
-    TEST_ASSERT_TRUE(ap_cut_note("CHARGE_LOG", 8, true));
-    TEST_ASSERT_FALSE(ap_cut_note("DOOR_LOG", 7, true));
-    TEST_ASSERT_EQUAL_UINT32(before + 5, ap_cut_stats(row, sizeof(row)));
+    TEST_ASSERT_TRUE(ap_cut_note("CHARGE_LOG", 8, &OVER));
+    TEST_ASSERT_FALSE(ap_cut_note("DOOR_LOG", 7, &OVER));
+    TEST_ASSERT_EQUAL_UINT32(before + 5, ap_cut_stats(row, sizeof(row), NULL));
     TEST_ASSERT_EQUAL_STRING("DOOR_LOG", row);
 
     /* a reply that came whole, then a cut one: due again */
-    TEST_ASSERT_FALSE(ap_cut_note("DOOR_LOG", 7, false));
-    TEST_ASSERT_TRUE(ap_cut_note("DOOR_LOG", 7, true));
+    TEST_ASSERT_FALSE(ap_cut_note("DOOR_LOG", 7, &WHOLE));
+    TEST_ASSERT_TRUE(ap_cut_note("DOOR_LOG", 7, &OVER));
 
     /* the table's last row and no row at all */
-    TEST_ASSERT_TRUE(ap_cut_note("LAST", AP_MAX_PIDS - 1, true));
-    TEST_ASSERT_FALSE(ap_cut_note("LAST", AP_MAX_PIDS - 1, true));
-    TEST_ASSERT_TRUE(ap_cut_note(NULL, -1, true));
-    TEST_ASSERT_TRUE(ap_cut_note("BEYOND", AP_MAX_PIDS, true));
-    TEST_ASSERT_FALSE(ap_cut_note("BEYOND", AP_MAX_PIDS, false));
-    TEST_ASSERT_EQUAL_UINT32(before + 10, ap_cut_stats(NULL, 0));
+    TEST_ASSERT_TRUE(ap_cut_note("LAST", AP_MAX_PIDS - 1, &OVER));
+    TEST_ASSERT_FALSE(ap_cut_note("LAST", AP_MAX_PIDS - 1, &OVER));
+    TEST_ASSERT_TRUE(ap_cut_note(NULL, -1, &OVER));
+    TEST_ASSERT_TRUE(ap_cut_note("BEYOND", AP_MAX_PIDS, &OVER));
+    TEST_ASSERT_FALSE(ap_cut_note("BEYOND", AP_MAX_PIDS, &WHOLE));
+    TEST_ASSERT_EQUAL_UINT32(before + 10, ap_cut_stats(NULL, 0, NULL));
 
     /* the tables are loaded again: an index names another row, or the same
        row put in again (the bench's second run on one boot was counted and
        not named). Due again; the count and the last name are since boot */
-    TEST_ASSERT_FALSE(ap_cut_note("DOOR_LOG", 7, true));
+    TEST_ASSERT_FALSE(ap_cut_note("DOOR_LOG", 7, &OVER));
     ap_cut_reset();
-    TEST_ASSERT_TRUE(ap_cut_note("OTHER_ROW", 7, true));
-    TEST_ASSERT_FALSE(ap_cut_note("OTHER_ROW", 7, true));
-    TEST_ASSERT_TRUE(ap_cut_note("CHARGE_LOG", 8, true));
-    TEST_ASSERT_EQUAL_UINT32(before + 14, ap_cut_stats(row, sizeof(row)));
+    TEST_ASSERT_TRUE(ap_cut_note("OTHER_ROW", 7, &OVER));
+    TEST_ASSERT_FALSE(ap_cut_note("OTHER_ROW", 7, &OVER));
+    TEST_ASSERT_TRUE(ap_cut_note("CHARGE_LOG", 8, &OVER));
+    TEST_ASSERT_EQUAL_UINT32(before + 14, ap_cut_stats(row, sizeof(row), NULL));
     TEST_ASSERT_EQUAL_STRING("CHARGE_LOG", row);
 
     /* the sentence names what a row reads to */
     TEST_ASSERT_EQUAL_STRING("the reply is longer than a row reads (1280 "
                              "bytes, 160 frames of 8): what is behind B1279 "
                              "is not read",
-                             ap_cut_sentence(why, sizeof(why)));
+                             ap_cut_sentence(&OVER, why, sizeof(why)));
+
+    /* a reply that ended early is counted and named the same way, and the
+       last one's own sentence is kept for the status and the console */
+    ap_resp_end_t last = WHOLE;
+
+    ap_cut_reset();
+    TEST_ASSERT_TRUE(ap_cut_note("DOOR_LOG", 7, &EARLY));
+    TEST_ASSERT_FALSE(ap_cut_note("DOOR_LOG", 7, &EARLY));
+    TEST_ASSERT_EQUAL_UINT32(before + 16, ap_cut_stats(row, sizeof(row), &last));
+    TEST_ASSERT_EQUAL_STRING("DOOR_LOG", row);
+    TEST_ASSERT_FALSE(last.over);
+    TEST_ASSERT_EQUAL_size_t(483, last.owed);
+    TEST_ASSERT_EQUAL_size_t(13, last.got);
+}
+
+static void test_cut_a_reply_that_ended_early(void)
+{
+    char why[192];
+
+    /* the chip's own print, bench 2026-12-02: the ECU paused longer than the
+       chip waits for the next frame, and the chip ended the reply behind
+       the second frame. The row holds 16 good bytes of a reply whose first
+       frame announced 483 */
+    snprintf(s_text, sizeof(s_text), "%s",
+             "765 11 E3 62 01 23 65 53 F1 \r765 21 00 65 53 FF 10 65 54 ");
+
+    bool over = true;
+    size_t n = read_row(sizeof(s_got), &over);
+
+    TEST_ASSERT_EQUAL_size_t(16, n);
+    TEST_ASSERT_FALSE(over);
+    TEST_ASSERT_EQUAL_size_t(483, s_end.owed);
+    TEST_ASSERT_EQUAL_size_t(13, s_end.got);
+    TEST_ASSERT_TRUE(ap_cut_short(&s_end));
+    TEST_ASSERT_EQUAL_STRING("the reply ended early: 13 of 483 bytes came "
+                             "(the next frame did not come within the OBD "
+                             "chip's wait: ATST in the row's init sets it, "
+                             "ATAT0 keeps it from shrinking)",
+                             ap_cut_sentence(&s_end, why, sizeof(why)));
+    TEST_ASSERT_EQUAL_DOUBLE(6422819.0, eval("[B2:B4]", n));
+
+    /* the same behind a 29-bit id, and with headers off (the length line,
+       then two rows) */
+    snprintf(s_text, sizeof(s_text), "%s",
+             "18 DA F1 40 11 E3 62 01 23 65 53 F1 \r"
+             "18 DA F1 40 21 00 65 53 FF 10 65 54 ");
+    TEST_ASSERT_EQUAL_size_t(16, read_row(sizeof(s_got), &over));
+    TEST_ASSERT_EQUAL_size_t(483, s_end.owed);
+    TEST_ASSERT_EQUAL_size_t(13, s_end.got);
+
+    snprintf(s_text, sizeof(s_text), "%s",
+             "1E3\r0: 62 01 23 65 53 F1 \r1: 00 65 53 FF 10 65 54 \r");
+    TEST_ASSERT_EQUAL_size_t(16, read_row(sizeof(s_got), &over));
+    TEST_ASSERT_EQUAL_size_t(483, s_end.owed);
+    TEST_ASSERT_EQUAL_size_t(13, s_end.got);
+    TEST_ASSERT_TRUE(ap_cut_short(&s_end));
+
+    /* behind an extended address byte (the BMW scheme): nine bytes
+       announced, five in the first frame, the rest in the second */
+    snprintf(s_text, sizeof(s_text), "%s", "765 F1 10 09 62 01 23 20 6E ");
+    TEST_ASSERT_EQUAL_size_t(8, read_row(sizeof(s_got), &over));
+    TEST_ASSERT_EQUAL_size_t(9, s_end.owed);
+    TEST_ASSERT_EQUAL_size_t(5, s_end.got);
+    TEST_ASSERT_TRUE(ap_cut_short(&s_end));
+
+    snprintf(s_text, sizeof(s_text), "%s",
+             "765 F1 10 09 62 01 23 20 6E \r765 F1 21 00 3B 00 00 FF FF ");
+    TEST_ASSERT_EQUAL_size_t(16, read_row(sizeof(s_got), &over));
+    TEST_ASSERT_EQUAL_size_t(9, s_end.owed);
+    TEST_ASSERT_EQUAL_size_t(9, s_end.got);
+    TEST_ASSERT_FALSE(ap_cut_short(&s_end));
+
+    /* a reply of one frame announces nothing and is whole */
+    snprintf(s_text, sizeof(s_text), "%s", "765 06 62 01 23 01 E2 40 ");
+    TEST_ASSERT_EQUAL_size_t(7, read_row(sizeof(s_got), &over));
+    TEST_ASSERT_EQUAL_size_t(0, s_end.owed);
+    TEST_ASSERT_FALSE(ap_cut_short(&s_end));
+
+    /* longer than a row reads comes first: that is what is said then */
+    TEST_ASSERT_TRUE(ap_cut_short(&OVER));
+    TEST_ASSERT_NOT_NULL(strstr(ap_cut_sentence(&OVER, why, sizeof(why)),
+                                "longer than a row reads"));
+
+    /* nothing announced (a raw row, whose caller clears it), and nobody
+       asked: whole */
+    ap_resp_end_t raw = EARLY;
+
+    raw.owed = 0;
+    TEST_ASSERT_FALSE(ap_cut_short(&raw));
+    TEST_ASSERT_FALSE(ap_cut_short(&WHOLE));
+    TEST_ASSERT_FALSE(ap_cut_short(NULL));
 }
 
 void run_cut_tests(void)
@@ -376,4 +487,5 @@ void run_cut_tests(void)
     RUN_TEST(test_cut_headers_off_reads_whole);
     RUN_TEST(test_cut_text_drops_the_half_line);
     RUN_TEST(test_cut_a_row_is_named_once);
+    RUN_TEST(test_cut_a_reply_that_ended_early);
 }

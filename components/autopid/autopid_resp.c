@@ -326,76 +326,9 @@ esp_err_t ap_resp_to_payload(const char *resp, uint8_t *payload,
     return ESP_OK;
 }
 
-/* the frames view: copy what fits, keep counting (a count above @p out_max
-   is a reply longer than the buffer: ap_resp_row_frames says so) */
-static size_t frames_put(uint8_t *out, size_t out_max, size_t n,
-                         const uint8_t *src, size_t count)
-{
-    for (size_t i = 0; i < count; i++, n++)
-    {
-        if (n < out_max)
-        {
-            out[n] = src[i];
-        }
-    }
-
-    return n;
-}
-
-/** The frames the chip would have printed with headers on for a reply it
- *  gave headers off (normal addressing): `0L` + the bytes for one that
- *  fits a frame, else `1L LL` + six bytes then `2N` + seven per
- *  consecutive frame, the last padded with 0x00 (the ECU's padding is not
- *  in the rows). @return bytes written. */
-static size_t frames_from_payload(const uint8_t *payload, size_t len,
-                                  uint8_t *out, size_t out_max)
-{
-    size_t n = 0;
-
-    if (len == 0)
-    {
-        return 0;
-    }
-
-    if (len <= 7)
-    {
-        uint8_t pci = (uint8_t)len;
-
-        n = frames_put(out, out_max, n, &pci, 1);
-        return frames_put(out, out_max, n, payload, len);
-    }
-
-    uint8_t ff[2] =
-    {
-        (uint8_t)(0x10 | ((len >> 8) & 0x0F)), (uint8_t)(len & 0xFF),
-    };
-
-    n = frames_put(out, out_max, n, ff, 2);
-    n = frames_put(out, out_max, n, payload, 6);
-
-    static const uint8_t zeros[7] = { 0 };
-    size_t at = 6;
-    unsigned sn = 1;
-
-    while (at < len)
-    {
-        uint8_t pci = (uint8_t)(0x20 | (sn & 0x0F));
-        size_t take = len - at;
-
-        if (take > 7)
-        {
-            take = 7;
-        }
-
-        n = frames_put(out, out_max, n, &pci, 1);
-        n = frames_put(out, out_max, n, payload + at, take);
-        n = frames_put(out, out_max, n, zeros, 7 - take);
-        at += take;
-        sn++;
-    }
-
-    return n;
-}
+/* the frames view's helpers (the copy that keeps counting, the frames a
+   payload would have been printed as, how much of a long reply came) are in
+   autopid_resp_frames.c since 2026-12-02 (700-line rule) */
 
 ap_resp_pick_t ap_resp_pick_for(ap_pid_type_t type)
 {
@@ -485,19 +418,21 @@ static uint32_t pick_header(const ap_line_t *lines, int n_lines,
 esp_err_t ap_resp_row_frames(const char *resp, const char *request,
                              ap_resp_pick_t pick, uint8_t *out,
                              size_t out_max, size_t *out_len, bool *answered,
-                             bool *cut)
+                             ap_resp_end_t *end)
 {
     if (resp == NULL || out == NULL || out_len == NULL || answered == NULL)
     {
         return ESP_ERR_INVALID_ARG;
     }
 
+    ap_resp_end_t e = { 0 };
+
     *out_len = 0;
     *answered = false;
 
-    if (cut != NULL)
+    if (end != NULL)
     {
-        *cut = false;
+        *end = e;
     }
 
     lines_lock();
@@ -523,8 +458,8 @@ esp_err_t ap_resp_row_frames(const char *resp, const char *request,
         /* a pre-CAN protocol: the lowest ECU's data as the frame a CAN ECU
            would have sent it in (its ECUs are known by address, not by
            arrival: the lowest address is the row's, whatever the pick) */
-        n = frames_from_payload(s_precan[0].payload, s_precan[0].len, out,
-                                out_max);
+        n = ap_resp_frames_from_payload(s_precan[0].payload, s_precan[0].len,
+                                        out, out_max);
         *answered = (request == NULL) ||
                     ap_payload_matches_cmd(request, s_precan[0].payload,
                                            s_precan[0].len);
@@ -539,9 +474,12 @@ esp_err_t ap_resp_row_frames(const char *resp, const char *request,
         {
             if (lines[i].has_header && lines[i].header == id)
             {
-                n = frames_put(out, out_max, n, lines[i].bytes, lines[i].n);
+                n = ap_resp_frames_put(out, out_max, n, lines[i].bytes,
+                                       lines[i].n);
             }
         }
+
+        ap_resp_owed(lines, n_lines, id, &e.owed, &e.got);
     }
     else
     {
@@ -552,9 +490,15 @@ esp_err_t ap_resp_row_frames(const char *resp, const char *request,
         size_t flat = assemble_headerless(lines, n_lines, iso_total, s_flat,
                                           sizeof(s_flat));
 
-        n = frames_from_payload(s_flat, flat, out, out_max);
+        n = ap_resp_frames_from_payload(s_flat, flat, out, out_max);
         *answered = (request == NULL) ||
                     ap_payload_matches_cmd(request, s_flat, flat);
+
+        if (iso_total >= 8)
+        {
+            e.owed = (size_t)iso_total; /* the length line */
+            e.got = flat;
+        }
     }
 
     lines_unlock();
@@ -565,11 +509,14 @@ esp_err_t ap_resp_row_frames(const char *resp, const char *request,
         return ESP_ERR_NOT_FOUND;
     }
 
-    /* a reply longer than a row reads (issue #1114): lines behind the line
-       table's end, or frame bytes behind the buffer's. What fits is good */
-    if (cut != NULL)
+    /* not whole (issue #1114): longer than a row reads (lines behind the
+       line table's end, frame bytes behind the buffer's), or fewer bytes
+       than its first frame announced (e.owed, e.got). What came is good */
+    e.over = (dropped > 0) || (n > out_max);
+
+    if (end != NULL)
     {
-        *cut = (dropped > 0) || (n > out_max);
+        *end = e;
     }
 
     *out_len = (n < out_max) ? n : out_max;

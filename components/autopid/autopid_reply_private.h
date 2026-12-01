@@ -83,6 +83,17 @@ typedef enum
  *  the first answer. PURE. */
 ap_resp_pick_t ap_resp_pick_for(ap_pid_type_t type);
 
+/** How a row's reply came short of whole (issue #1114; autopid_cut.c). */
+typedef struct
+{
+    bool   over;    /* longer than a row reads: data lines behind the line
+                       table's AP_MAX_LINES or frame bytes behind the buffer
+                       (the caller adds the chip's text that filled its own) */
+    size_t owed;    /* the bytes its first frame (headers off: its length
+                       line) announced; 0 = it announced none              */
+    size_t got;     /* ... and how many of them its frames carried         */
+} ap_resp_end_t;
+
 /** A row's reply: the frames its expressions index (the layout of
  *  ap_resp_frames) from the responder @p pick names, and whether that
  *  reply answers @p request (ap_payload_matches_cmd; NULL = nothing to
@@ -91,17 +102,16 @@ ap_resp_pick_t ap_resp_pick_for(ap_pid_type_t type);
  *  when nobody answers the request the first ECU's lines come back with
  *  @p answered false (a poll drops them, a test shows them). A reply
  *  without CAN ids (headers off, a pre-CAN protocol) has one view: the
- *  pick changes nothing there. @p cut (NULL = not asked) comes back true
- *  when the reply was longer than a row reads: data lines behind the line
- *  table's AP_MAX_LINES, or frame bytes behind @p out_max. What came back
- *  is then the front of the reply, and it is good. PURE.
+ *  pick changes nothing there. @p end (NULL = not asked) says how the
+ *  reply came short of whole, if it did (ap_cut_short): what came back is
+ *  then the front of the reply, and it is good. PURE.
  *  @return as ap_resp_frames. */
 esp_err_t ap_resp_row_frames(const char *resp, const char *request,
                              ap_resp_pick_t pick, uint8_t *out,
                              size_t out_max, size_t *out_len, bool *answered,
-                             bool *cut);
+                             ap_resp_end_t *end);
 
-/* ---- a reply longer than a row reads (autopid_cut.c, issue #1114) -------- */
+/* ---- a reply that is not whole (autopid_cut.c, issue #1114) -------------- */
 
 /** The chip's text when it filled the caller's buffer of @p size (the chip
  *  driver copies what fits and says nothing): the text ends somewhere in a
@@ -109,23 +119,32 @@ esp_err_t ap_resp_row_frames(const char *resp, const char *request,
  *  one. @return true = the text was cut. Before the reply is parsed. PURE. */
 bool ap_cut_text(char *resp, size_t size);
 
-/** A poll of the row at @p index of the table read a reply that was cut
- *  (@p cut) or whole: counted, and due in the log (W) once per row, again
- *  only after a reply of that row that came whole or after the tables were
- *  loaded. @return true = the caller writes the line now. The poller task. */
-bool ap_cut_note(const char *row, int index, bool cut);
+/** The reply is not whole: longer than a row reads, or it ended early
+ *  (fewer bytes than its first frame announced: the next frame did not
+ *  come within the chip's wait). NULL = whole. PURE. */
+bool ap_cut_short(const ap_resp_end_t *end);
+
+/** A poll of the row at @p index of the table read a reply that was not
+ *  whole (@p end, ap_cut_short) or a whole one: counted, and due in the
+ *  log (W) once per row, again only after a reply of that row that came
+ *  whole or after the tables were loaded. @return true = the caller
+ *  writes the line now. The poller task. */
+bool ap_cut_note(const char *row, int index, const ap_resp_end_t *end);
 
 /** The tables were loaded (autopid.c, arm_scheduler): the indexes name
- *  other rows now, so every row's cut reply is due in the log again. */
+ *  other rows now, so every row's short reply is due in the log again. */
 void ap_cut_reset(void);
 
-/** Replies cut since boot (ap_cut_note) and the row of the last one
- *  ("" = none; @p row may be NULL). Any task. */
-uint32_t ap_cut_stats(char *row, size_t row_len);
+/** Replies not whole since boot (ap_cut_note), the row of the last one
+ *  ("" = none) and how it came short (@p row and @p last may be NULL).
+ *  Any task. */
+uint32_t ap_cut_stats(char *row, size_t row_len, ap_resp_end_t *last);
 
-/** The sentence a cut reply is reported with (the log line, the test route's
- *  `note`): the limits a row reads to. @return @p out. PURE. */
-const char *ap_cut_sentence(char *out, size_t out_len);
+/** The sentence a reply that is not whole is reported with (the log line,
+ *  the console, the test route's `note`): the limits a row reads to, or
+ *  how many of the announced bytes came. @return @p out. PURE. */
+const char *ap_cut_sentence(const ap_resp_end_t *end, char *out,
+                            size_t out_len);
 
 /** How the tokenizer reads a 29-bit id printed as four byte tokens: the
  *  legislated `18 DA F1 xx` is always taken (take_id29); with this hint a

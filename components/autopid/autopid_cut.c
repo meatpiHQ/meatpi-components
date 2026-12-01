@@ -22,10 +22,11 @@
 
 /**
  * @file autopid_cut.c
- * @brief A reply longer than a row reads: said, never silent (2026-12-02,
+ * @brief A reply a row did not get whole: said, never silent (2026-12-02,
  *        GitHub issue #1114).
  *
- * A row's reply passes three fixed sizes on its way to the expressions:
+ * LONGER THAN A ROW READS. A row's reply passes three fixed sizes on its
+ * way to the expressions:
  *
  *   AP_RESP_MAX    the chip's text. The chip driver copies what fits into
  *                  the caller's buffer and reports nothing; a text that
@@ -40,15 +41,26 @@
  * a body control module's record of 483 bytes (70 frames, a Nissan Ariya's
  * door and lock log) gave values for its first 32 frames and nothing for
  * the rest, with the row counted as a good poll. They are 160 frames now
- * (6144 characters, 160 lines, 1280 bytes), and a reply beyond that is
- * REPORTED: the values in front of the cut are published as before (they
- * are good: frames arrive in order), the poller counts the reply and names
- * the row once in the log, and the test route answers `cut` with the
- * sentence below.
+ * (6144 characters, 160 lines, 1280 bytes).
  *
- * Not a limit of this file: the whole reply must arrive within the
- * request's time (AP_REQ_TIMEOUT in autopid_runner.c, 1.5 s). A reply that
- * runs into it fails as a request, with nothing published.
+ * ENDED EARLY. The OBD chip ends a reply by itself: `ATST` is its wait for
+ * the NEXT frame (600 ms as the prelude sets it, bench 2026-12-02: 550 ms
+ * between an ECU's frames are read whole, 650 ms end the reply behind the
+ * second frame), and with adaptive timing on, the chip's default, that wait
+ * shrinks behind fast traffic (100 ms between frames ended a reply after
+ * 67 ms). The row then holds the first frames of a reply whose first frame
+ * announced more, and nothing said so either. ap_resp_row_frames reports
+ * the bytes announced and the bytes that came. A row that needs the chip
+ * to wait longer says so in its init (`ATAT0`, a longer `ATST`): the chip's
+ * timeout is the chip's, set by command; the firmware's own wait for the
+ * prompt counts silence, not the length of the answer (obd_chip_request).
+ *
+ * Either way the reply is REPORTED: the values in front of the end are
+ * published as before (they are good: frames arrive in order), the poller
+ * counts the reply and names the row once in the log, and the test route
+ * answers `cut` with the sentence below. A raw row (the chip's CAN
+ * formatting off) is not asked whether its reply ended early: no flow
+ * control goes out for it, the first frame is all it asks for.
  */
 #include "autopid_private.h"
 
@@ -57,12 +69,13 @@
 
 #include "esp_attr.h"
 
-/* the rows whose last reply was cut, by their index in the table: a row is
-   named in the log once, and again only after a reply of it came whole or
-   the tables were loaded (ap_cut_reset) */
-static uint8_t  s_said[(AP_MAX_PIDS + 7) / 8] EXT_RAM_BSS_ATTR;
-static char     s_row[AP_NAME_LEN] EXT_RAM_BSS_ATTR; /* the last one cut */
-static uint32_t s_count;
+/* the rows whose last reply was not whole, by their index in the table: a
+   row is named in the log once, and again only after a reply of it came
+   whole or the tables were loaded (ap_cut_reset) */
+static uint8_t       s_said[(AP_MAX_PIDS + 7) / 8] EXT_RAM_BSS_ATTR;
+static char          s_row[AP_NAME_LEN] EXT_RAM_BSS_ATTR; /* the last one */
+static ap_resp_end_t s_last EXT_RAM_BSS_ATTR;             /* ... and how  */
+static uint32_t      s_count;
 
 bool ap_cut_text(char *resp, size_t size)
 {
@@ -93,20 +106,35 @@ bool ap_cut_text(char *resp, size_t size)
     return true;
 }
 
-const char *ap_cut_sentence(char *out, size_t out_len)
+bool ap_cut_short(const ap_resp_end_t *end)
 {
+    return end != NULL && (end->over || (end->owed > 0 && end->got < end->owed));
+}
+
+const char *ap_cut_sentence(const ap_resp_end_t *end, char *out,
+                            size_t out_len)
+{
+    if (end != NULL && !end->over && end->owed > 0 && end->got < end->owed)
+    {
+        snprintf(out, out_len, "the reply ended early: %u of %u bytes came "
+                 "(the next frame did not come within the OBD chip's wait: "
+                 "ATST in the row's init sets it, ATAT0 keeps it from "
+                 "shrinking)", (unsigned)end->got, (unsigned)end->owed);
+        return out;
+    }
+
     snprintf(out, out_len, "the reply is longer than a row reads (%d bytes, "
              "%d frames of 8): what is behind B%d is not read",
              AP_FRAMES_MAX, AP_FRAMES_MAX / 8, AP_FRAMES_MAX - 1);
     return out;
 }
 
-bool ap_cut_note(const char *row, int index, bool cut)
+bool ap_cut_note(const char *row, int index, const ap_resp_end_t *end)
 {
     bool known = (index >= 0 && index < AP_MAX_PIDS);
     uint8_t bit = known ? (uint8_t)(1u << (index & 7)) : 0;
 
-    if (!cut)
+    if (!ap_cut_short(end))
     {
         if (known)
         {
@@ -117,6 +145,7 @@ bool ap_cut_note(const char *row, int index, bool cut)
     }
 
     s_count++;
+    s_last = *end;
     snprintf(s_row, sizeof(s_row), "%s", (row != NULL) ? row : "");
 
     if (!known)
@@ -138,15 +167,20 @@ void ap_cut_reset(void)
     /* the tables were loaded: an index names another row now, or the same
        one put in again. Found by the bench's second run on one boot
        (2026-12-02): its row came back at the index it had left, was counted
-       and not named. The count and the last row's name are since boot */
+       and not named. The count and the last row are since boot */
     memset(s_said, 0, sizeof(s_said));
 }
 
-uint32_t ap_cut_stats(char *row, size_t row_len)
+uint32_t ap_cut_stats(char *row, size_t row_len, ap_resp_end_t *last)
 {
     if (row != NULL && row_len > 0)
     {
         snprintf(row, row_len, "%s", s_row);
+    }
+
+    if (last != NULL)
+    {
+        *last = s_last;
     }
 
     return s_count;

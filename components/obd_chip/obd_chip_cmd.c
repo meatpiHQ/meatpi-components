@@ -297,10 +297,19 @@ static esp_err_t request_run(const char *cmd, char *resp, size_t resp_len,
         return err;
     }
 
-    /* collect until the prompt or the caller's deadline */
+    /* collect until the prompt. The caller's time is the longest SILENCE it
+       accepts, not the length of the answer (2026-12-02, issue #1114): the
+       chip ends a reply by itself (`ATST` is its wait for the next frame).
+       Counted over the whole answer, 70 frames with 25 ms between them
+       (1.8 s on the wire) failed at AutoPID's 1.5 s and the next word found
+       the chip in the middle of them. A chip that never stops printing
+       ends at the cap */
     TickType_t start = xTaskGetTickCount();
     TickType_t deadline = start + timeout;
+    TickType_t cap = pdMS_TO_TICKS(OBD_REPLY_CAP_MS);
     TickType_t bus_start = start + pdMS_TO_TICKS(OBD_BUS_START_MS);
+
+    cap = start + ((timeout > cap) ? timeout : cap);
 
     while (!s_acc.done)
     {
@@ -331,6 +340,16 @@ static esp_err_t request_run(const char *cmd, char *resp, size_t resp_len,
         if (xQueueReceive(s_q, &chunk, deadline - now) == pdTRUE)
         {
             obd_parse_feed(&s_acc, (const char *)chunk.data, chunk.len);
+
+            /* the answer is arriving: the caller's time from here again
+               (never earlier than a bus start's own time) */
+            TickType_t more = obd_reply_deadline(xTaskGetTickCount(), timeout,
+                                                 cap);
+
+            if (chunk.len > 0 && more > deadline)
+            {
+                deadline = more;
+            }
         }
     }
 

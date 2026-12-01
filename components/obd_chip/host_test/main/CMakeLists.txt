@@ -10,6 +10,7 @@ idf_component_register(
          "test_request.c"
          "test_claim.c"
          "test_kline.c"
+         "test_reply_time.c"
          "test_settle.c"
          "test_client.c"
          "test_client_turn.c"

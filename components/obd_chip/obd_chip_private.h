@@ -160,6 +160,22 @@ bool obd_parse_dpn(const char *resp, char *proto, bool *automatic);
  *  `OK` or `ERROR` by 2.9 s and the reply 150 ms behind it. */
 #define OBD_BUS_START_MS  5000
 
+/** What an answer that keeps arriving is given at most (the legacy
+ *  firmware's wait for the prompt, ELM327_CMD_TIMEOUT_MS). */
+#define OBD_REPLY_CAP_MS  10000
+
+/** The deadline of a request behind a chunk of its answer at @p now: the
+ *  caller's time again, never past @p cap. The caller's time is the longest
+ *  silence it accepts, not the length of the answer (2026-12-02, issue
+ *  #1114). Ticks. PURE. */
+static inline TickType_t obd_reply_deadline(TickType_t now, TickType_t silence,
+                                            TickType_t cap)
+{
+    TickType_t next = now + silence;
+
+    return (next < cap) ? next : cap;
+}
+
 typedef struct
 {
     bool     up;        /**< a bus start ended in `OK`, nothing ended it since */

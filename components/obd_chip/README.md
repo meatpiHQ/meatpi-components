@@ -184,7 +184,7 @@ zero-copy only with numbers.
 | `obd_chip_subscribe_app(q,name)` | (2026-11-25) `obd_chip_subscribe()` for a queue that stands for an app: without the chip's answers to the firmware's own requests (`withheld`). |
 | `obd_chip_client_get_stats()` | (2026-11-25) `turn_waits`, `turn_wait_max_ms`, `turn_forced`, `gone`: `GET /api/obd_chip` `client`. |
 | `obd_chip_settings_generation()` / `obd_chip_settings_changed()` | The chip's run-time settings generation (2026-10-28): a number that moves at every bring-up (boot, a reflash's fresh start, a recovery) and when a holder that changed the chip's volatile settings (echo, headers, protocol, timeouts, filters) says so at the end of its transaction (the CAN self-test's `ATD` + `ATE0`), and since 2026-11-10 when the request engine refused a protocol switch or held a bus request back behind one. AutoPID's baseline memory compares it before every poll and re-sends its prelude when it moved (bench 2026-10-28: the chip echoed after a self-test and AutoPID's memory did not know). Any holder that keeps chip state should do the same. |
-| `obd_chip_request(cmd,resp,len,timeout)` | One transaction: claims COMMAND, collects to the `>` prompt, strips echo+prompt. Refuses monitor-class cmds (`ESP_ERR_NOT_SUPPORTED`). A protocol switch goes out only behind an `ATM0` the chip acknowledged (2026-11-10, "Fail closed" below): otherwise it is not sent (`ESP_ERR_INVALID_RESPONSE`, or the `ATM0`'s own error), and bus requests are held back (`ESP_ERR_NOT_FINISHED`) until a switch has gone through. |
+| `obd_chip_request(cmd,resp,len,timeout)` | One transaction: claims COMMAND, collects to the `>` prompt, strips echo+prompt. Refuses monitor-class cmds (`ESP_ERR_NOT_SUPPORTED`). A protocol switch goes out only behind an `ATM0` the chip acknowledged (2026-11-10, "Fail closed" below): otherwise it is not sent (`ESP_ERR_INVALID_RESPONSE`, or the `ATM0`'s own error), and bus requests are held back (`ESP_ERR_NOT_FINISHED`) until a switch has gone through. `timeout` is the longest silence of the chip the caller accepts, not the length of the answer (2026-12-02, "How long a request waits" below). |
 | `obd_chip_kline_idle_ms()` | (2026-11-12) how long ago the K-line bus last answered in a live session, `UINT32_MAX` when no session is up (never started, closed, or the car's protocol is not a K-line one). AutoPID's poller reads it to send one short request before the ECU ends the session. See "K-line: a started bus, a session that ends" below. |
 | `obd_chip_protocol_save(proto)` | (2026-10-01) ONE real `ATSP<proto>` per boot on the request path, bypassing the EEPROM guard: the chip learns its base protocol once after a vehicle detection. Caller: autopid's detection job only. `'1'..'9'`/`'A'..'C'` else `ESP_ERR_INVALID_ARG`; a second `ATSP` this boot `ESP_ERR_INVALID_STATE` (counted when it goes out, 2026-11-10); no `OK` = `ESP_FAIL`. Nothing is sent, and `ESP_OK` returned, when the chip's store, read back at the bring-up, holds the protocol already (`protocol_kept`). Counted in `protocol_saves`. See "Protocol save" below. |
 | `obd_chip_claim/release(type,timeout)` | COMMAND / MONITOR / EXCLUSIVE arbitration. |
@@ -903,8 +903,9 @@ subscribe and transaction API for the CAN self-test.
   the reset, the monitor's hold, the app that goes away, the silent app,
   the cap: `APP CHIP PASS`), the row and the page in the app repo's
   TESTING.md.
-- **Host (`host_test/`, 83 tests; three of them on obd_gate's bus lock,
-  `test_bus_lock.c`, 2026-11-27 and 2026-11-30):** since 2026-11-25 how the chip changes
+- **Host (`host_test/`, 86 tests; three of them on obd_gate's bus lock,
+  `test_bus_lock.c`, 2026-11-27 and 2026-11-30; three on how long a request
+  waits, `test_reply_time.c`, 2026-12-02):** since 2026-11-25 how the chip changes
   hands (`test_client_turn.c`, 7 cases: the connection that wrote last and
   has gone, another connection's leaving, the poller's turn refused while
   an app drives the chip, a write during a turn, the mute and its
@@ -1286,6 +1287,59 @@ requesters wait at their claim timeout, autopid's poll included). Born from the
 UDS AT transport: 7 setup commands + the request, and autopid's poll used to
 land between them (bench: 1 of 3 UDS requests survived with polling, 5 of 5
 with autopid paused). `end()` drops the hold whatever the nesting depth.
+
+## How long a request waits (2026-12-02, GitHub issue #1114)
+
+**The caller's `timeout` is the longest SILENCE of the chip it accepts, not
+the length of the answer.** Every chunk of the answer gives the caller's time
+again (`obd_reply_deadline()`), up to `OBD_REPLY_CAP_MS` = 10 s in all, or the
+caller's own time when that is longer. A request that hears nothing ends at
+the caller's time, as it always did.
+
+Until this day the caller's time ran over the whole answer, and AutoPID's
+1.5 s (`AP_REQ_TIMEOUT`) cut replies the chip was still delivering: 70 frames
+with 25 ms between them are 1.8 s on the wire; a row failed with
+`ESP_ERR_TIMEOUT` at 1.5 s, and its next word found the chip in the middle
+of the reply. The legacy firmware (4.52p, `main/elm327.c`) waited for the
+prompt with ten seconds of silence allowed, so there the chip's own timeout
+decided. It does again: the cap is the legacy's number.
+
+**The chip ends a reply by itself, and its timeout is set by command.**
+Measured on the bench the same day, asked as an app on TCP 35000 (where no
+deadline of this driver sits on a request), one ECU played on the PCAN:
+
+| Chip | Between the ECU's frames | What the chip did |
+|---|---|---|
+| `ATAT0`, `ATST96` (600 ms, what AutoPID's prelude sets) | 550 ms | 10 frames whole, 5.0 s |
+| the same | 650 ms | ended the reply behind the second frame, prompt at 0.64 s |
+| `ATAT0`, `ATSTFF` (1020 ms) | 900 ms | whole, 8.3 s |
+| the same | 1100 ms | ended behind the second frame, prompt at 1.07 s |
+| as the poller leaves it (`ATST96`, adaptive timing on) | 25 ms, 70 frames | whole, 1.8 s |
+| the same, behind the poller's fast rows | 100 ms | ended behind the second frame after 67 ms |
+| `ATAT1` fresh | 400 ms | whole |
+
+So `ATST` is the chip's wait for the NEXT frame of a reply (and for the
+first one: `NO DATA` comes by itself behind it), a reply may take any total
+time, and adaptive timing (`ATAT1`, the chip's default, which nothing in the
+firmware switches off) shrinks that wait behind fast traffic. A reply the
+chip ended early arrives as a short reply with a prompt: AutoPID reports it
+(`autopid_cut.c`, "A reply longer than a row reads" in its README). An app's
+`ATAT0` or `ATAT2` stays in effect behind the app: AutoPID's baseline puts
+back the header, the filter, the protocol and `ATST96`, not the adaptive
+timing (it undoes its own tables' `ATAT` only).
+
+What the cap is for: a chip that never stops printing (a monitor somebody
+left running without a claim) held a request for the caller's time; it holds
+it for ten seconds now, and the request still ends in `ESP_ERR_TIMEOUT`. A
+K-line bus start keeps its own time (`OBD_BUS_START_MS`).
+
+Tests: host `test_reply_time.c` (3 cases: ten frames 30 ms apart read whole
+by a caller with 60 ms, red on the old loop with `ESP_ERR_TIMEOUT`; a pause
+of 200 ms behind the fourth frame ends the request at the caller's time and
+the engine is free behind it; the rule and its cap). Bench: leg L6 of
+`.\test.ps1 longreply` in the firmware repo (the 70 frames at 25 ms through
+a row), and `internal/issue_1114/tools/chip_slow_reply.py` for the table
+above.
 
 ## K-line: a started bus, a session that ends (2026-11-12)
 

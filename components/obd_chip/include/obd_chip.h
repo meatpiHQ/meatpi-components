@@ -180,6 +180,12 @@ void     obd_chip_settings_changed(void);
  * interleaves with the response is tolerated (it is part of the response
  * window by design: the caller sees exactly what the chip printed).
  *
+ * @p timeout is the longest SILENCE of the chip the caller accepts, not the
+ * length of the answer (2026-12-02, issue #1114): every chunk of the answer
+ * gives the caller's time again, up to ten seconds in all (or @p timeout,
+ * when that is longer). The chip ends a reply by itself: `ATST` is its wait
+ * for the next frame, so a long reply of a slow ECU takes what it takes.
+ *
  * A protocol switch (`ATTP`, the `ATSP` the guard rewrites, STN `STP`,
  * vendor `VTP`) is preceded by an `ATM0` transaction of its own (issue
  * #1023, bench 2026-11-01): the chip's memory function is ON after every

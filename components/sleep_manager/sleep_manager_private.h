@@ -28,6 +28,7 @@
 #pragma once
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 
 #include "sleep_manager.h"
@@ -92,6 +93,8 @@ typedef enum
     SM_ACT_ENTER_SLEEP,     /* run the shutdown sequence, start napping */
     SM_ACT_WAKE_REBOOT,     /* voltage recovered: POWER_WAKE reboot     */
     SM_ACT_PERIODIC_WAKE,   /* periodic check-in: POWER_WAKE reboot     */
+    SM_ACT_TIMED_WAKE,      /* the wake time a requested sleep gave:
+                               TIMER_WAKE reboot (2026-12-01)            */
 } sm_action_t;
 
 typedef struct
@@ -110,9 +113,82 @@ typedef struct
     uint32_t              t_low;      /* LOW_VOLTAGE deadline          */
     uint32_t              t_stable;   /* WAKE_PENDING deadline         */
     uint32_t              t_periodic; /* next periodic check-in        */
+    /* a client's requests (2026-12-01), "A client's requests" below */
+    bool                  keep;       /* a keep-awake lease runs       */
+    uint32_t              t_keep;     /* its end                       */
+    bool                  timed;      /* this sleep has a wake time    */
+    uint32_t              t_wake;     /* that wake time                */
+    bool                  volt_armed; /* a wake by voltage is armed:
+                                         false only in a requested sleep
+                                         that began with the battery not
+                                         under the wake voltage, until it
+                                         has dropped under it           */
 } sm_policy_t;
 
 void sm_policy_init(sm_policy_t *p);
+
+/* A CLIENT'S REQUESTS (Ali, 2026-12-01: Home Assistant and apps keep the
+ * device awake, put it to sleep, and put it to sleep with a wake time).
+ * Runtime only, never saved; a restart drops all of it.
+ *
+ * KEEP AWAKE is a lease: while it runs the ladder's sleep delay does not
+ * put the device to sleep (the entry waits for the later of the delay and
+ * the lease's end). It may be set at any time, also on a healthy battery,
+ * ends by itself, and its owner renews it. The critical floor does not
+ * know it: a battery under SM_CRITICAL_V still sleeps the device (Ali:
+ * "low battery always wins"), and so does the boot-loop guard.
+ *
+ * A REQUESTED SLEEP goes straight to SLEEPING. With a wake time it wakes
+ * by that timer (not while the battery is under the critical floor, the
+ * periodic check-in's rule) or earlier by the voltage rule. The voltage
+ * rule needs the battery to have been under the wake voltage first: a
+ * request made with the engine running or on a charger would wake at once
+ * otherwise. "Under" = at least SM_WAKE_DELTA_V under it, so a reading at
+ * the threshold does not arm and wake in turns. A request without a wake
+ * time is refused while that wake is not armed (Ali): it would leave the
+ * device asleep on a steady supply with a power cut as the only way back. */
+#define SM_KEEP_MIN_S        1u
+#define SM_KEEP_MAX_S        86400u   /* 24 h a request (Ali)             */
+#define SM_WAKE_AFTER_MIN_S  10u
+#define SM_WAKE_AFTER_MAX_S  604800u  /* 7 days: inside the signed ms math */
+#define SM_REQUEST_GRACE_MS  3000u    /* request to entry: the answer and
+                                         the last push get out             */
+#define SM_BY_LEN            SLEEP_MANAGER_BY_LEN /* who asked, with the
+                                                     terminator            */
+
+/** Start or replace the lease: it ends @p keep_ms from @p now_ms. */
+void sm_keep_set(sm_policy_t *p, uint32_t now_ms, uint32_t keep_ms);
+
+/** End it now. */
+void sm_keep_end(sm_policy_t *p);
+
+/** What is left of it at @p now_ms, in ms (0: none, or run out). */
+uint32_t sm_keep_left_ms(const sm_policy_t *p, uint32_t now_ms);
+
+/** One pass over the lease: true ONCE, when it has run out (and is dropped). */
+bool sm_keep_expired(sm_policy_t *p, uint32_t now_ms);
+
+typedef enum
+{
+    SM_REQ_OK = 0,
+    SM_REQ_ASLEEP,          /* asleep already: nobody can be asking       */
+    SM_REQ_NEEDS_WAKE_TIME, /* no wake time, and the battery is not under
+                               the wake voltage: nothing would wake it    */
+} sm_req_verdict_t;
+
+/** May a sleep be asked for now? @p timed: the request gives a wake time. */
+sm_req_verdict_t sm_request_check(const sm_policy_t *p, const sm_cfg_t *cfg,
+                                  float volts, bool timed);
+
+/** The entry of a requested sleep: SLEEPING, the wake time (@p wake_after_ms,
+ *  0 = none), the voltage wake armed or not by @p volts, the lease ended. */
+void sm_request_enter(sm_policy_t *p, const sm_cfg_t *cfg, float volts,
+                      uint32_t now_ms, uint32_t wake_after_ms);
+
+/** Who asked, as it is logged and reported: letters, digits, space and
+ *  `_ . -` are kept, anything else is dropped (the text goes into JSON as
+ *  it is), cut at @p len - 1. NULL or nothing left gives "". */
+void sm_by_copy(char *dst, size_t len, const char *src);
 
 /* The CRITICAL FLOOR (Ali, 2026-10-01): a battery that reads under
  * SM_CRITICAL_V for SM_CRITICAL_DELAY_MS puts the device to sleep
@@ -138,7 +214,9 @@ bool sm_critical_eval(sm_critical_t *c, float volts, uint32_t now_ms);
  * default device at 11.6 V slept after 2 min and not after its 5 min
  * delay: the report that asked for this). The floor wins a tie, which a
  * default device under the floor is since the floor is 5 min too: the
- * task evaluates it first. NONE once asleep. */
+ * task evaluates it first. NONE once asleep. With a keep-awake lease that
+ * runs past the sleep delay (2026-12-01) the ladder's deadline is the
+ * lease's end; the floor's is its own, the lease does not move it. */
 sleep_manager_pending_t sm_pending_eval(const sm_policy_t *p, bool ladder_on,
                                         const sm_critical_t *c,
                                         uint32_t now_ms,
@@ -247,6 +325,53 @@ bool sleep_settings_is_configured(void); /* boot apply ran (standard §4.3) */
  *  the nap's number (the fault's detail), @p resleeps the status counter. */
 void sm_nap_verify_chip(uint32_t nap, uint32_t *resleeps);
 
+/** The entry sequence (the state task, never under its lock): a running
+ *  update waited for, `sleep.entering`, the status bits, autopid idle, main's
+ *  prepare callback, the board down. @p cause and @p wake_after_s go into the
+ *  event (the status's `entering` words; 0 = no wake time). */
+void sm_entry_sequence(float volts, const char *cause, uint32_t wake_after_s);
+
+/** One 2 s light-sleep nap and the check on the OBD chip behind it. */
+void sm_nap(uint32_t *naps, uint32_t *resleeps);
+
+/** Give the USB rail's pin back after a wake (sleep_manager_init()). */
+void sm_usb_rail_release(void);
+
+/* ---- sleep_manager_request.c: a client's requests (2026-12-01) --------------
+ * The state of a sleep that was asked for and who asked for what. All of it
+ * is guarded by the state task's lock: the public calls take it through
+ * sm_task_claim(), the four below are called by the state task and by the
+ * status read while they hold it. */
+
+/** A sleep was asked for and its grace runs: true, and its entry time. */
+bool sm_request_pending(uint32_t *due_ms);
+
+/** Once a pass: true when the sleep that was asked for is due and the policy
+ *  has entered it (the caller runs the entry sequence). A request that can
+ *  no longer be honoured (the battery rose in the grace and it has no wake
+ *  time) is dropped with one W line. */
+bool sm_request_due(sm_policy_t *p, const sm_cfg_t *cfg, float volts,
+                    uint32_t now_ms);
+
+/** Once a pass: a lease that ran out is dropped, one I line. */
+void sm_request_tick(sm_policy_t *p, uint32_t now_ms);
+
+/** The status's request fields (`keep_awake_*`, `wake_after_s`, `request_by`). */
+void sm_request_status(sleep_manager_status_t *out, const sm_policy_t *p,
+                       uint32_t now_ms);
+
+/** The wake time of the sleep that was asked for, in s (0: none). */
+uint32_t sm_request_wake_after_s(void);
+
+/* ---- the state task's lock, for a request from another task (sleep_manager.c) */
+
+/** Takes the lock and hands out the policy it guards, with the policy's clock
+ *  in @p now_ms. NULL, and nothing taken, while the state task does not run. */
+sm_policy_t *sm_task_claim(uint32_t *now_ms);
+
+/** Gives it back; the countdown is published first. */
+void sm_task_release(void);
+
 /* ---- sleep_manager_update.c: no sleep while firmware is written ------------ */
 
 /* what holds a countdown (the status's `activity_why`); compared by address */
@@ -264,8 +389,17 @@ const char *sm_update_name(const char *why);
 /** The entry sequence's wait for a running update, bounded. */
 void sm_update_wait(void);
 
+/** Once a pass, under the state task's lock: a running update holds a
+ *  counting device awake (the activity hold, an ECU flash past its cap for
+ *  the ladder). Returns what holds it, an SM_WHY_ word, when it did; NULL
+ *  with no update or with nothing counting. One I line an update. */
+const char *sm_update_hold(sm_policy_t *p, bool ladder_on, sm_critical_t *c,
+                           sm_activity_t *a, uint32_t now_ms);
+
 /* ---- glue ----------------------------------------------------------------- */
 
 void sm_events_register(void);
-void sm_events_entering(float volts);           /* BEFORE teardown */
+/* BEFORE teardown; @p cause as in the status's `entering`, @p wake_after_s
+   the wake time of a sleep that was asked for (0: none) */
+void sm_events_entering(float volts, const char *cause, uint32_t wake_after_s);
 void sm_events_state(const char *state, float volts);

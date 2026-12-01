@@ -95,6 +95,71 @@ countdown against the device's own entry line in every leg (within
 for the reported case (default settings, 11.6 V: `low_voltage` with the
 countdown naming the floor).
 
+**A client's requests (Ali, 2026-12-01: "apps and Home Assistant put the
+device to sleep, prevent it from sleeping, put it to sleep and wake it after
+a time, and know that it is going to sleep").** Three calls, runtime only,
+never saved, a restart drops all of it. The rules are pure
+(`sleep_manager_policy.c`, host-tested in `test_requests.c`); who asked, the
+few seconds between a sleep request and its entry and the calls themselves
+are `sleep_manager_request.c`, which edits the policy under the state task's
+lock (`sm_task_claim()`), as the hold does.
+
+- **Keep awake** (`sleep_manager_keep_awake(seconds, by)`, 1 s to 24 h) is a
+  lease over the sleep delay: while it runs the ladder's entry waits for the
+  later of the delay and the lease's end, and the countdown names that end.
+  It may be asked for at any time, also on a healthy battery (the hold of
+  2026-10-06 answers "nothing is counting" there), it has no count per boot,
+  it ends by itself, and a new call replaces it, so its owner renews it (the
+  Home Assistant integration every few minutes while its switch is on: a
+  Home Assistant that goes away cannot keep a car awake for long).
+  `sleep_manager_keep_awake_end()` ends it; the sleep delay is the rule again
+  from that pass on, at once when it ran out meanwhile. **The critical floor
+  and the boot-loop guard do not know the lease** (Ali: "low battery always
+  wins"): under 11.90 V for 300 s the device sleeps all the same, and the
+  countdown names the floor.
+- **Sleep now** (`sleep_manager_request_sleep(0, by)`): the policy goes
+  straight to SLEEPING, whatever the `enabled` setting says. The entry
+  begins `SM_REQUEST_GRACE_MS` (3 s) after the call, so the caller's answer
+  and the last push to Home Assistant get out; until then the status says
+  `pending: request`. A lease ends with it.
+- **Sleep and wake after a time** (`sleep_manager_request_sleep(wake_after_s,
+  by)`, 10 s to 7 days, counted from the entry): the wake is a restart with
+  the new reason `timer_wake` (restart_tracker; the page's "Last wake-up"
+  says so). Not while the battery reads under the critical floor: the timed
+  wake waits there, as the periodic check-in does. The voltage rule still
+  wakes it earlier.
+- **The wake by voltage has to be armed** in a sleep that was asked for: a
+  request made with the engine running, or on a charger, would wake at once
+  otherwise. It is armed while the battery reads at least 0.1 V under the
+  wake voltage (at the entry, or at any nap after it); from then on a rise
+  above the wake voltage wakes as in any sleep. Every other sleep (the
+  delay, the floor, the guard) is armed from its entry, as before.
+- **Refused without a wake time while that wake is not armed** (Ali): on a
+  steady supply above the wake voltage (a battery maintainer, the bench)
+  nothing would wake the device but a power cut. `ESP_ERR_NOT_ALLOWED`, the
+  route's 409 says "give wake_after_s". Asked again at the entry: a request
+  whose battery rose in the 3 s is dropped with one W line.
+- Refused too: while firmware is being written (the OBD chip's, the device's
+  own image, an ECU: `ESP_ERR_NOT_FINISHED`, the entry would only wait for
+  it), and asleep. A keep-awake that arrives in the 3 s before a requested
+  entry is refused (`ESP_ERR_NOT_ALLOWED`, the route's "going to sleep"): it
+  does not undo what somebody asked for a second ago.
+- **Who asked** (`by`, 23 characters, letters, digits, space, `_ . -`; the
+  rest is dropped, the text goes into a log line and into JSON as it is) is
+  in the status (`keep_awake_by`, `request_by`) and on the page's bar.
+- **Home Assistant is told.** `sleep_manager_status()` carries `entering`
+  ("" while awake; `delay`, `critical`, `request`, `guard` or `test` once the
+  entry sequence has begun). ha_webhooks puts it into every push
+  (`sleep_state`, `sleep_cause`, `sleep_in_s`, `keep_awake_s`,
+  `wake_after_s`) and the composition root asks for one last push first
+  thing in its prepare callback (`ha_webhooks_flush()`, 7 s at most and tens
+  of ms with a Home Assistant that answers), so the integration hears
+  "going to sleep, by request, back in 30 min" from the device instead of
+  reading it from minutes of silence. The event `sleep.entering` carries
+  `cause` and `wake_after_s` for rules and MQTT.
+- One I line a request, one a lease (its renewals are D lines), one when a
+  lease ends or runs out. Bench: `.\test.ps1 sleepapi`.
+
 ## Entry sequence
 
 A firmware update still running is waited for first, the OBD chip's or the
@@ -246,17 +311,38 @@ voltage" resumes polling at this wake voltage (one pair rules both).
 - `POST /api/sleep/hold {"minutes":1..30}` (no body = 10): the Keep awake
   button; answers the status after the hold, 400 out of range, 409 when
   nothing is counting or the three holds of the boot are used.
+- Since 2026-12-01 ("A client's requests" above): `GET /api/sleep` also
+  carries `keep_awake_s`, `keep_awake_by`, `wake_after_s`, `request_by`, and
+  `pending` may be `request`.
+  `POST /api/sleep/keep_awake {"seconds":1..86400,"by"?}` starts or renews
+  the lease, `DELETE /api/sleep/keep_awake` ends it,
+  `POST /api/sleep/now {"wake_after_s"?:10..604800,"by"?}` puts the device
+  to sleep; each answers the status, 400 out of range, 409 with the reason
+  otherwise (`HTTP_API.md` 6e8 in the firmware repo has the texts).
 - CLI `sleep` (status, with a `sleeps in N s (...)` line while a
-  countdown runs and a `held awake on request` line while a hold runs) /
-  `sleep hold <min>` / `sleep test <secs>`.
-- Events: `sleep.entering {volts}`, `sleep.state {state, volts}`.
+  countdown runs, a `held awake on request` line while a hold runs and a
+  `kept awake by ...` line while a lease runs) /
+  `sleep hold <min>` / `sleep keep <secs>|off` / `sleep now [secs]` /
+  `sleep test <secs>`.
+- Events: `sleep.entering {volts, cause, wake_after_s}` (the last two since
+  2026-12-01), `sleep.state {state, volts}`.
 - dev_status: sets/clears WAKE_VOLTAGE_OK continuously; AWAKE→SLEEP
   on entry.
 
 ## Footprint
 
-PSRAM: 4 KB task stack. Internal: FreeRTOS objects only. Host tests:
-`host_test/` (34 tests; two of them on the busy check that holds a sleep
+Internal RAM: the state task's 4 KB stack (it calls `esp_light_sleep_start`,
+which runs with the cache off: a PSRAM stack there was an interrupt-watchdog
+reset at the first nap, 2026-07-07; this line read "PSRAM" until 2026-12-01)
+and the FreeRTOS objects. A client's requests add about 60 bytes of state
+and no task. Host tests:
+`host_test/` (49 tests; fifteen of them on a client's requests,
+`test_requests.c`, 2026-12-01: the lease over the sleep delay and not over
+the floor, set ahead, ended, run out, replaced, across the clock wrap; the
+refusal without a wake time; a requested sleep waking by voltage, waiting
+for a drop when it began above the wake voltage, waking at its time, not
+under the floor, seven days across the wrap; the text of who asked; two on
+the busy check that holds a sleep
 entry while a script writes an ECU, `test_flash_hold.c`, 2026-11-27; six
 on the OBD chip through the naps,
 `test_chip_watch.c`, 2026-11-12: asleep all night, awake before it ever

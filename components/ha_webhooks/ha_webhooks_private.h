@@ -280,6 +280,34 @@ void  hw_payload_resync(void);
 esp_err_t hw_poster_start(void);
 void      hw_poster_stop(void);
 
+/** One push now, whatever the interval says, waited for @p timeout_ms at
+ *  most (2026-12-01, the sleep entry). ESP_OK when the poster's lap is over
+ *  (pushed, or nothing to push: disabled, no network, not on a selected
+ *  network, no time left of the wait), ESP_ERR_TIMEOUT when it still runs,
+ *  ESP_ERR_INVALID_STATE without a poster. Any task but the poster. */
+esp_err_t hw_poster_flush(uint32_t timeout_ms);
+
+/* ---- the push that is waited for (ha_webhooks_flush.c) -------------------- */
+
+#define HW_FLUSH_MARGIN_MS 500u /* the push ends this long before the wait */
+#define HW_FLUSH_MIN_MS    300u /* with less left an address is not tried  */
+
+/** The two semaphores, once. Before the poster starts. */
+void hw_flush_init(void);
+
+/** The poster: wait @p wait_ms for a request; true when one came. */
+bool hw_flush_asked(uint32_t wait_ms);
+
+/** The poster: the lap that took the request is over. */
+void hw_flush_answer(void);
+
+/** The poster: what is left of the caller's wait for a push to use, in ms
+ *  (the margin taken off); 0 when it is over. */
+uint32_t hw_flush_left_ms(void);
+
+/** The caller: ask and wait @p timeout_ms. ESP_OK or ESP_ERR_TIMEOUT. */
+esp_err_t hw_flush_request(uint32_t timeout_ms);
+
 /** Force the NEXT post to be a full snapshot (drop the diff caches) and
  *  end a rejected pause: a newly-registered HA needs the whole picture,
  *  not a diff against stale state. Called on a URL push. */

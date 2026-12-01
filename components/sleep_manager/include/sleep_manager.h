@@ -68,6 +68,14 @@
  * count it down instead of the device going quiet on the user. The hold
  * (same day): the UI offers ten more minutes, three times per boot
  * (sleep_manager_hold(), `POST /api/sleep/hold`, `sleep hold`).
+ *
+ * A client's requests (Ali, 2026-12-01: Home Assistant and apps): keep the
+ * device awake for a time (a lease over the sleep delay, 24 h at most a
+ * request, renewed by its owner; the critical floor does not know it),
+ * put it to sleep now, and put it to sleep with a wake time (10 s to 7
+ * days). Runtime only, never saved. sleep_manager_keep_awake(),
+ * sleep_manager_request_sleep(), `POST /api/sleep/keep_awake`,
+ * `POST /api/sleep/now`, `sleep keep`, `sleep now`.
  */
 #pragma once
 
@@ -94,7 +102,12 @@ typedef enum
     SLEEP_MANAGER_PENDING_NONE = 0,
     SLEEP_MANAGER_PENDING_DELAY,    /**< under sleep_v: the sleep delay runs   */
     SLEEP_MANAGER_PENDING_CRITICAL, /**< under the critical floor: fixed delay */
+    SLEEP_MANAGER_PENDING_REQUEST,  /**< a client asked for it (2026-12-01): the
+                                         entry follows within seconds           */
 } sleep_manager_pending_t;
+
+/** Room for who asked (sleep_manager_keep_awake(), _request_sleep()). */
+#define SLEEP_MANAGER_BY_LEN 24
 
 typedef struct
 {
@@ -120,6 +133,20 @@ typedef struct
                                              or "fw_update" (the device's
                                              own image, 2026-11-21); ""
                                              while activity_s is 0 */
+    /* a client's requests (2026-12-01) */
+    uint32_t              keep_awake_s; /**< seconds left of a keep-awake
+                                             lease (0: none) */
+    char                  keep_awake_by[SLEEP_MANAGER_BY_LEN]; /**< who asked
+                                             for it ("" with none) */
+    uint32_t              wake_after_s; /**< the wake time of a sleep that was
+                                             asked for and is pending or under
+                                             way (0: none, or by voltage only) */
+    char                  request_by[SLEEP_MANAGER_BY_LEN]; /**< who asked for
+                                             that sleep ("" with none) */
+    const char           *entering;     /**< "" while awake; once the entry
+                                             sequence has begun, why: "delay",
+                                             "critical", "request", "guard"
+                                             (the boot-loop guard) or "test" */
 } sleep_manager_status_t;
 
 /** Ordered shutdown glue the composition root provides (stop radios,
@@ -148,6 +175,38 @@ esp_err_t sleep_manager_set_prepare_cb(sleep_manager_prepare_cb_t cb);
  *  nothing is counting (healthy battery, or asleep), ESP_ERR_NOT_ALLOWED
  *  past the third. */
 esp_err_t sleep_manager_hold(uint32_t minutes);
+
+/** Keep the device awake for @p seconds from now (1..86400) on a client's
+ *  request (Ali, 2026-12-01: Home Assistant, an app). A lease: while it runs
+ *  the sleep delay does not put the device to sleep (the entry waits for the
+ *  later of the two), it may be asked for at any time, also on a healthy
+ *  battery, it ends by itself, and a new call replaces it (the owner renews
+ *  it). The critical floor and the boot-loop guard do not know it: a battery
+ *  that low sleeps the device all the same. Runtime only, never saved.
+ *  @p by: who asks, for the log and the status (NULL = not said).
+ *  ESP_ERR_INVALID_ARG out of range, ESP_ERR_INVALID_STATE before the start
+ *  or asleep, ESP_ERR_NOT_ALLOWED while a sleep that was asked for is about
+ *  to begin. */
+esp_err_t sleep_manager_keep_awake(uint32_t seconds, const char *by);
+
+/** End a keep-awake lease now (ESP_OK with none running too). */
+esp_err_t sleep_manager_keep_awake_end(void);
+
+/** Put the device to sleep on a client's request (Ali, 2026-12-01), whatever
+ *  the `enabled` setting says; the entry begins a few seconds later, so the
+ *  caller's answer and the last push to Home Assistant get out. @p
+ *  wake_after_s 0: it wakes by the voltage rule. 10..604800 (7 days): it
+ *  wakes after that time (counted from the entry; not while the battery is
+ *  under the critical floor), or earlier by the voltage rule. That rule needs
+ *  the battery to have been under the wake voltage first, so a request made
+ *  with the engine running does not wake at once. A keep-awake lease ends
+ *  with it. @p by: who asks (NULL = not said).
+ *  ESP_ERR_INVALID_ARG out of range, ESP_ERR_INVALID_STATE before the start
+ *  or asleep, ESP_ERR_NOT_ALLOWED without a wake time while the battery is
+ *  not under the wake voltage (nothing would wake the device),
+ *  ESP_ERR_NOT_FINISHED while firmware is being written (the OBD chip's, the
+ *  device's own image, an ECU). */
+esp_err_t sleep_manager_request_sleep(uint32_t wake_after_s, const char *by);
 
 /** Something is reading the device's log (the Home Assistant backfill after
  *  a drive, the dashboard's history; the composition root wires

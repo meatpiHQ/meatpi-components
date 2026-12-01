@@ -51,7 +51,10 @@ partition_migrate (the partition table in flash was rewritten with this
 build's, 2026-10-10: `partition_migrate`, by `main_boot_layout()`) /
 ota_rollback (the boot path rolled a firmware update back to the previous
 slot after three quick crashes of the new image, 2026-10-18:
-`fw_update_boot_check()`, source `boot`, flags = the job id).
+`fw_update_boot_check()`, source `boot`, flags = the job id) /
+timer_wake (sleep_manager woke at the time a client gave with its sleep
+request, `POST /api/sleep/now` with `wake_after_s`, 2026-12-01; value 13,
+appended like the others: records store the number).
 
 **The pre-restart hooks (2026-10-18; a table since 2026-10-27).**
 `restart_tracker_add_pre_restart_hook()` registers a function that

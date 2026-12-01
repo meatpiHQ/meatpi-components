@@ -98,6 +98,44 @@ static void drop_prev_caches(void)
 
 /* ---- status section (mirror of /api/status + device_id) ------------------- */
 
+/** What the device is about to do about sleep (2026-12-01, Ali: Home
+ *  Assistant should know that the device is going to sleep). Always the
+ *  same five keys, so a diff push says when one goes back to its rest value:
+ *  `sleep_state` is `awake`, or `sleeping` once the entry sequence has begun
+ *  (the last push before the radios stop: ha_webhooks_flush()); `sleep_cause`
+ *  is what will put it to sleep or is doing so (`none`, `delay`, `critical`,
+ *  `request`, `guard`, `test`); `sleep_in_s` the seconds to that entry (0
+ *  with none); `keep_awake_s` what is left of a client's keep-awake lease;
+ *  `wake_after_s` the wake time of a sleep that was asked for (0: none). */
+static void status_sleep_keys(cJSON *s, const sleep_manager_status_t *sleep)
+{
+    bool entering = sleep->entering != NULL && sleep->entering[0] != '\0';
+    const char *cause = "none";
+
+    if (entering)
+    {
+        cause = sleep->entering;
+    }
+    else if (sleep->pending == SLEEP_MANAGER_PENDING_DELAY)
+    {
+        cause = "delay";
+    }
+    else if (sleep->pending == SLEEP_MANAGER_PENDING_CRITICAL)
+    {
+        cause = "critical";
+    }
+    else if (sleep->pending == SLEEP_MANAGER_PENDING_REQUEST)
+    {
+        cause = "request";
+    }
+
+    cJSON_AddStringToObject(s, "sleep_state", entering ? "sleeping" : "awake");
+    cJSON_AddStringToObject(s, "sleep_cause", cause);
+    cJSON_AddNumberToObject(s, "sleep_in_s", (double)sleep->sleep_in_s);
+    cJSON_AddNumberToObject(s, "keep_awake_s", (double)sleep->keep_awake_s);
+    cJSON_AddNumberToObject(s, "wake_after_s", (double)sleep->wake_after_s);
+}
+
 /** The four keys of the device catalog's diagnostic sensors (2026-11-15).
  *  The integration's catalog gives every WiCAN the sensors Sleep mode, CAN
  *  protocol, ECU PID count and AutoPID loop, read from `sleep_mode`,
@@ -113,6 +151,7 @@ static void status_catalog_keys(cJSON *s)
     if (sleep_manager_status(&sleep) == ESP_OK)
     {
         cJSON_AddStringToObject(s, "sleep_mode", sleep.enabled ? "on" : "off");
+        status_sleep_keys(s, &sleep);
     }
 
     /* the vehicle protocol in effect, in words: the pinned one, else the
@@ -501,8 +540,12 @@ char *hw_payload_build(bool full_mode)
     /* contract v2: status.device_id / fw_version / hw_version are
        guaranteed in EVERY push (identity check + update entity), and so is
        webhook_rev where the status has it (Home Assistant decides on this
-       push alone whether its reply carries settings). Diff mode drops
-       unchanged keys, so overlay them from the fresh build. */
+       push alone whether its reply carries settings), and `sleep_state`
+       (2026-12-01: two pushes may go out while the device goes to sleep, a
+       regular one and the last one the sleep entry asks for; the second
+       must say `sleeping` too, or Home Assistant reads a push without it
+       as a device that is awake again). Diff mode drops unchanged keys, so
+       overlay them from the fresh build. */
     cJSON *sent = cJSON_GetObjectItemCaseSensitive(root, "status");
 
     if (sent == NULL)
@@ -514,7 +557,7 @@ char *hw_payload_build(bool full_mode)
     {
         static const char *IDENTITY_KEYS[] =
         { "device_id", "fw_version", "hw_version", "fw_update_available",
-          "webhook_rev" };
+          "webhook_rev", "sleep_state" };
 
         for (size_t i = 0;
              i < sizeof(IDENTITY_KEYS) / sizeof(IDENTITY_KEYS[0]); i++)

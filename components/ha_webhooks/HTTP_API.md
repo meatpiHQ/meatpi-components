@@ -135,6 +135,8 @@ then carries `status` (+ `config`) only - a status-only push is valid
               "wifi_mode": "Station", "sta_ip": "192.168.1.23",
               "ble_status": "disable", "batt_voltage": 12.53,
               "sleep_mode": "off", "ecu_pids_num": 12,
+              "sleep_state": "awake", "sleep_cause": "none", "sleep_in_s": 0,
+              "keep_awake_s": 0, "wake_after_s": 0,
               "can_protocol": "ISO 15765-4 CAN, 11-bit, 500 kbit/s",
               "loop_status": "Running",
               "vpn_status": "connected", "vpn_ip": "10.6.0.2" },
@@ -198,6 +200,38 @@ then carries `status` (+ `config`) only - a status-only push is valid
     `GET /api/autopid` `stats` holds: the low-voltage pause, an app on
     the ELM port, a diagnostic tool, the bus guard) or `Stopped`
     (AutoPID is off).
+- **`sleep_state`, `sleep_cause`, `sleep_in_s`, `keep_awake_s`,
+  `wake_after_s`** (added 2026-12-01, Ali: Home Assistant should know that
+  the device is going to sleep, and may keep it awake or put it to sleep,
+  `POST /api/sleep/keep_awake` and `POST /api/sleep/now` in the firmware's
+  `HTTP_API.md`). Always the same five keys, so a push in `changed` mode
+  says when one goes back to its rest value:
+  - `sleep_state`: `awake`, or `sleeping` once the sleep entry has begun.
+    **In every push**, like the identity keys: a receiver never has to
+    guess from a missing key whether a device that said `sleeping` is
+    awake again (two pushes may go out while the device goes to sleep,
+    and the second would not repeat an unchanged key).
+    **The device sends one last push at the entry**, before its radios
+    stop (`ha_webhooks_flush()`, called first in the firmware's sleep
+    preparation): the push that says `sleeping` is the last one Home
+    Assistant gets until the wake. The device waits for its answer 6 s at
+    most (a push's own timeout) and then goes on down; an answer that
+    comes later finds the device asleep. A push that does not get through
+    (Home Assistant down, an address that does not answer) is not
+    repeated: silence then means what it always meant.
+  - `sleep_cause`: what will put the device to sleep or is doing so:
+    `none`, `delay` (the battery is under the sleep voltage and the sleep
+    delay runs), `critical` (under the critical floor), `request` (a
+    client asked for it), `guard` (the boot-loop guard) or `test` (the
+    bench's forced sleep).
+  - `sleep_in_s`: the seconds to that entry (0 with `none`, and 0 in the
+    last push). Under a keep-awake lease it counts to the lease's end.
+  - `keep_awake_s`: the seconds left of a keep-awake lease (0 = none).
+  - `wake_after_s`: the wake time of a sleep that was asked for (0 =
+    none: the device wakes by the battery voltage).
+
+  The first push after a wake is a whole one (a wake is a restart), so it
+  carries `sleep_state: awake` again.
 - **`gps`** (contract §5.4, added 2026-09-09): present while there is a
   LIVE fix, `{latitude, longitude, accuracy (m), altitude (m), speed
   (m/s), heading (°), satellites}`, the same shape as `GET /api/gps`

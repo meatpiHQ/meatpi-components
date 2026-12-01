@@ -53,7 +53,27 @@ identical on every product built from the V6 core.
   effect in words, `Automatic` while the chip's search picks),
   `ecu_pids_num` (PID rows loaded) and `loop_status` (`Running` |
   `Paused` | `Stopped`); the stage `pushreply` (leg a8) compares them
-  with the device's own routes.
+  with the device's own routes. Since 2026-12-01 (Ali: Home Assistant
+  should know that the device is going to sleep) it carries five keys
+  about sleep, always all five: `sleep_state` (`awake` | `sleeping`),
+  `sleep_cause` (`none`, `delay`, `critical`, `request`, `guard`,
+  `test`), `sleep_in_s`, `keep_awake_s` and `wake_after_s`, read from
+  `sleep_manager_status()`; and **`ha_webhooks_flush(timeout_ms)`** asks
+  the poster for one push now, whatever the interval says, and waits for
+  it (two semaphores, no task notification: the poster waits on other
+  things in the middle of a push; `ha_webhooks_flush.c`). The firmware's
+  sleep preparation calls it first with `HA_WEBHOOKS_FLUSH_MS` (7 s), so
+  the last push says `sleep_state: sleeping` with the cause and the wake
+  time. A Home Assistant that answers takes tens of ms of that wait. One
+  that answers late or not at all is nothing unusual (the car is away from
+  home, the address a LAN one), and a request the radios go down under
+  ends in IDF's own E line (`transport_base: tcp_read error`). So the push
+  that was asked for gets what is left of the caller's wait, 6 s at most,
+  and ends by itself with the W line of any push that gets no answer; an
+  address is not tried with less than 300 ms left, and the 7 s outlast one
+  push that was already on its way. Nothing is waited for with no webhook
+  set, and nothing with no network. The stage `sleepapi` reads that push
+  on a receiver, and plays the late answer (leg H).
   Sections are diffed in `changed` mode and omitted when empty; a fresh
   registration forces a full **resync** so a new HA sees the complete
   state (since 2026-10-11 that full push also primes the diff caches,

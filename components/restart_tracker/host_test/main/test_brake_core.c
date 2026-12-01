@@ -394,6 +394,14 @@ void test_brake_record_fields_and_names(void)
     TEST_ASSERT_EQUAL_STRING(
         "ota_rollback", restart_tracker_planned_reason_to_str(
                             RESTART_TRACKER_PLANNED_REASON_OTA_ROLLBACK));
+    /* the wake time of a sleep request (2026-12-01): appended, value 13 */
+    TEST_ASSERT_EQUAL(13, RESTART_TRACKER_PLANNED_REASON_TIMER_WAKE);
+    TEST_ASSERT_EQUAL_STRING(
+        "timer_wake", restart_tracker_planned_reason_to_str(
+                          RESTART_TRACKER_PLANNED_REASON_TIMER_WAKE));
+    TEST_ASSERT_EQUAL_STRING(
+        "invalid", restart_tracker_planned_reason_to_str(
+                       (restart_tracker_planned_reason_t)14));
     TEST_ASSERT_EQUAL_STRING(
         "boot", restart_tracker_source_to_str(RESTART_TRACKER_SOURCE_BOOT));
     TEST_ASSERT_EQUAL_STRING(

@@ -47,6 +47,7 @@
 #include "miniz.h" /* the ROM deflate compressor (tdefl_* are ROM symbols) */
 
 #include "dev_status_manager.h"
+#include "ha_webhooks.h"
 #include "http_client_manager.h"
 #include "wifi_manager.h" /* "active on" (2026-11-08) */
 
@@ -75,6 +76,13 @@ static TaskHandle_t     s_task;
 static StaticTask_t     s_tcb;
 static StackType_t      s_stack[HW_STACK_BYTES] EXT_RAM_BSS_ATTR;
 static volatile bool    s_run;
+
+/* One push now, whatever the interval says (2026-12-01): the sleep entry
+ * asks for it, so Home Assistant hears "going to sleep" from the device
+ * instead of reading it from minutes of silence (ha_webhooks_flush.c). The
+ * wait the header names covers a push that was already on its way. */
+_Static_assert(HA_WEBHOOKS_FLUSH_MS >= HW_HTTP_TIMEOUT_MS + HW_FLUSH_MARGIN_MS,
+               "the flush wait must outlast one push's own timeout");
 
 /* consecutive identity-rejected (403) cycles; >= HW_REJECT_LIMIT pauses
    the poster until the next registration (resync) or reboot */
@@ -334,9 +342,10 @@ static hw_reply_t gone_process(const hw_config_t *sent, const char *url,
  *  what the delivering reply said about the webhook settings, or to what
  *  became of a 410 (HW_REPLY_REMOVED: the webhook is cleared). Every
  *  address that did not take the push leaves why in @p fails (@p fail_n of
- *  them, in the order tried). */
+ *  them, in the order tried). @p last: the push the sleep entry waits for,
+ *  an address gets what is left of that wait and is not tried without it. */
 static bool post_failover(const hw_config_t *c, const void *body,
-                          size_t body_len, bool gzipped,
+                          size_t body_len, bool gzipped, bool last,
                           char err[HW_ERR_LEN], char okstatus[HW_STATUS_LEN],
                           bool *rejected, hw_reply_t *reply,
                           hw_fail_t fails[HW_URLS], uint8_t *fail_n)
@@ -351,7 +360,9 @@ static bool post_failover(const hw_config_t *c, const void *body,
 
     for (int i = 0; i < HW_URLS; i++)
     {
-        if (urls[i][0] == '\0')
+        uint32_t left_ms = last ? hw_flush_left_ms() : HW_HTTP_TIMEOUT_MS;
+
+        if (urls[i][0] == '\0' || left_ms < HW_FLUSH_MIN_MS)
         {
             continue;
         }
@@ -366,7 +377,8 @@ static bool post_failover(const hw_config_t *c, const void *body,
             .extra_header_count = gzipped ? 1 : 0,
             .cert_set = c->cert_set[0] != '\0' ? c->cert_set : NULL,
             .skip_common_name = url_is_raw_ip_https(urls[i]),
-            .timeout_ms = HW_HTTP_TIMEOUT_MS,
+            .timeout_ms = (int)(left_ms < HW_HTTP_TIMEOUT_MS
+                                    ? left_ms : HW_HTTP_TIMEOUT_MS),
             /* a reply is empty, or a small settings object: one byte past
                the limit is enough to know a body is too long */
             .max_response = HW_REPLY_MAX + 1,
@@ -439,12 +451,28 @@ static void poster_task(void *arg)
     (void)arg;
 
     uint32_t last_attempt = 0;
+    bool flush = false; /* this lap pushes now: hw_poster_flush() asked */
 
     vTaskDelay(pdMS_TO_TICKS(5000)); /* let the system settle */
 
     while (s_run)
     {
-        vTaskDelay(pdMS_TO_TICKS(1000));
+        if (flush)
+        {
+            /* the lap that took the request is over, pushed or not */
+            flush = false;
+            hw_flush_answer();
+        }
+
+        /* a second, or less when a push is asked for */
+        flush = hw_flush_asked(1000);
+
+        /* the sleep entry has begun: only the push it asks for goes out (one
+           caught by the radios going down ends in IDF's own E lines) */
+        if (!flush && (dev_status_manager_get() & DEV_STATUS_BIT_SLEEP) != 0)
+        {
+            continue;
+        }
 
         hw_config_t c;
 
@@ -455,8 +483,12 @@ static void poster_task(void *arg)
 
         if (!dev_status_manager_any_set(DEV_STATUS_NETWORK_CONNECTED_MASK))
         {
-            dev_status_manager_wait_any(DEV_STATUS_NETWORK_CONNECTED_MASK,
-                                        pdMS_TO_TICKS(3000));
+            if (!flush) /* the sleep entry does not wait for a network */
+            {
+                dev_status_manager_wait_any(DEV_STATUS_NETWORK_CONNECTED_MASK,
+                                            pdMS_TO_TICKS(3000));
+            }
+
             continue;
         }
 
@@ -498,7 +530,10 @@ static void poster_task(void *arg)
 
         uint32_t now = xTaskGetTickCount() / configTICK_RATE_HZ;
 
-        if ((now - last_attempt) < c.interval_s)
+        /* a push that was on its way when the sleep entry asked may have
+           used the wait up: nothing is started that the radios would cut */
+        if (flush ? hw_flush_left_ms() < HW_FLUSH_MIN_MS
+                  : (now - last_attempt) < c.interval_s)
         {
             continue;
         }
@@ -545,7 +580,7 @@ static void poster_task(void *arg)
         hw_reply_t reply = HW_REPLY_NONE;
         hw_fail_t fails[HW_URLS];
         uint8_t fail_n = 0;
-        bool ok = post_failover(&c, send_buf, send_len, gzipped, err,
+        bool ok = post_failover(&c, send_buf, send_len, gzipped, flush, err,
                                 okstatus, &rejected, &reply, fails, &fail_n);
 
         free(gz);
@@ -626,8 +661,23 @@ static void poster_task(void *arg)
         hw_stats_set(&st);
     }
 
+    if (flush)
+    {
+        hw_flush_answer(); /* stopped under a request */
+    }
+
     s_task = NULL;
     vTaskDelete(NULL);
+}
+
+esp_err_t hw_poster_flush(uint32_t timeout_ms)
+{
+    if (s_task == NULL || !s_run)
+    {
+        return ESP_ERR_INVALID_STATE; /* no poster: nothing to say */
+    }
+
+    return hw_flush_request(timeout_ms);
 }
 
 esp_err_t hw_poster_start(void)
@@ -637,6 +687,7 @@ esp_err_t hw_poster_start(void)
         return ESP_OK;
     }
 
+    hw_flush_init();
     s_run = true;
     s_task = xTaskCreateStatic(poster_task, "ha_webhook",
                                HW_STACK_BYTES, NULL, 4, s_stack, &s_tcb);

@@ -22,17 +22,20 @@
 
 /**
  * @file sleep_manager_nap.c
- * @brief The board and the OBD chip through the naps: the board's
- *        low-power state, and after every nap the check that the chip is
- *        still asleep, its re-sleep and the two fault codes
- *        (sleep_manager_chip.c has the verdicts). Moved out of
- *        sleep_manager.c on 2026-11-12 (the 700-line rule) with the fault
- *        codes.
+ * @brief The entry sequence, the board and the OBD chip through the naps:
+ *        the ordered way down, the board's low-power state, and after
+ *        every nap the check that the chip is still asleep, its re-sleep
+ *        and the two fault codes (sleep_manager_chip.c has the verdicts).
+ *        Moved out of sleep_manager.c on 2026-11-12 (the 700-line rule)
+ *        with the fault codes; the entry sequence, the nap and the USB
+ *        rail's release followed on 2026-12-01, when a client's requests
+ *        came into the state task.
  */
 #include <stdio.h>
 
 #include "driver/gpio.h"
 #include "esp_log.h"
+#include "esp_sleep.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 
@@ -43,6 +46,73 @@
 #include "sleep_manager_private.h"
 
 static const char *TAG = "sleep_manager";
+
+static sleep_manager_prepare_cb_t s_prepare_cb;
+
+esp_err_t sleep_manager_set_prepare_cb(sleep_manager_prepare_cb_t cb)
+{
+    s_prepare_cb = cb;
+    return ESP_OK;
+}
+
+/* The sleep entry latches the USB rail's enable low with a pad hold
+ * (sleep_manager_board_down), a wake is a reboot, and a hold outlives a reset.
+ * The OBD sleep pin's hold is released at chip bring-up (obd_pin_wake());
+ * this one never was: after the first wake the rail stayed off until the
+ * next power cycle, every USB device on the connector unpowered, `usb vbus
+ * 1` moving nothing and /api/usb still saying vbus on (bench 2026-10-05:
+ * 89 mA awake after a wake against 165 mA after a power cycle; the switch
+ * worth 76 mA after a power cycle and 0 after a wake). Give the pin back
+ * before anyone drives it: released, the board's pull-up has the rail on,
+ * as after a power-on, and usb_host_manager owns it from there. */
+void sm_usb_rail_release(void)
+{
+    gpio_sleep_set_pull_mode(SM_USB_PWR_GPIO, GPIO_FLOATING);
+    gpio_hold_dis(SM_USB_PWR_GPIO);
+    gpio_reset_pin(SM_USB_PWR_GPIO);
+}
+
+void sm_entry_sequence(float volts, const char *cause, uint32_t wake_after_s)
+{
+    /* a firmware update still running, the OBD chip's or the device's own
+       image: waited for, bounded (sleep_manager_update.c) */
+    sm_update_wait();
+
+    ESP_LOGW(TAG, "entering sleep (%.2f V)", volts);
+    /* rules get one shot BEFORE teardown */
+    sm_events_entering(volts, cause, wake_after_s);
+    vTaskDelay(pdMS_TO_TICKS(500)); /* let the dispatcher drain */
+
+    dev_status_manager_clear(DEV_STATUS_BIT_AWAKE);
+    dev_status_manager_set(DEV_STATUS_BIT_SLEEP);
+
+    if (dev_status_manager_get() & DEV_STATUS_BIT_AUTOPID_ENABLED)
+    {
+        (void)dev_status_manager_wait_all(DEV_STATUS_BIT_AUTOPID_IDLE,
+                                          pdMS_TO_TICKS(
+                                              SM_AUTOPID_IDLE_MS));
+    }
+
+    if (s_prepare_cb != NULL)
+    {
+        s_prepare_cb(); /* main's ordered component stops */
+    }
+
+    sleep_manager_board_down();
+
+    ESP_LOGI(TAG, "components down; napping (wake >= %.2f V)",
+             sleep_settings_config()->wake_v);
+    vTaskDelay(pdMS_TO_TICKS(1000));
+}
+
+/* one 2 s light-sleep nap + OBD-still-asleep verification */
+void sm_nap(uint32_t *naps, uint32_t *resleeps)
+{
+    esp_sleep_enable_timer_wakeup(SM_NAP_US);
+    esp_light_sleep_start();
+    (*naps)++;
+    sm_nap_verify_chip(*naps, resleeps);
+}
 
 void sleep_manager_board_down(void)
 {

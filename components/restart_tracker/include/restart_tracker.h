@@ -81,6 +81,10 @@ typedef enum
        after three quick crashes of the new image (fw_update_boot_check,
        2026-10-18). Appended: fw_update_record.h keys on the value 12. */
     RESTART_TRACKER_PLANNED_REASON_OTA_ROLLBACK,
+    /* sleep_manager's wake at the time a client gave with its sleep request
+       (`POST /api/sleep/now` with `wake_after_s`, 2026-12-01). Appended, as
+       above: the value is 13. */
+    RESTART_TRACKER_PLANNED_REASON_TIMER_WAKE,
 } restart_tracker_planned_reason_t;
 
 typedef enum

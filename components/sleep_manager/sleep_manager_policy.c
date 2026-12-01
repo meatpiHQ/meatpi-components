@@ -29,7 +29,9 @@
  *        resolver and the v2 -> v3 wake_mv migration value, and the
  *        critical battery floor tracker (2026-10-01). The countdown the
  *        surfaces report (2026-10-06): which of the two puts the device
- *        to sleep first, and when.
+ *        to sleep first, and when. A client's requests (2026-12-01): the
+ *        keep-awake lease over the sleep delay, a sleep asked for, its
+ *        wake time, and the wake by voltage that has to be armed first.
  */
 #include "sleep_manager_private.h"
 
@@ -113,6 +115,14 @@ static uint32_t ms_left(uint32_t deadline, uint32_t now)
     return (left > 0) ? (uint32_t)left : 0;
 }
 
+/* the ladder's entry: its own deadline, or the end of a keep-awake lease
+ * that runs past it */
+static uint32_t ladder_deadline(const sm_policy_t *p)
+{
+    return (p->keep && (int32_t)(p->t_keep - p->t_low) > 0) ? p->t_keep
+                                                            : p->t_low;
+}
+
 sleep_manager_pending_t sm_pending_eval(const sm_policy_t *p, bool ladder_on,
                                         const sm_critical_t *c,
                                         uint32_t now_ms,
@@ -129,12 +139,12 @@ sleep_manager_pending_t sm_pending_eval(const sm_policy_t *p, bool ladder_on,
     if (ladder_on && p->state == SLEEP_MANAGER_LOW_VOLTAGE)
     {
         cause = SLEEP_MANAGER_PENDING_DELAY;
-        *deadline_ms = p->t_low;
+        *deadline_ms = ladder_deadline(p);
     }
 
     if (c->armed && (cause == SLEEP_MANAGER_PENDING_NONE ||
                      ms_left(c->t_trip, now_ms) <=
-                         ms_left(p->t_low, now_ms)))
+                         ms_left(ladder_deadline(p), now_ms)))
     {
         cause = SLEEP_MANAGER_PENDING_CRITICAL;
         *deadline_ms = c->t_trip;
@@ -260,6 +270,104 @@ void sm_policy_init(sm_policy_t *p)
     p->t_low = 0;
     p->t_stable = 0;
     p->t_periodic = 0;
+    p->keep = false;
+    p->t_keep = 0;
+    p->timed = false;
+    p->t_wake = 0;
+    p->volt_armed = true; /* every sleep but a requested one wakes by voltage */
+}
+
+/* ---- a client's requests (2026-12-01) ------------------------------------- */
+
+/* clearly under the wake voltage: what arms the wake by voltage */
+static bool under_wake(const sm_cfg_t *cfg, float volts)
+{
+    return volts < cfg->wake_v - SM_WAKE_DELTA_V;
+}
+
+void sm_keep_set(sm_policy_t *p, uint32_t now_ms, uint32_t keep_ms)
+{
+    p->keep = true;
+    p->t_keep = now_ms + keep_ms;
+}
+
+void sm_keep_end(sm_policy_t *p)
+{
+    p->keep = false;
+}
+
+uint32_t sm_keep_left_ms(const sm_policy_t *p, uint32_t now_ms)
+{
+    return p->keep ? ms_left(p->t_keep, now_ms) : 0;
+}
+
+bool sm_keep_expired(sm_policy_t *p, uint32_t now_ms)
+{
+    if (!p->keep || !reached(p->t_keep, now_ms))
+    {
+        return false;
+    }
+
+    p->keep = false;
+    return true;
+}
+
+sm_req_verdict_t sm_request_check(const sm_policy_t *p, const sm_cfg_t *cfg,
+                                  float volts, bool timed)
+{
+    if (p->state == SLEEP_MANAGER_SLEEPING ||
+        p->state == SLEEP_MANAGER_WAKE_PENDING)
+    {
+        return SM_REQ_ASLEEP;
+    }
+
+    if (!timed && !under_wake(cfg, volts))
+    {
+        return SM_REQ_NEEDS_WAKE_TIME;
+    }
+
+    return SM_REQ_OK;
+}
+
+void sm_request_enter(sm_policy_t *p, const sm_cfg_t *cfg, float volts,
+                      uint32_t now_ms, uint32_t wake_after_ms)
+{
+    p->state = SLEEP_MANAGER_SLEEPING;
+    p->t_periodic = now_ms + cfg->interval_ms;
+    p->timed = wake_after_ms != 0;
+    p->t_wake = now_ms + wake_after_ms;
+    p->volt_armed = under_wake(cfg, volts);
+    p->keep = false; /* asked to sleep: a lease is over */
+}
+
+void sm_by_copy(char *dst, size_t len, const char *src)
+{
+    size_t n = 0;
+
+    if (len == 0)
+    {
+        return;
+    }
+
+    for (; src != NULL && *src != '\0' && n + 1 < len; src++)
+    {
+        char ch = *src;
+        bool keep = (ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z') ||
+                    (ch >= '0' && ch <= '9') || ch == '_' || ch == '.' ||
+                    ch == '-' || (ch == ' ' && n > 0);
+
+        if (keep)
+        {
+            dst[n++] = ch;
+        }
+    }
+
+    while (n > 0 && dst[n - 1] == ' ')
+    {
+        n--; /* no trailing space */
+    }
+
+    dst[n] = '\0';
 }
 
 sm_action_t sm_policy_eval(sm_policy_t *p, const sm_cfg_t *cfg,
@@ -281,20 +389,31 @@ sm_action_t sm_policy_eval(sm_policy_t *p, const sm_cfg_t *cfg,
             {
                 p->state = SLEEP_MANAGER_NORMAL;
             }
-            else if (reached(p->t_low, now_ms))
+            else if (reached(ladder_deadline(p), now_ms))
             {
                 p->state = SLEEP_MANAGER_SLEEPING;
                 p->t_periodic = now_ms + cfg->interval_ms;
+                p->keep = false; /* a lease ends with the entry */
                 return SM_ACT_ENTER_SLEEP;
             }
 
             break;
 
         case SLEEP_MANAGER_SLEEPING:
-            if (volts >= cfg->wake_v)
+            if (!p->volt_armed && under_wake(cfg, volts))
+            {
+                p->volt_armed = true; /* it dropped: the next rise wakes */
+            }
+
+            if (p->volt_armed && volts >= cfg->wake_v)
             {
                 p->state = SLEEP_MANAGER_WAKE_PENDING;
                 p->t_stable = now_ms + cfg->wake_hold_ms;
+            }
+            else if (p->timed && volts > SM_CRITICAL_V &&
+                     reached(p->t_wake, now_ms))
+            {
+                return SM_ACT_TIMED_WAKE;
             }
             else if (cfg->periodic && volts > SM_CRITICAL_V &&
                      reached(p->t_periodic, now_ms))

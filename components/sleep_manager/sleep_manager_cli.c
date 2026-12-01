@@ -25,7 +25,9 @@
  * @brief The `sleep` CLI command (§6b). `sleep test <secs>` forces a
  *        full sleep entry with a timed wake: the bench smoke. `sleep hold
  *        <min>` is the web UI's "keep awake" button from the console
- *        (Ali, 2026-10-06).
+ *        (Ali, 2026-10-06). `sleep keep <secs>|off` and `sleep now
+ *        [secs]` are a client's requests (2026-12-01): the keep-awake
+ *        lease, and a sleep with or without a wake time.
  */
 #include <stdlib.h>
 #include <string.h>
@@ -82,6 +84,43 @@ static int cmd_sleep(int argc, char **argv)
         }
     }
 
+    /* a client's requests from the console (2026-12-01) */
+    if (argc >= 2 && strcmp(argv[1], "now") == 0)
+    {
+        esp_err_t err = sleep_manager_request_sleep(
+            (argc >= 3) ? (uint32_t)atoi(argv[2]) : 0, "console");
+
+        if (err != ESP_OK)
+        {
+            cmdline_printf("sleep refused (%s): %s\n", esp_err_to_name(err),
+                           (err == ESP_ERR_NOT_ALLOWED)
+                               ? "the battery is not under the wake voltage, "
+                                 "give a wake time: sleep now <secs>"
+                               : (err == ESP_ERR_NOT_FINISHED)
+                                     ? "firmware is being written"
+                                     : "a wake time is 10..604800 s");
+            return 1;
+        }
+
+        cmdline_printf("going to sleep in a few seconds\n");
+        return 0;
+    }
+
+    if (argc >= 3 && strcmp(argv[1], "keep") == 0)
+    {
+        esp_err_t err = (strcmp(argv[2], "off") == 0)
+                            ? sleep_manager_keep_awake_end()
+                            : sleep_manager_keep_awake((uint32_t)atoi(argv[2]),
+                                                       "console");
+
+        if (err != ESP_OK)
+        {
+            cmdline_printf("keep refused (%s): 1..86400 s, or off\n",
+                           esp_err_to_name(err));
+            return 1;
+        }
+    }
+
     sleep_manager_status_t st;
 
     (void)sleep_manager_status(&st);
@@ -101,6 +140,22 @@ static int cmd_sleep(int argc, char **argv)
     {
         cmdline_printf("  sleeps in %lu s (sleep delay: under %.2f V)\n",
                        (unsigned long)st.sleep_in_s, st.sleep_v);
+    }
+    else if (st.pending == SLEEP_MANAGER_PENDING_REQUEST)
+    {
+        cmdline_printf("  sleeps in %lu s (asked for by %s, wake after "
+                       "%lu s)\n", (unsigned long)st.sleep_in_s,
+                       (st.request_by[0] != '\0') ? st.request_by : "a client",
+                       (unsigned long)st.wake_after_s);
+    }
+
+    if (st.keep_awake_s > 0)
+    {
+        cmdline_printf("  kept awake by %s: %lu s left (the critical floor "
+                       "still applies)\n",
+                       (st.keep_awake_by[0] != '\0') ? st.keep_awake_by
+                                                     : "a client",
+                       (unsigned long)st.keep_awake_s);
     }
 
     if (st.hold_s > 0)
@@ -135,8 +190,10 @@ esp_err_t sleep_manager_register_cli(void)
     {
         .command = "sleep",
         .help = "Sleep status; `sleep hold <min>` keeps the device awake "
-                "(1..30, three per boot); `sleep test <secs>` forces a "
-                "timed test sleep",
+                "(1..30, three per boot); `sleep keep <secs>|off` keeps it "
+                "awake as an app would (1..86400); `sleep now [secs]` puts "
+                "it to sleep, with a wake time (10..604800); `sleep test "
+                "<secs>` forces a timed test sleep",
         .func = cmd_sleep,
     };
 

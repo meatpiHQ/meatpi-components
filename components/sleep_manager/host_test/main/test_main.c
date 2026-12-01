@@ -10,8 +10,9 @@
  *        the device first, the sleep delay or the floor, and in how
  *        many seconds, through the one word a status read unpacks; and
  *        the hold (same day): ten more minutes on request, on both
- *        deadlines. The OBD chip through the naps is test_chip_watch.c.
- *        Expected output: 32 Tests 0 Failures 0 Ignored.
+ *        deadlines. The OBD chip through the naps is test_chip_watch.c,
+ *        a client's requests (2026-12-01) are test_requests.c.
+ *        Expected output: 49 Tests 0 Failures 0 Ignored.
  */
 #include "unity.h"
 
@@ -24,6 +25,7 @@ static sm_cfg_t s_cfg;
 static sm_policy_t s_p;
 
 void sm_flash_hold_tests(void);
+void sm_request_tests(void); /* test_requests.c: keep awake, sleep on request */
 
 void setUp(void)
 {
@@ -693,5 +695,6 @@ void app_main(void)
     RUN_TEST(test_activity_clock_wrap_safe);
     sm_chip_watch_tests(); /* test_chip_watch.c */
     sm_flash_hold_tests(); /* test_flash_hold.c */
+    sm_request_tests();    /* test_requests.c: a client's requests */
     UNITY_END();
 }

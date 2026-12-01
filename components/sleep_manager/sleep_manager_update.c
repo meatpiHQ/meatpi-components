@@ -90,6 +90,48 @@ const char *sm_update_name(const char *why)
                                      : "OBD chip firmware update";
 }
 
+/* A firmware update (Ali, 2026-11-08: no sleep while the OBD chip is
+ * updated; 2026-11-21: nor while the device's own image is). The entry
+ * sequence already waits for a running one; this keeps a running countdown
+ * away from it in the first place: pushed out a minute at a time, under the
+ * activity hold's cap, while it runs (the chip's: written and brought up
+ * again; the image's: received, until the restart into it). Moved here from
+ * sleep_manager.c on 2026-12-01 (the 700-line rule). */
+const char *sm_update_hold(sm_policy_t *p, bool ladder_on, sm_critical_t *c,
+                           sm_activity_t *a, uint32_t now_ms)
+{
+    static bool s_logged; /* one I line an update */
+    const char *why = sm_update_busy();
+
+    if (why == NULL)
+    {
+        s_logged = false;
+        return NULL;
+    }
+
+    if (!sm_activity_apply(p, ladder_on, c, a, now_ms, SM_ACTIVITY_HOLD_MS,
+                           SM_ACTIVITY_CAP_MS))
+    {
+        return NULL; /* nothing counts: nothing to hold */
+    }
+
+    if (why == SM_WHY_ECU_FLASH)
+    {
+        /* past the cap too, for the ladder only (sm_ladder_push) */
+        sm_ladder_push(p, ladder_on, now_ms + SM_ACTIVITY_HOLD_MS);
+    }
+
+    if (!s_logged)
+    {
+        ESP_LOGI(TAG, "%s while a countdown runs: held awake %u s at a time, "
+                 "%u min at most", sm_update_name(why),
+                 SM_ACTIVITY_HOLD_MS / 1000u, SM_ACTIVITY_CAP_MS / 60000u);
+        s_logged = true;
+    }
+
+    return why;
+}
+
 void sm_update_wait(void)
 {
     const char *why = sm_update_busy();

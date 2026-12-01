@@ -277,6 +277,26 @@ green afterwards). What changed, and what to keep doing:
   0:58, Let it sleep, the next deadline asked again, the third press and
   the cap, a hidden tab not asked and asked once visible; the mock's
   `/api/sleep/hold` counts `__mockState.holds`).
+- **A client's requests on the bar (Ali, 2026-12-01: Home Assistant and
+  apps keep WiCAN awake or put it to sleep; sleep_manager's README, "A
+  client's requests").** The page has no button for them: it says what an
+  app or Home Assistant did, so a device that stays awake under the sleep
+  voltage, or goes quiet on a healthy battery, explains itself. A
+  keep-awake lease (`keep_awake_s`, `keep_awake_by` on `/api/sleep`) holds
+  the sleep delay, so the bar counts to the lease's end (`fmtMS` prints
+  hours from 60 min up: `1:29:58`) and reads "Kept awake by Home
+  Assistant." ahead of the reason ("by an app" when the client gave no
+  name); Power Saving shows the lease as a chip beside the state and the
+  voltage, and has one note on what an app may ask. A sleep that was asked
+  for is `pending: "request"`, seconds away: the bar reads "Asked for by
+  ... It wakes after 30 minutes or above 13.2 V." (`sleepWakeText()`,
+  `fmtSpan` in days, hours, minutes or seconds), without the Keep awake
+  button and without the question (a hold does not stop it), and the
+  offline pill then says "WiCAN went to sleep (asked for by ...)". Such a
+  sleep comes with no countdown before it, so `ping()` also reads
+  `/api/sleep` while the status bit `sleep` is set (the entry under way).
+  "Last wake-up" on the Status page names the new restart reason
+  `timer_wake`. Probe: `probe_sleep_soon.mjs`, ten more checks (51).
 - **Terminal readiness.** A fresh device ships with the `ws_cli`
   channel disabled and no `cli ⇄ ws_cli` bridge, so the WiCAN console
   terminal's Connect was refused silently for every new user. The page

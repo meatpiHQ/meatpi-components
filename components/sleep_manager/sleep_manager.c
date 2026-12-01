@@ -22,19 +22,16 @@
 
 /**
  * @file sleep_manager.c
- * @brief Lifecycle and the state task: policy at 1 Hz, entry sequence,
- *        the light-sleep nap loop, the boot-loop guard, and
- *        wake-by-reboot (see include/sleep_manager.h for the model).
- *        Settings live in sleep_manager_settings.c (standard §4.1); the
+ * @brief Lifecycle and the state task: policy at 1 Hz, the light-sleep
+ *        nap loop, the boot-loop guard, and wake-by-reboot (see
+ *        include/sleep_manager.h for the model). Settings live in
+ *        sleep_manager_settings.c (standard §4.1); the entry sequence, the
  *        board's low-power state and the OBD-asleep verification after
- *        every nap in sleep_manager_nap.c.
+ *        every nap in sleep_manager_nap.c; a client's requests (keep
+ *        awake, sleep now, a wake time) in sleep_manager_request.c.
  */
-#include <string.h>
-
-#include "driver/gpio.h"
 #include "esp_attr.h"
 #include "esp_log.h"
-#include "esp_sleep.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
@@ -51,7 +48,6 @@ static const char *TAG = "sleep_manager";
 
 static sm_policy_t s_policy;
 static sm_critical_t s_crit;  /* the critical battery floor tracker */
-static sleep_manager_prepare_cb_t s_prepare_cb;
 static volatile bool s_run;
 static volatile uint32_t s_test_wake_s; /* !=0: forced bench sleep */
 static TaskHandle_t s_task;
@@ -89,7 +85,6 @@ const char SM_WHY_CHIP_UPDATE[] = "chip_update";
 const char SM_WHY_FW_UPDATE[] = "fw_update";
 const char SM_WHY_ECU_FLASH[] = "ecu_flash";
 static const char *s_activity_why = "";
-static bool        s_update_hold_logged;
 
 /* ---- sleep entry / nap loop ---------------------------------------------- */
 
@@ -115,46 +110,20 @@ static const char *state_name(sleep_manager_state_t st)
     }
 }
 
-static void enter_sleep_sequence(float volts)
+/* The entry sequence itself is sm_entry_sequence() (sleep_manager_nap.c).
+ * @p cause is what the status says from here on (`entering`: the last push
+ * to Home Assistant reads it, 2026-12-01) and what `sleep.entering` carries. */
+static void enter_sleep_sequence(float volts, const char *cause)
 {
-    /* a firmware update still running, the OBD chip's or the device's own
-       image: waited for, bounded (sleep_manager_update.c) */
-    sm_update_wait();
-
-    ESP_LOGW(TAG, "entering sleep (%.2f V)", volts);
-    sm_events_entering(volts); /* rules get one shot BEFORE teardown */
-    vTaskDelay(pdMS_TO_TICKS(500)); /* let the dispatcher drain */
-
-    dev_status_manager_clear(DEV_STATUS_BIT_AWAKE);
-    dev_status_manager_set(DEV_STATUS_BIT_SLEEP);
-
-    if (dev_status_manager_get() & DEV_STATUS_BIT_AUTOPID_ENABLED)
-    {
-        (void)dev_status_manager_wait_all(DEV_STATUS_BIT_AUTOPID_IDLE,
-                                          pdMS_TO_TICKS(
-                                              SM_AUTOPID_IDLE_MS));
-    }
-
-    if (s_prepare_cb != NULL)
-    {
-        s_prepare_cb(); /* main's ordered component stops */
-    }
-
-    sleep_manager_board_down();
-
-    ESP_LOGI(TAG, "components down; napping (wake >= %.2f V)",
-             sleep_settings_config()->wake_v);
-    vTaskDelay(pdMS_TO_TICKS(1000));
+    s_status.entering = cause;
+    sm_entry_sequence(volts, cause, sm_request_wake_after_s());
 }
 
-/* one 2 s light-sleep nap + OBD-still-asleep verification (the check, the
- * re-sleep and its fault codes: sleep_manager_nap.c) */
+/* one 2 s light-sleep nap + OBD-still-asleep verification (the nap, the
+ * check, the re-sleep and its fault codes: sleep_manager_nap.c) */
 static void nap_and_verify(void)
 {
-    esp_sleep_enable_timer_wakeup(SM_NAP_US);
-    esp_light_sleep_start();
-    s_status.naps++;
-    sm_nap_verify_chip(s_status.naps, &s_status.chip_resleeps);
+    sm_nap(&s_status.naps, &s_status.chip_resleeps);
 }
 
 /* The planned reason is what the next boot reports (restart history, the web
@@ -189,6 +158,12 @@ static void publish_pending(uint32_t now)
     sleep_manager_pending_t cause =
         sm_pending_eval(&s_policy, s_run, &s_crit, now, &deadline);
 
+    /* a sleep that was asked for comes first: it is seconds away */
+    if (sm_request_pending(&deadline))
+    {
+        cause = SLEEP_MANAGER_PENDING_REQUEST;
+    }
+
     s_pending = sm_pending_pack(cause, deadline);
 
     if (s_hold_active && (cause == SLEEP_MANAGER_PENDING_NONE ||
@@ -204,37 +179,6 @@ static void publish_pending(uint32_t now)
 }
 
 /* ---- state task -------------------------------------------------------------- */
-
-/* A firmware update (Ali, 2026-11-08: no sleep while the OBD chip is
- * updated; 2026-11-21: nor while the device's own image is). The entry
- * sequence already waits for a running one; this keeps a running countdown
- * away from it in the first place: pushed out a minute at a time, under the
- * activity hold's cap, while it runs (the chip's: written and brought up
- * again; the image's: received, until the restart into it). Under s_lock. */
-static void hold_for_update(uint32_t now, const char *why)
-{
-    if (!sm_activity_apply(&s_policy, s_run, &s_crit, &s_activity, now,
-                           SM_ACTIVITY_HOLD_MS, SM_ACTIVITY_CAP_MS))
-    {
-        return; /* nothing counts: nothing to hold */
-    }
-
-    if (why == SM_WHY_ECU_FLASH)
-    {
-        /* past the cap too, for the ladder only (sm_ladder_push) */
-        sm_ladder_push(&s_policy, s_run, now + SM_ACTIVITY_HOLD_MS);
-    }
-
-    s_activity_why = why;
-
-    if (!s_update_hold_logged)
-    {
-        ESP_LOGI(TAG, "%s while a countdown runs: held awake %u s at a time, "
-                 "%u min at most", sm_update_name(why),
-                 SM_ACTIVITY_HOLD_MS / 1000u, SM_ACTIVITY_CAP_MS / 60000u);
-        s_update_hold_logged = true;
-    }
-}
 
 static void state_task(void *arg)
 {
@@ -291,7 +235,7 @@ static void state_task(void *arg)
         {
             uint32_t naps = (s_test_wake_s * 1000u) / (SM_NAP_US / 1000u);
 
-            enter_sleep_sequence(have_v ? volts : 0.0f);
+            enter_sleep_sequence(have_v ? volts : 0.0f, "test");
             s_status.state = SLEEP_MANAGER_SLEEPING;
 
             for (uint32_t i = 0; i < naps; i++)
@@ -317,10 +261,11 @@ static void state_task(void *arg)
             xSemaphoreTake(s_lock, portMAX_DELAY);
             s_policy.state = SLEEP_MANAGER_SLEEPING;
             s_policy.t_periodic = now + cfg->interval_ms;
+            sm_keep_end(&s_policy); /* a lease ends with any entry */
             s_hold_active = false;
             s_activity.active = false;
             xSemaphoreGive(s_lock);
-            enter_sleep_sequence(volts);
+            enter_sleep_sequence(volts, "guard");
             s_run = true; /* wake machinery runs even if sleep disabled */
         }
 
@@ -334,31 +279,44 @@ static void state_task(void *arg)
          * after the trip. */
         xSemaphoreTake(s_lock, portMAX_DELAY);
 
-        bool floor_trip = have_v && !in_sleep_states &&
+        /* A sleep a client asked for (2026-12-01), due once its grace is
+         * over: the policy enters it (sleep_manager_request.c), whatever
+         * the `enabled` setting says. The last known voltage serves when
+         * this pass has none. */
+        bool req_trip = !in_sleep_states &&
+                        sm_request_due(&s_policy, cfg,
+                                       have_v ? volts : s_status.voltage, now);
+        bool floor_trip = !req_trip && have_v && !in_sleep_states &&
                           sm_critical_eval(&s_crit, volts, now);
         sm_action_t act = SM_ACT_NONE;
 
-        if (floor_trip)
+        if (floor_trip || req_trip)
         {
             /* due: a status read during the entry sequence says 0 s */
-            s_pending = sm_pending_pack(SLEEP_MANAGER_PENDING_CRITICAL, now);
+            s_pending = sm_pending_pack(req_trip ? SLEEP_MANAGER_PENDING_REQUEST
+                                                 : SLEEP_MANAGER_PENDING_CRITICAL,
+                                        now);
             s_hold_active = false;
             s_activity.active = false;
+        }
+
+        if (floor_trip)
+        {
             s_policy.state = SLEEP_MANAGER_SLEEPING;
             s_policy.t_periodic = now + cfg->interval_ms;
+            sm_keep_end(&s_policy); /* a lease ends with any entry */
         }
-        else
+        else if (!req_trip)
         {
-            /* an update's hold, read once a lap (2026-11-08, 2026-11-21) */
-            const char *update = sm_update_busy();
+            sm_request_tick(&s_policy, now); /* a lease that ran out */
+
+            /* an update's hold, read once a lap (sleep_manager_update.c) */
+            const char *update = sm_update_hold(&s_policy, s_run, &s_crit,
+                                                &s_activity, now);
 
             if (update != NULL)
             {
-                hold_for_update(now, update);
-            }
-            else
-            {
-                s_update_hold_logged = false;
+                s_activity_why = update;
             }
 
             /* here too: with sleep disabled the floor is the only countdown */
@@ -378,9 +336,18 @@ static void state_task(void *arg)
             ESP_LOGW(TAG, "critical battery: %.2f V under %.2f V for %u s; "
                      "sleeping regardless of the setting", volts,
                      SM_CRITICAL_V, SM_CRITICAL_DELAY_MS / 1000u);
-            enter_sleep_sequence(volts);
+            enter_sleep_sequence(volts, "critical");
             s_status.state = SLEEP_MANAGER_SLEEPING;
             sm_events_state(state_name(s_policy.state), volts);
+            s_run = true; /* wake machinery runs even if sleep disabled */
+            continue;
+        }
+
+        if (req_trip)
+        {
+            enter_sleep_sequence(have_v ? volts : s_status.voltage, "request");
+            s_status.state = SLEEP_MANAGER_SLEEPING;
+            sm_events_state(state_name(s_policy.state), s_status.voltage);
             s_run = true; /* wake machinery runs even if sleep disabled */
             continue;
         }
@@ -413,7 +380,12 @@ static void state_task(void *arg)
         switch (act)
         {
             case SM_ACT_ENTER_SLEEP:
-                enter_sleep_sequence(volts);
+                enter_sleep_sequence(volts, "delay");
+                break;
+
+            case SM_ACT_TIMED_WAKE:
+                wake_reboot("the wake time of the request",
+                            RESTART_TRACKER_PLANNED_REASON_TIMER_WAKE);
                 break;
 
             case SM_ACT_WAKE_REBOOT:
@@ -443,29 +415,15 @@ static void state_task(void *arg)
 
 /* ---- lifecycle -------------------------------------------------------------- */
 
-/* The sleep entry latches the USB rail's enable low with a pad hold
- * (enter_sleep_sequence), a wake is a reboot, and a hold outlives a reset.
- * The OBD sleep pin's hold is released at chip bring-up (obd_pin_wake());
- * this one never was: after the first wake the rail stayed off until the
- * next power cycle, every USB device on the connector unpowered, `usb vbus
- * 1` moving nothing and /api/usb still saying vbus on (bench 2026-10-05:
- * 89 mA awake after a wake against 165 mA after a power cycle; the switch
- * worth 76 mA after a power cycle and 0 after a wake). Give the pin back
- * before anyone drives it: released, the board's pull-up has the rail on,
- * as after a power-on, and usb_host_manager owns it from there. */
-static void usb_rail_release(void)
-{
-    gpio_sleep_set_pull_mode(SM_USB_PWR_GPIO, GPIO_FLOATING);
-    gpio_hold_dis(SM_USB_PWR_GPIO);
-    gpio_reset_pin(SM_USB_PWR_GPIO);
-}
-
 esp_err_t sleep_manager_init(void)
 {
     static const log_descriptor_t LOG_DESC =
         { "sleep_manager", ESP_LOG_INFO };
 
-    usb_rail_release(); /* init runs before usb_host_manager starts */
+    /* the pad hold of the last sleep entry outlives the wake's reset
+       (sleep_manager_nap.c); init runs before usb_host_manager starts */
+    sm_usb_rail_release();
+    s_status.entering = "";
 
     if (s_lock == NULL)
     {
@@ -543,12 +501,23 @@ esp_err_t sleep_manager_status(sleep_manager_status_t *out)
     out->holds_left = SM_HOLD_MAX;
     out->activity_s = 0;
     out->activity_why = "";
+    out->keep_awake_s = 0;
+    out->keep_awake_by[0] = '\0';
+    out->wake_after_s = 0;
+    out->request_by[0] = '\0';
+
+    if (out->entering == NULL)
+    {
+        out->entering = ""; /* a read before init */
+    }
 
     if (s_lock != NULL && xSemaphoreTake(s_lock, pdMS_TO_TICKS(200)) == pdTRUE)
     {
         uint32_t now = sm_now_ms();
         int32_t left = (int32_t)(s_hold_until - now);
         int32_t act = (int32_t)(s_activity.until - now);
+
+        sm_request_status(out, &s_policy, now);
 
         out->hold_s = (s_hold_active && left > 0)
                           ? ((uint32_t)left + 999u) / 1000u : 0;
@@ -608,10 +577,23 @@ esp_err_t sleep_manager_activity(uint32_t seconds)
     return ESP_OK;
 }
 
-esp_err_t sleep_manager_set_prepare_cb(sleep_manager_prepare_cb_t cb)
+/* the lock and the policy, for a client's request (sleep_manager_request.c) */
+sm_policy_t *sm_task_claim(uint32_t *now_ms)
 {
-    s_prepare_cb = cb;
-    return ESP_OK;
+    if (s_task == NULL || s_lock == NULL)
+    {
+        return NULL;
+    }
+
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    *now_ms = sm_now_ms();
+    return &s_policy;
+}
+
+void sm_task_release(void)
+{
+    publish_pending(sm_now_ms());
+    xSemaphoreGive(s_lock);
 }
 
 esp_err_t sleep_manager_hold(uint32_t minutes)

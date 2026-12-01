@@ -51,6 +51,7 @@
 
 #include <stdbool.h>
 #include <stddef.h>
+#include <stdint.h>
 
 #include "esp_err.h"
 
@@ -66,6 +67,27 @@ esp_err_t ha_webhooks_start(void);
 
 /** Stop the poster task and park. */
 esp_err_t ha_webhooks_stop(void);
+
+/** The wait a caller gives ha_webhooks_flush() before it stops the radios:
+ *  longer than one push's own timeout (6 s), so a push that was already on
+ *  its way when the call came is over too. A Home Assistant that answers
+ *  takes tens of ms of it. */
+#define HA_WEBHOOKS_FLUSH_MS 7000u
+
+/** One push now, whatever the post interval says, waited for @p timeout_ms
+ *  at most (2026-12-01). The composition root calls it first in the sleep
+ *  entry, while the network is still up: the push's status says
+ *  `sleep_state: sleeping` with the cause and the wake time, so Home
+ *  Assistant hears that the device goes to sleep instead of reading it from
+ *  minutes of silence. The push gets what is left of the wait and ends by
+ *  itself inside it (a Home Assistant that answers late or not at all: the
+ *  device is away from home); without a network nothing is waited for.
+ *  ESP_OK when that push is over (delivered or not: the stats say),
+ *  ESP_ERR_TIMEOUT when a push still runs (the radios would go down under
+ *  it: give HA_WEBHOOKS_FLUSH_MS), ESP_ERR_INVALID_STATE with no webhook set
+ *  or the pushes switched off (nothing is waited for). Not from the poster's
+ *  own task. */
+esp_err_t ha_webhooks_flush(uint32_t timeout_ms);
 
 /** Register the `/api/webhook` routes (HTTP compositions only, §9.1). */
 esp_err_t ha_webhooks_register_http(void);

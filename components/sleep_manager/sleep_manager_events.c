@@ -22,9 +22,10 @@
 
 /**
  * @file sleep_manager_events.c
- * @brief event_manager glue: `sleep.entering {volts}` (published
- *        BEFORE teardown so rules get a final MQTT/HTTP shot) and
- *        `sleep.state {state, volts}` transitions.
+ * @brief event_manager glue: `sleep.entering {volts, cause, wake_after_s}`
+ *        (published BEFORE teardown so rules get a final MQTT/HTTP shot;
+ *        the last two keys since 2026-12-01) and `sleep.state {state,
+ *        volts}` transitions.
  */
 #include <stdio.h>
 
@@ -37,14 +38,19 @@ void sm_events_register(void)
     static const em_key_decl_t ENTER_KEYS[] =
     {
         { "volts", EM_VAL_F64 },
+        /* 2026-12-01: why (delay / critical / request / guard / test), and
+           the wake time of a sleep a client asked for (0: none) */
+        { "cause", EM_VAL_STR },
+        { "wake_after_s", EM_VAL_I64 },
     };
     static const em_source_decl_t ENTERING =
     {
         .source = "sleep", .name = "entering",
         .description = "the device is about to power down into light "
                        "sleep; last chance for rules to publish (fired "
-                       "BEFORE radios stop)",
-        .keys = ENTER_KEYS, .n_keys = 1,
+                       "BEFORE radios stop). cause: delay, critical, "
+                       "request, guard or test",
+        .keys = ENTER_KEYS, .n_keys = 3,
     };
     static const em_key_decl_t STATE_KEYS[] =
     {
@@ -63,14 +69,16 @@ void sm_events_register(void)
     (void)event_manager_declare_source(&STATE);
 }
 
-void sm_events_entering(float volts)
+void sm_events_entering(float volts, const char *cause, uint32_t wake_after_s)
 {
     em_event_t ev = { 0 };
 
     snprintf(ev.source, sizeof(ev.source), "sleep");
     snprintf(ev.name, sizeof(ev.name), "entering");
     ev.kv[0] = em_kv_f64("volts", (double)volts);
-    ev.n = 1;
+    ev.kv[1] = em_kv_str("cause", cause);
+    ev.kv[2] = em_kv_i64("wake_after_s", (int64_t)wake_after_s);
+    ev.n = 3;
     (void)event_manager_publish(&ev);
 }
 

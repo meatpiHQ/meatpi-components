@@ -27,6 +27,10 @@
  *        `sleep_in_s` since 2026-10-06: which rule sleeps the device
  *        first, the sleep delay or the critical floor, and when), and
  *        POST /api/sleep/hold, the "keep awake" button (same day).
+ *        A client's requests (Ali, 2026-12-01: Home Assistant, apps):
+ *        POST and DELETE /api/sleep/keep_awake (a lease over the sleep
+ *        delay) and POST /api/sleep/now (sleep, with a wake time or
+ *        without).
  */
 #include <stdio.h>
 
@@ -57,6 +61,7 @@ static const char *pending_str(sleep_manager_pending_t p)
     {
         case SLEEP_MANAGER_PENDING_DELAY:    return "delay";
         case SLEEP_MANAGER_PENDING_CRITICAL: return "critical";
+        case SLEEP_MANAGER_PENDING_REQUEST:  return "request";
         default:                             return "none";
     }
 }
@@ -72,7 +77,9 @@ static int status_json(char *body, size_t len)
                     "\"pending\":\"%s\",\"sleep_in_s\":%lu,"
                     "\"critical_v\":%.2f,\"critical_s\":%lu,"
                     "\"hold_s\":%lu,\"holds_left\":%u,\"holds_max\":%u,"
-                    "\"activity_s\":%lu,\"activity_why\":\"%s\"}",
+                    "\"activity_s\":%lu,\"activity_why\":\"%s\","
+                    "\"keep_awake_s\":%lu,\"keep_awake_by\":\"%s\","
+                    "\"wake_after_s\":%lu,\"request_by\":\"%s\"}",
                     st.enabled ? "true" : "false", state_str(st.state),
                     st.voltage, st.sleep_v, st.wake_v,
                     (unsigned long)st.naps,
@@ -80,12 +87,14 @@ static int status_json(char *body, size_t len)
                     st.critical_v, (unsigned long)st.critical_s,
                     (unsigned long)st.hold_s, (unsigned)st.holds_left,
                     (unsigned)st.holds_max, (unsigned long)st.activity_s,
-                    st.activity_why != NULL ? st.activity_why : "");
+                    st.activity_why != NULL ? st.activity_why : "",
+                    (unsigned long)st.keep_awake_s, st.keep_awake_by,
+                    (unsigned long)st.wake_after_s, st.request_by);
 }
 
 static esp_err_t sleep_handler(httpd_req_t *req)
 {
-    char body[384];
+    char body[640];
 
     status_json(body, sizeof(body));
     httpd_resp_set_type(req, "application/json");
@@ -157,6 +166,164 @@ static esp_err_t hold_handler(httpd_req_t *req)
     return sleep_handler(req);
 }
 
+/* A request's JSON body, when it has one. 0: no body, 1: parsed into @p out
+ * (the caller deletes it), -1: a body that is not a JSON object. */
+static int read_body(httpd_req_t *req, cJSON **out)
+{
+    char buf[160];
+    int len = httpd_req_recv(req, buf, (req->content_len < sizeof(buf) - 1)
+                                           ? req->content_len
+                                           : sizeof(buf) - 1);
+
+    *out = NULL;
+
+    if (len <= 0)
+    {
+        return 0;
+    }
+
+    buf[len] = '\0';
+    *out = cJSON_Parse(buf);
+
+    if (!cJSON_IsObject(*out))
+    {
+        cJSON_Delete(*out);
+        *out = NULL;
+        return -1;
+    }
+
+    return 1;
+}
+
+/* who asks: the body's "by" (sleep_manager keeps what is printable of it) */
+static void body_by(const cJSON *in, char *by, size_t len)
+{
+    const cJSON *item = cJSON_GetObjectItemCaseSensitive(in, "by");
+
+    snprintf(by, len, "%s", cJSON_IsString(item) ? item->valuestring : "");
+}
+
+/* POST /api/sleep/keep_awake {"seconds":1..86400,"by"?}: a client keeps the
+ * device awake (Ali, 2026-12-01). A lease: the sleep delay waits while it
+ * runs, the critical floor does not; a new call replaces it, so its owner
+ * renews it. Answers the status; 400 out of range, 409 while a sleep that
+ * was asked for is about to begin, or asleep. */
+static esp_err_t keep_handler(httpd_req_t *req)
+{
+    char by[SLEEP_MANAGER_BY_LEN * 2];
+    cJSON *in = NULL;
+
+    if (read_body(req, &in) != 1)
+    {
+        return send_error(req, "400 Bad Request", "need seconds 1..86400");
+    }
+
+    const cJSON *s = cJSON_GetObjectItemCaseSensitive(in, "seconds");
+    bool ok = cJSON_IsNumber(s) && s->valuedouble >= 1 &&
+              s->valuedouble <= 86400;
+    uint32_t seconds = ok ? (uint32_t)s->valuedouble : 0;
+
+    body_by(in, by, sizeof(by));
+    cJSON_Delete(in);
+
+    if (!ok)
+    {
+        return send_error(req, "400 Bad Request", "seconds must be 1..86400");
+    }
+
+    esp_err_t err = sleep_manager_keep_awake(seconds, by);
+
+    if (err == ESP_ERR_NOT_ALLOWED)
+    {
+        return send_error(req, "409 Conflict", "going to sleep");
+    }
+
+    if (err == ESP_ERR_INVALID_STATE)
+    {
+        return send_error(req, "409 Conflict", "asleep or not started");
+    }
+
+    if (err != ESP_OK)
+    {
+        return send_error(req, "400 Bad Request", "seconds must be 1..86400");
+    }
+
+    return sleep_handler(req);
+}
+
+/* DELETE /api/sleep/keep_awake: the lease ends now (200 with none too). */
+static esp_err_t keep_end_handler(httpd_req_t *req)
+{
+    if (sleep_manager_keep_awake_end() != ESP_OK)
+    {
+        return send_error(req, "409 Conflict", "asleep or not started");
+    }
+
+    return sleep_handler(req);
+}
+
+/* POST /api/sleep/now {"wake_after_s"?:10..604800,"by"?} (no body = no wake
+ * time): a client puts the device to sleep (Ali, 2026-12-01), whatever the
+ * `enabled` setting says. Answers the status (`pending` is `request`, the
+ * entry a few seconds away); 400 out of range, 409 with the reason
+ * otherwise: no wake time while the battery is not under the wake voltage
+ * (nothing would wake the device), firmware being written, asleep. */
+static esp_err_t now_handler(httpd_req_t *req)
+{
+    char by[SLEEP_MANAGER_BY_LEN * 2] = "";
+    cJSON *in = NULL;
+    uint32_t wake_after_s = 0;
+    int got = read_body(req, &in);
+
+    if (got < 0)
+    {
+        return send_error(req, "400 Bad Request", "the body is not JSON");
+    }
+
+    if (got == 1)
+    {
+        const cJSON *w = cJSON_GetObjectItemCaseSensitive(in, "wake_after_s");
+        bool bad = w != NULL && (!cJSON_IsNumber(w) || w->valuedouble < 0 ||
+                                 w->valuedouble > 604800);
+
+        wake_after_s = (w != NULL && !bad) ? (uint32_t)w->valuedouble : 0;
+        body_by(in, by, sizeof(by));
+        cJSON_Delete(in);
+
+        if (bad)
+        {
+            return send_error(req, "400 Bad Request",
+                              "wake_after_s must be 0 or 10..604800");
+        }
+    }
+
+    esp_err_t err = sleep_manager_request_sleep(wake_after_s, by);
+
+    if (err == ESP_ERR_INVALID_ARG)
+    {
+        return send_error(req, "400 Bad Request",
+                          "wake_after_s must be 0 or 10..604800");
+    }
+
+    if (err == ESP_ERR_NOT_ALLOWED)
+    {
+        return send_error(req, "409 Conflict", "the battery is not under the "
+                          "wake voltage: give wake_after_s");
+    }
+
+    if (err == ESP_ERR_NOT_FINISHED)
+    {
+        return send_error(req, "409 Conflict", "firmware is being written");
+    }
+
+    if (err != ESP_OK)
+    {
+        return send_error(req, "409 Conflict", "asleep or not started");
+    }
+
+    return sleep_handler(req);
+}
+
 esp_err_t sleep_manager_register_http(void)
 {
     static const httpd_uri_t URIS[] =
@@ -165,6 +332,12 @@ esp_err_t sleep_manager_register_http(void)
           .handler = sleep_handler },
         { .uri = "/api/sleep/hold", .method = HTTP_POST,
           .handler = hold_handler },
+        { .uri = "/api/sleep/keep_awake", .method = HTTP_POST,
+          .handler = keep_handler },
+        { .uri = "/api/sleep/keep_awake", .method = HTTP_DELETE,
+          .handler = keep_end_handler },
+        { .uri = "/api/sleep/now", .method = HTTP_POST,
+          .handler = now_handler },
     };
 
     esp_err_t err = http_server_manager_register_handlers(

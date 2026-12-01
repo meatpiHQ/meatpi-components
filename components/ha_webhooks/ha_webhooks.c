@@ -312,3 +312,34 @@ esp_err_t ha_webhooks_stop(void)
     hw_poster_stop();
     return ESP_OK;
 }
+
+esp_err_t ha_webhooks_flush(uint32_t timeout_ms)
+{
+    bool to_tell = false;
+
+    /* read in place: a copy of the config is a 688 byte frame, and the
+       caller is the sleep task at the sleep entry (a 4 KB internal stack) */
+    if (s_configured)
+    {
+        lock();
+        to_tell = s_cfg.enabled && s_cfg.url[0] != '\0';
+        unlock();
+    }
+
+    if (!to_tell)
+    {
+        return ESP_ERR_INVALID_STATE; /* no Home Assistant to tell */
+    }
+
+    esp_err_t err = hw_poster_flush(timeout_ms);
+
+    if (err == ESP_ERR_TIMEOUT)
+    {
+        /* a push that outlasted the wait (one on its way to two addresses
+           that do not answer, a slow TLS handshake): W, not E */
+        ESP_LOGW(TAG, "the last push was not over after %lu ms",
+                 (unsigned long)timeout_ms);
+    }
+
+    return err;
+}

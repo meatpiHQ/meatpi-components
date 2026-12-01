@@ -5,6 +5,7 @@ idf_component_register(
          "sleep_manager_chip.c"
          "sleep_manager_nap.c"
          "sleep_manager_update.c"
+         "sleep_manager_request.c"
          "sleep_manager_events.c"
          "sleep_manager_http.c"
          "sleep_manager_cli.c"

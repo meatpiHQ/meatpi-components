@@ -126,6 +126,7 @@ static void arm_scheduler(void)
 {
     ap_sched_reset(&s_sched, &s_cfg, esp_timer_get_time());
     ap_runner_j1939_reset(); /* row indexes changed: publish afresh */
+    ap_cut_reset();          /* ... and a row's cut reply is due in the log */
     s_tables_new = true;     /* ... and the chip rows send their inits again */
     s_stats.params_loaded = s_cfg.n_params;
     s_stats.pids_loaded = s_cfg.n_pids;

@@ -64,6 +64,9 @@ void run_group_default_tests(void);
 /* test_test_hold.c: the test route waits for an app's hold on the chip
    (issue #1078), as the poller and can.send do */
 void run_test_hold_tests(void);
+/* test_cut.c: a reply longer than a row reads (issue #1114): 70 frames
+   whole, the cut said at each of the three sizes, a row named once */
+void run_cut_tests(void);
 
 /* ---- helpers ----------------------------------------------------------------- */
 
@@ -2171,6 +2174,7 @@ void app_main(void)
     run_send_tests();
     run_group_default_tests();
     run_test_hold_tests();
+    run_cut_tests();
 
     UNITY_END();
 }

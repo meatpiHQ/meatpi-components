@@ -287,13 +287,17 @@ void test_frames_headers_off_rebuilt(void)
     TEST_ASSERT_EQUAL_size_t(195, n);
     TEST_ASSERT_EQUAL_HEX8_ARRAY(want, out, sizeof(want));
 
-    /* the rebuild works from the parsers' 128-byte payload: 18 frames */
+    /* the rebuild works from all of it: 28 frames (from the parsers'
+       128-byte payload until 2026-12-02, which made 18 of them: the last
+       ten rows never reached the expressions, issue #1114) */
     n = frames(text, f, sizeof(f));
-    TEST_ASSERT_EQUAL_size_t(8 + 18 * 8, n);
+    TEST_ASSERT_EQUAL_size_t(28 * 8, n);
     TEST_ASSERT_EQUAL_HEX8(0x10, f[0]);
     TEST_ASSERT_EQUAL_HEX8(0x21, f[8]);
     TEST_ASSERT_EQUAL_HEX8(0x20, f[8 + 15 * 8]);    /* the 16th wraps */
     TEST_ASSERT_EQUAL_HEX8(want[6 + 15 * 7], f[8 + 15 * 8 + 1]);
+    TEST_ASSERT_EQUAL_HEX8(0x2B, f[27 * 8]);        /* the 28th frame */
+    TEST_ASSERT_EQUAL_HEX8(want[194], f[27 * 8 + 7]);
 
     /* a missing row: the assembly stops at the gap */
     n = payload("01B\r0: 62 01 01 00 01 02\r1: 03 04 05 06 07 08 09\r"
@@ -338,7 +342,7 @@ static size_t row(const char *resp, const char *request, ap_resp_pick_t pick,
 
     TEST_ASSERT_EQUAL_MESSAGE(ESP_OK,
                               ap_resp_row_frames(resp, request, pick, out,
-                                                 cap, &n, answered),
+                                                 cap, &n, answered, NULL),
                               resp);
     return n;
 }
@@ -506,15 +510,15 @@ void test_frames_row_keeps_one_ecus_frames(void)
     TEST_ASSERT_EQUAL(ESP_FAIL,
                       ap_resp_row_frames("NO DATA\r", "222006",
                                          AP_RESP_PICK_FIRST, f, sizeof(f),
-                                         &m, &answered));
+                                         &m, &answered, NULL));
     TEST_ASSERT_FALSE(answered);
     TEST_ASSERT_EQUAL_size_t(0, m);
     TEST_ASSERT_EQUAL(ESP_ERR_NOT_FOUND,
                       ap_resp_row_frames("\r", "222006", AP_RESP_PICK_FIRST,
-                                         f, sizeof(f), &m, &answered));
+                                         f, sizeof(f), &m, &answered, NULL));
     TEST_ASSERT_EQUAL(ESP_ERR_INVALID_ARG,
                       ap_resp_row_frames("\r", "222006", AP_RESP_PICK_FIRST,
-                                         f, sizeof(f), &m, NULL));
+                                         f, sizeof(f), &m, NULL, NULL));
 }
 
 void test_chain_strip_print_and_cra(void)

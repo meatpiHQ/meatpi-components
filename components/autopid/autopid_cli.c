@@ -194,6 +194,19 @@ static int cmd_autopid(int argc, char **argv)
                    (unsigned long)st.polls_ok,
                    (unsigned long)st.polls_failed);
 
+    /* replies longer than a row reads (autopid_cut.c) */
+    char cut_row[AP_NAME_LEN];
+    uint32_t cut = ap_cut_stats(cut_row, sizeof(cut_row));
+
+    if (cut != 0)
+    {
+        char why[128];
+
+        cmdline_printf("Replies cut: %lu, the last one of row %s (%s)\n",
+                       (unsigned long)cut, cut_row,
+                       ap_cut_sentence(why, sizeof(why)));
+    }
+
     if (st.passive_ok != 0 || st.passive_failed != 0)
     {
         /* J1939 rows, read from the listener's store (autopid_j1939.h) */

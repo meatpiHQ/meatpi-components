@@ -968,6 +968,18 @@ Probe: `tools/webui_preview/probe_can_filters.mjs` (86 checks); on the
 device `.\test.ps1 canfilters`, whose page leg is
 `tools/testbench/obd/can_filters_page.mjs`.
 
+**2026-12-02, a reply that was cut (GitHub issue #1114).** A PID reads 160
+frames of a reply now (1280 bytes), and the test route answers `cut` with a
+`note` for a reply that is longer still (autopid README, "A reply longer
+than a row reads"). `testModal()` shows it in one line in the warning
+colour, `The reply was cut: <the firmware's sentence>`; the values in front
+of the cut stand and the ones behind it show `-`, as any value the reply
+did not give. The reply's bytes sit in a box of their own that scrolls
+(132 px high), so 1280 of them do not push the values off the dialog. No
+line for a reply that came whole, none for a filter's test. Probe:
+`tools/webui_preview/probe_test_cut.mjs` (12 checks); on the device
+`.\test.ps1 longreply` (the firmware's side).
+
 **2026-11-26, a filter's Bus (components pull request 15, GitHub issue
 #1078).** Since that pull request a filter listens on the bus it names
 (`bus`: obd, ms, sw, ch, and `bus_kbps`; autopid README "A filter's `bus`"),

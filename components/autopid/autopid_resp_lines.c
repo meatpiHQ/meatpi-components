@@ -33,6 +33,10 @@
 #include <stdlib.h>
 #include <string.h>
 
+/* a row reads as many frames as it has lines for (issue #1114) */
+_Static_assert(AP_MAX_LINES * 8 == AP_FRAMES_MAX,
+               "AP_MAX_LINES and AP_FRAMES_MAX name the same count of frames");
+
 static bool is_hex_str(const char *s, size_t len)
 {
     if (len == 0)
@@ -339,14 +343,22 @@ static bool line_is_error(const char *line, size_t len)
 }
 
 /** Tokenize raw chip text into parsed data lines. @return line count;
- *  error lines set @p saw_error, a bare length line sets @p iso_total. */
+ *  error lines set @p saw_error, a bare length line sets @p iso_total, the
+ *  data lines behind the table's end are counted into @p dropped (until
+ *  2026-12-02 the read ended at the table's end and nothing said so:
+ *  issue #1114). */
 int ap_resp_collect_lines(const char *resp, ap_line_t *lines, int max,
-                          bool *saw_error, long *iso_total)
+                          bool *saw_error, long *iso_total, int *dropped)
 {
     int n_lines = 0;
     const char *p = resp;
 
-    while (*p != '\0' && n_lines < max)
+    if (dropped != NULL)
+    {
+        *dropped = 0;
+    }
+
+    while (*p != '\0')
     {
         const char *eol = p;
 
@@ -398,9 +410,17 @@ int ap_resp_collect_lines(const char *resp, ap_line_t *lines, int max,
                     {
                         *iso_total = parsed.bare_value;
                     }
-                    else if (!line_is_pending(&parsed))
+                    else if (line_is_pending(&parsed))
+                    {
+                        /* not an answer: the lines after it are */
+                    }
+                    else if (n_lines < max)
                     {
                         lines[n_lines++] = parsed;
+                    }
+                    else if (dropped != NULL)
+                    {
+                        (*dropped)++;
                     }
                 }
                 /* unparseable line (command echo remnants): skip */

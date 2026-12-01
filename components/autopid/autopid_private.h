@@ -63,12 +63,12 @@ extern "C" {
 
 #define AP_PAYLOAD_MAX  128    /* framing-free payload bytes: the parsers
                                   (VIN, DTC, detection), the cross-talk guard */
-#define AP_FRAMES_MAX   256    /* the reply as the chip prints it with headers
-                                  on, what user expressions index (2026-10-24,
-                                  issue #1014): 28 frames of 8 (the Leaf
-                                  ZE1's 2102, the Xpeng's 221122) = 224      */
-#define AP_RESP_MAX     2048   /* raw chip response text: 28 frames behind a
-                                  29-bit id are ~1040 characters              */
+#define AP_FRAMES_MAX   1280   /* the reply as the chip prints it with headers
+                                  on, what user expressions index (issue
+                                  #1014): 160 frames of 8 (256 until
+                                  2026-12-02, issue #1114: see autopid_cut.c) */
+#define AP_RESP_MAX     6144   /* raw chip response text: 160 frames behind a
+                                  29-bit id are 5920 characters               */
 #define AP_RESTORE_LEN  128    /* the baseline prelude + every undo command
                                   (ap_chain_restore: 107 chars at most)     */
 

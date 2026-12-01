@@ -102,9 +102,9 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 
-/* The line table is ~5.6 KB: far too big for a task stack (a 6144-byte
-   job stack silently overflowed on it, 2026-07-22; the 2026-07-22 static
-   stack audit then showed EVERY caller was budgeting for it). One shared
+/* The line table is ~14 KB (~5.6 KB at 64 lines, when a 6144-byte job
+   stack silently overflowed on it, 2026-07-22; the static stack audit of
+   that day showed EVERY caller was budgeting for it). One shared
    PSRAM table behind a mutex instead: response assembly is a
    parse-after-transaction step and the chip transactions are already
    serialized, so the lock never contends in practice. */
@@ -276,7 +276,7 @@ esp_err_t ap_resp_to_payload(const char *resp, uint8_t *payload,
     bool saw_error = false;
     long iso_total = -1; /* headers-off multi-line length */
     int n_lines = ap_resp_collect_lines(resp, lines, AP_MAX_LINES,
-                                        &saw_error, &iso_total);
+                                        &saw_error, &iso_total, NULL);
 
     if (saw_error || n_lines == 0)
     {
@@ -326,13 +326,17 @@ esp_err_t ap_resp_to_payload(const char *resp, uint8_t *payload,
     return ESP_OK;
 }
 
-/* ap_resp_frames, headers off: copy what fits, keep counting */
+/* the frames view: copy what fits, keep counting (a count above @p out_max
+   is a reply longer than the buffer: ap_resp_row_frames says so) */
 static size_t frames_put(uint8_t *out, size_t out_max, size_t n,
                          const uint8_t *src, size_t count)
 {
-    for (size_t i = 0; i < count && n < out_max; i++)
+    for (size_t i = 0; i < count; i++, n++)
     {
-        out[n++] = src[i];
+        if (n < out_max)
+        {
+            out[n] = src[i];
+        }
     }
 
     return n;
@@ -480,7 +484,8 @@ static uint32_t pick_header(const ap_line_t *lines, int n_lines,
 
 esp_err_t ap_resp_row_frames(const char *resp, const char *request,
                              ap_resp_pick_t pick, uint8_t *out,
-                             size_t out_max, size_t *out_len, bool *answered)
+                             size_t out_max, size_t *out_len, bool *answered,
+                             bool *cut)
 {
     if (resp == NULL || out == NULL || out_len == NULL || answered == NULL)
     {
@@ -490,13 +495,19 @@ esp_err_t ap_resp_row_frames(const char *resp, const char *request,
     *out_len = 0;
     *answered = false;
 
+    if (cut != NULL)
+    {
+        *cut = false;
+    }
+
     lines_lock();
 
     ap_line_t *lines = s_lines;
     bool saw_error = false;
     long iso_total = -1;
+    int dropped = 0;
     int n_lines = ap_resp_collect_lines(resp, lines, AP_MAX_LINES,
-                                        &saw_error, &iso_total);
+                                        &saw_error, &iso_total, &dropped);
 
     if (saw_error || n_lines == 0)
     {
@@ -537,7 +548,7 @@ esp_err_t ap_resp_row_frames(const char *resp, const char *request,
         /* headers off (a K-line protocol's prelude, or a chip left so by
            a reset): the framing-free payload, then the frames it would
            have printed with headers on. Under the lines lock. */
-        static uint8_t s_flat[AP_PAYLOAD_MAX] EXT_RAM_BSS_ATTR;
+        static uint8_t s_flat[AP_FRAMES_MAX] EXT_RAM_BSS_ATTR;
         size_t flat = assemble_headerless(lines, n_lines, iso_total, s_flat,
                                           sizeof(s_flat));
 
@@ -554,7 +565,14 @@ esp_err_t ap_resp_row_frames(const char *resp, const char *request,
         return ESP_ERR_NOT_FOUND;
     }
 
-    *out_len = n;
+    /* a reply longer than a row reads (issue #1114): lines behind the line
+       table's end, or frame bytes behind the buffer's. What fits is good */
+    if (cut != NULL)
+    {
+        *cut = (dropped > 0) || (n > out_max);
+    }
+
+    *out_len = (n < out_max) ? n : out_max;
     return ESP_OK;
 }
 
@@ -564,7 +582,7 @@ esp_err_t ap_resp_frames(const char *resp, uint8_t *out, size_t out_max,
     bool answered;
 
     return ap_resp_row_frames(resp, NULL, AP_RESP_PICK_LOWEST, out, out_max,
-                              out_len, &answered);
+                              out_len, &answered, NULL);
 }
 
 int ap_resp_to_payloads(const char *resp, ap_resp_ecu_t *out,
@@ -586,7 +604,7 @@ int ap_resp_to_payloads(const char *resp, ap_resp_ecu_t *out,
     bool saw_error = false;
     long iso_total = -1;
     int n_lines = ap_resp_collect_lines(resp, lines, AP_MAX_LINES,
-                                        &saw_error, &iso_total);
+                                        &saw_error, &iso_total, NULL);
 
     if (saw_error || n_lines == 0)
     {

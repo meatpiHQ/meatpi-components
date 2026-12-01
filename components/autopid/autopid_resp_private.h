@@ -36,7 +36,9 @@ extern "C" {
 #endif
 
 #define AP_LINE_MAX  128
-#define AP_MAX_LINES 64
+#define AP_MAX_LINES 160    /* the lines of one reply (64 until 2026-12-02,
+                               issue #1114: a 483-byte record is 70 frames);
+                               with AP_FRAMES_MAX, 160 frames of 8          */
 
 typedef struct
 {
@@ -52,11 +54,13 @@ typedef struct
 } ap_line_t;
 
 /** Tokenize raw chip text into parsed data lines (noise and `7F xx 78`
- *  lines dropped, the chip's 29-bit id print taken as a header).
+ *  lines dropped, the chip's 29-bit id print taken as a header). The whole
+ *  text is read: the data lines behind the table's @p max are counted into
+ *  @p dropped (NULL = not asked), never stored.
  *  @return line count; error lines set @p saw_error, a bare length line
  *  sets @p iso_total. PURE. */
 int ap_resp_collect_lines(const char *resp, ap_line_t *lines, int max,
-                          bool *saw_error, long *iso_total);
+                          bool *saw_error, long *iso_total, int *dropped);
 
 /** The lines of a reply on a pre-CAN protocol (autopid_resp_precan.c: the
  *  hint of ap_resp_set_proto_hint says it is one) as one payload per ECU,

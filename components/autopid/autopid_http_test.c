@@ -529,6 +529,13 @@ esp_err_t test_post_handler(httpd_req_t *req)
         s_raw[0] = '\0';
     }
 
+    /* a reply longer than a row reads (autopid_cut.c, issue #1114): the
+       text that filled the buffer loses its last, half line; the answer
+       says `cut` and why, the values in front of the cut stand */
+    bool cut = (err == ESP_OK) && !is_pgn &&
+               ap_cut_text(s_raw, sizeof(s_raw));
+    bool lost = false;
+
     cJSON_AddStringToObject(o, "raw", s_raw);
     cJSON_AddStringToObject(o, "transcript", s_tr);
 
@@ -579,14 +586,27 @@ esp_err_t test_post_handler(httpd_req_t *req)
                             (tidx >= 0) ? ap_resp_pick_for((ap_pid_type_t)tidx)
                                         : AP_RESP_PICK_LOWEST,
                             s_frames, sizeof(s_frames), &n,
-                            &answered) == ESP_OK);
+                            &answered, &lost) == ESP_OK);
         payload = s_frames;
+
+        if (have_payload)
+        {
+            char why[128];
+
+            cJSON_AddBoolToObject(o, "cut", cut || lost);
+
+            if (cut || lost)
+            {
+                cJSON_AddStringToObject(o, "note",
+                                        ap_cut_sentence(why, sizeof(why)));
+            }
+        }
     }
 
     if (have_payload)
     {
-        /* the first 256 bytes as hex (a transport-protocol message can be
-           longer: the expressions still see all of it) */
+        /* the first AP_FRAMES_MAX bytes as hex (a transport-protocol
+           message can be longer: the expressions still see all of it) */
         size_t w = 0;
         size_t shown = (n < AP_FRAMES_MAX) ? n : AP_FRAMES_MAX;
 

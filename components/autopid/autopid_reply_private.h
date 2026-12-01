@@ -91,11 +91,41 @@ ap_resp_pick_t ap_resp_pick_for(ap_pid_type_t type);
  *  when nobody answers the request the first ECU's lines come back with
  *  @p answered false (a poll drops them, a test shows them). A reply
  *  without CAN ids (headers off, a pre-CAN protocol) has one view: the
- *  pick changes nothing there. PURE.
+ *  pick changes nothing there. @p cut (NULL = not asked) comes back true
+ *  when the reply was longer than a row reads: data lines behind the line
+ *  table's AP_MAX_LINES, or frame bytes behind @p out_max. What came back
+ *  is then the front of the reply, and it is good. PURE.
  *  @return as ap_resp_frames. */
 esp_err_t ap_resp_row_frames(const char *resp, const char *request,
                              ap_resp_pick_t pick, uint8_t *out,
-                             size_t out_max, size_t *out_len, bool *answered);
+                             size_t out_max, size_t *out_len, bool *answered,
+                             bool *cut);
+
+/* ---- a reply longer than a row reads (autopid_cut.c, issue #1114) -------- */
+
+/** The chip's text when it filled the caller's buffer of @p size (the chip
+ *  driver copies what fits and says nothing): the text ends somewhere in a
+ *  line, and that last line is taken off so half a frame is never read as
+ *  one. @return true = the text was cut. Before the reply is parsed. PURE. */
+bool ap_cut_text(char *resp, size_t size);
+
+/** A poll of the row at @p index of the table read a reply that was cut
+ *  (@p cut) or whole: counted, and due in the log (W) once per row, again
+ *  only after a reply of that row that came whole or after the tables were
+ *  loaded. @return true = the caller writes the line now. The poller task. */
+bool ap_cut_note(const char *row, int index, bool cut);
+
+/** The tables were loaded (autopid.c, arm_scheduler): the indexes name
+ *  other rows now, so every row's cut reply is due in the log again. */
+void ap_cut_reset(void);
+
+/** Replies cut since boot (ap_cut_note) and the row of the last one
+ *  ("" = none; @p row may be NULL). Any task. */
+uint32_t ap_cut_stats(char *row, size_t row_len);
+
+/** The sentence a cut reply is reported with (the log line, the test route's
+ *  `note`): the limits a row reads to. @return @p out. PURE. */
+const char *ap_cut_sentence(char *out, size_t out_len);
 
 /** How the tokenizer reads a 29-bit id printed as four byte tokens: the
  *  legislated `18 DA F1 xx` is always taken (take_id29); with this hint a

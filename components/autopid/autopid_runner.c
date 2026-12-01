@@ -450,7 +450,8 @@ esp_err_t ap_runner_test(int type, uint16_t bus, const char *type_init,
  * The request of a row whose setup went out, its reply, the values: the
  * same for a row of the car's OBD protocol and for one of another bus.
  */
-static bool row_ask(const ap_pid_t *pid, const ap_param_t *params)
+static bool row_ask(const ap_pid_t *pid, int pid_index,
+                    const ap_param_t *params)
 {
     ap_base_mem_t *mem = ap_base_mem();
     static char resp[AP_RESP_MAX] EXT_RAM_BSS_ATTR; /* poller-task only */
@@ -472,6 +473,10 @@ static bool row_ask(const ap_pid_t *pid, const ap_param_t *params)
                  esp_err_to_name(err));
         return false;
     }
+
+    /* a text that filled the buffer ends in half a line (autopid_cut.c) */
+    bool cut = ap_cut_text(resp, sizeof(resp));
+    bool lost = false;
 
     if (pid->bus != AP_BUS_OBD)
     {
@@ -518,7 +523,7 @@ static bool row_ask(const ap_pid_t *pid, const ap_param_t *params)
 
     if (ap_resp_row_frames(resp, request, ap_resp_pick_for(pid->type),
                            s_frames, sizeof(s_frames), &n_frames,
-                           &answered) != ESP_OK)
+                           &answered, &lost) != ESP_OK)
     {
         ESP_LOGD(TAG, "%s: no frames in response", pid->name);
         return false;
@@ -530,6 +535,16 @@ static bool row_ask(const ap_pid_t *pid, const ap_param_t *params)
     {
         ESP_LOGD(TAG, "%s: response echo mismatch (cross-talk?)", pid->name);
         return false;
+    }
+
+    /* a reply longer than a row reads (issue #1114): counted, and the row
+       named once; the values in front of the cut are published as ever */
+    if (ap_cut_note(pid->name, pid_index, cut || lost))
+    {
+        char why[128];
+
+        ESP_LOGW(TAG, "%s: %s", pid->name,
+                 ap_cut_sentence(why, sizeof(why)));
     }
 
     return ap_runner_publish(pid, params, s_frames, n_frames,
@@ -550,7 +565,7 @@ bool ap_runner_run(const ap_pid_t *pid, int pid_index,
         return ap_bus_row_setup(pid->name,
                                 AP_BUS_KEY(pid->bus, pid->bus_rate),
                                 pid_index, pid->init, pid->rxheader, NULL) &&
-               row_ask(pid, params);
+               row_ask(pid, pid_index, params);
     }
 
     ap_bus_leave(NULL); /* a row of the car's protocol: the chip home first */
@@ -656,5 +671,5 @@ bool ap_runner_run(const ap_pid_t *pid, int pid_index,
                        row_due ? pid->init : NULL, NULL);
     mem->init_pin = pin_after;
 
-    return row_ask(pid, params);
+    return row_ask(pid, pid_index, params);
 }

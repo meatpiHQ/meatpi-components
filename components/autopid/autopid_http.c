@@ -124,6 +124,19 @@ static esp_err_t autopid_get_handler(httpd_req_t *req)
     ap_guard_status_json(o);
     cJSON_AddNumberToObject(stats, "polls_ok", st.polls_ok);
     cJSON_AddNumberToObject(stats, "polls_failed", st.polls_failed);
+
+    /* replies longer than a row reads (autopid_cut.c): how many since
+       boot, and the row of the last one */
+    char cut_row[AP_NAME_LEN];
+    uint32_t cut = ap_cut_stats(cut_row, sizeof(cut_row));
+
+    cJSON_AddNumberToObject(stats, "replies_cut", cut);
+
+    if (cut != 0)
+    {
+        cJSON_AddStringToObject(stats, "replies_cut_row", cut_row);
+    }
+
     /* the J1939 rows (autopid_j1939.h): looks into the listener's store,
        and how many of them published a message not published before */
     cJSON_AddNumberToObject(stats, "passive_ok", st.passive_ok);

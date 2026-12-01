@@ -199,7 +199,11 @@ schema change), `std_init`/`custom_init`/`specific_init`
 `pause_below_mv` (0 = no fixed threshold, else 1–14500 mV; resumes +0.3 V with 5 s hold; with `pause_follow_sleep` the threshold is the Power Saving sleep voltage and polling resumes at its wake voltage, sleep_manager v3, 2026-10-01),
 `pause_follow_sleep` (default **true**: legacy `disable_pid_requests`
 parity: requests pause below the sleep threshold via the battery
-watch; explicit `pause_below_mv` overrides), `pause_mode`
+watch; explicit `pause_below_mv` overrides; since 2026-12-01 this pause,
+and not a `pause_below_mv` the user typed, waits while a client's
+keep-awake lease that polls runs, `sleep_manager_keep_awake_polls()`: a
+device kept awake for its values goes on asking, one I line when that
+begins), `pause_mode`
 (`all`|`requests_only`), `min_event_interval_ms`
 (10–600000), `cli`; DTC (schema v4, ALL off by default): `dtc_enabled`
 (**false**, master gate), `dtc_allow_clear` (**false**, second gate

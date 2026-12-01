@@ -116,6 +116,7 @@ static const char *state_name(sleep_manager_state_t st)
 static void enter_sleep_sequence(float volts, const char *cause)
 {
     s_status.entering = cause;
+    sm_request_entering(); /* a lease that kept the car polled is over */
     sm_entry_sequence(volts, cause, sm_request_wake_after_s());
 }
 
@@ -502,6 +503,7 @@ esp_err_t sleep_manager_status(sleep_manager_status_t *out)
     out->activity_s = 0;
     out->activity_why = "";
     out->keep_awake_s = 0;
+    out->keep_awake_poll = false;
     out->keep_awake_by[0] = '\0';
     out->wake_after_s = 0;
     out->request_by[0] = '\0';

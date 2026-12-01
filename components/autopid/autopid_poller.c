@@ -49,6 +49,7 @@
 
 #include "battery_monitor.h"
 #include "dev_status_manager.h"
+#include "sleep_manager.h" /* a keep-awake lease that polls (2026-12-01) */
 
 #include "obd_gate.h"
 #include "autopid_bus.h"
@@ -85,6 +86,16 @@ static volatile bool s_paused_diag;       /* a diagnostic tool holds the bus (ob
 static volatile bool s_paused_bus;        /* the bus guard: nothing may be sent */
 static volatile bool s_paused_chip_fw;    /* the chip is kept for a firmware update */
 static QueueHandle_t s_batt_q;            /* voltage-pause events, or NULL */
+/* The battery is under the pause's threshold (the watch's last word), and
+   whether that threshold is the sleep voltage. s_paused_voltage is what the
+   task acts on: under the threshold AND not kept polling by a client's
+   keep-awake (Ali, 2026-12-01: a device that is kept awake for its values,
+   a charging session, stayed awake and read nothing). A threshold the user
+   typed (`pause_below_mv`) is not lifted. Poller-task only. */
+static bool  s_volt_below;
+static float s_volt_last;
+static bool  s_pause_follows_sleep;
+static bool  s_kept_polling;
 static int64_t s_last_ok_us; /* last successful ECU poll (0 = never) */
 /* THIS task left the chip on another bus (autopid_bus.h) for the rows that
    are due there, and owes the way home. A test of a row on another bus
@@ -144,14 +155,32 @@ static void poller_task(void *arg)
 
             while (xQueueReceive(s_batt_q, &ev, 0) == pdTRUE)
             {
-                bool below = (ev.type == BATTERY_MONITOR_EVENT_BELOW);
+                s_volt_below = (ev.type == BATTERY_MONITOR_EVENT_BELOW);
+                s_volt_last = ev.voltage;
+            }
 
-                if (below != s_paused_voltage)
+            /* a client's keep-awake that polls: the pause waits for its end */
+            bool kept = s_volt_below && s_pause_follows_sleep &&
+                        sleep_manager_keep_awake_polls();
+            bool paused = s_volt_below && !kept;
+
+            if (kept != s_kept_polling)
+            {
+                s_kept_polling = kept;
+
+                if (kept)
                 {
-                    s_paused_voltage = below;
-                    ESP_LOGI(TAG, "voltage pause %s (%.2f V)",
-                             below ? "ON" : "OFF", ev.voltage);
+                    ESP_LOGI(TAG, "requests go on under the sleep voltage "
+                             "(%.2f V): a keep-awake asks for them",
+                             s_volt_last);
                 }
+            }
+
+            if (paused != s_paused_voltage)
+            {
+                s_paused_voltage = paused;
+                ESP_LOGI(TAG, "voltage pause %s (%.2f V)",
+                         paused ? "ON" : "OFF", s_volt_last);
             }
         }
 
@@ -577,9 +606,10 @@ static void poller_task(void *arg)
 
 /* ---- what autopid.c and the chip jobs need from the task --------------------------- */
 
-void ap_poller_start(QueueHandle_t batt_q)
+void ap_poller_start(QueueHandle_t batt_q, bool follows_sleep)
 {
     s_batt_q = batt_q;
+    s_pause_follows_sleep = follows_sleep;
     s_task = xTaskCreateStatic(poller_task, "autopid",
                                sizeof(s_stack) / sizeof(s_stack[0]), NULL,
                                5, s_stack, &s_tcb);

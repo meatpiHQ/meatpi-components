@@ -53,7 +53,7 @@ static void test_keep_awake_holds_the_sleep_delay(void)
     fresh();
     sm_critical_init(&c);
     sm_policy_eval(&s_p, &s_cfg, 12.4f, 1000);      /* delay ends at 181 s */
-    sm_keep_set(&s_p, 2000, 600000);                /* lease ends at 602 s */
+    sm_keep_set(&s_p, 2000, 600000, true);                /* lease ends at 602 s */
     expect_pending(SLEEP_MANAGER_PENDING_DELAY, 600, &c, 2000);
 
     TEST_ASSERT_EQUAL_INT(SM_ACT_NONE,
@@ -76,7 +76,7 @@ static void test_keep_awake_shorter_than_the_delay(void)
     fresh();
     sm_critical_init(&c);
     sm_policy_eval(&s_p, &s_cfg, 12.4f, 1000);
-    sm_keep_set(&s_p, 2000, 60000);
+    sm_keep_set(&s_p, 2000, 60000, true);
     expect_pending(SLEEP_MANAGER_PENDING_DELAY, 179, &c, 2000);
     TEST_ASSERT_EQUAL_INT(SM_ACT_NONE,
                           sm_policy_eval(&s_p, &s_cfg, 12.4f, 180000));
@@ -93,7 +93,7 @@ static void test_keep_awake_set_on_a_healthy_battery(void)
     fresh();
     sm_critical_init(&c);
     sm_policy_eval(&s_p, &s_cfg, 14.0f, 0);
-    sm_keep_set(&s_p, 0, 3600000);
+    sm_keep_set(&s_p, 0, 3600000, true);
     TEST_ASSERT_EQUAL_INT(SLEEP_MANAGER_NORMAL, s_p.state);
     expect_pending(SLEEP_MANAGER_PENDING_NONE, 0, &c, 1000);
 
@@ -114,7 +114,7 @@ static void test_keep_awake_end_gives_the_delay_back(void)
     fresh();
     sm_critical_init(&c);
     sm_policy_eval(&s_p, &s_cfg, 12.4f, 0);         /* delay ends at 180 s */
-    sm_keep_set(&s_p, 0, 3600000);
+    sm_keep_set(&s_p, 0, 3600000, true);
     sm_policy_eval(&s_p, &s_cfg, 12.4f, 400000);
     sm_keep_end(&s_p);
     expect_pending(SLEEP_MANAGER_PENDING_DELAY, 0, &c, 400000);
@@ -123,7 +123,7 @@ static void test_keep_awake_end_gives_the_delay_back(void)
 
     fresh();
     sm_policy_eval(&s_p, &s_cfg, 12.4f, 0);
-    sm_keep_set(&s_p, 0, 3600000);
+    sm_keep_set(&s_p, 0, 3600000, true);
     sm_keep_end(&s_p);
     expect_pending(SLEEP_MANAGER_PENDING_DELAY, 170, &c, 10000);
     TEST_ASSERT_EQUAL_INT(SM_ACT_NONE,
@@ -140,12 +140,12 @@ static void test_keep_awake_runs_out_and_is_replaced(void)
     TEST_ASSERT_EQUAL_UINT32(0, sm_keep_left_ms(&s_p, 0));
     TEST_ASSERT_FALSE(sm_keep_expired(&s_p, 0));
 
-    sm_keep_set(&s_p, 1000, 600000);
+    sm_keep_set(&s_p, 1000, 600000, true);
     TEST_ASSERT_EQUAL_UINT32(600000, sm_keep_left_ms(&s_p, 1000));
     TEST_ASSERT_EQUAL_UINT32(1000, sm_keep_left_ms(&s_p, 600000));
     TEST_ASSERT_FALSE(sm_keep_expired(&s_p, 600999));
 
-    sm_keep_set(&s_p, 2000, 60000);                 /* renewed, shorter */
+    sm_keep_set(&s_p, 2000, 60000, true);                 /* renewed, shorter */
     TEST_ASSERT_EQUAL_UINT32(60000, sm_keep_left_ms(&s_p, 2000));
     TEST_ASSERT_FALSE(sm_keep_expired(&s_p, 61999));
     TEST_ASSERT_TRUE(sm_keep_expired(&s_p, 62000));
@@ -165,7 +165,7 @@ static void test_keep_awake_does_not_move_the_floor(void)
     sm_critical_init(&c);
     sm_policy_eval(&s_p, &s_cfg, 11.55f, 0);
     sm_critical_eval(&c, 11.55f, 0);                /* trips at 300 s */
-    sm_keep_set(&s_p, 0, 3600000);
+    sm_keep_set(&s_p, 0, 3600000, true);
     expect_pending(SLEEP_MANAGER_PENDING_CRITICAL, 300, &c, 0);
 
     TEST_ASSERT_EQUAL_INT(SM_ACT_NONE,
@@ -185,7 +185,7 @@ static void test_keep_awake_clock_wrap_safe(void)
     fresh();
     sm_critical_init(&c);
     sm_policy_eval(&s_p, &s_cfg, 12.4f, t0);        /* t_low = t0 + 180 s */
-    sm_keep_set(&s_p, t0, 86400000u);               /* 24 h, wrapped      */
+    sm_keep_set(&s_p, t0, 86400000u, true);               /* 24 h, wrapped      */
     expect_pending(SLEEP_MANAGER_PENDING_DELAY, 86400, &c, t0);
     TEST_ASSERT_EQUAL_INT(SM_ACT_NONE,
                           sm_policy_eval(&s_p, &s_cfg, 12.4f, t0 + 86399000u));
@@ -330,7 +330,7 @@ static void test_timed_wake_clock_wrap_safe(void)
 static void test_request_ends_a_lease_and_other_sleeps_are_untouched(void)
 {
     fresh();
-    sm_keep_set(&s_p, 0, 3600000);
+    sm_keep_set(&s_p, 0, 3600000, true);
     sm_request_enter(&s_p, &s_cfg, 12.4f, 1000, 0);
     TEST_ASSERT_FALSE(s_p.keep);
     TEST_ASSERT_EQUAL_UINT32(0, sm_keep_left_ms(&s_p, 2000));
@@ -372,6 +372,48 @@ static void test_by_keeps_what_is_printable(void)
     TEST_ASSERT_EQUAL_STRING("", by);
 }
 
+/* a lease keeps the car polled unless its owner says no (Ali, 2026-12-01:
+   optional, on by default), and that ends with the lease however it ends */
+static void test_keep_awake_keeps_the_car_polled(void)
+{
+    fresh();
+    TEST_ASSERT_FALSE(sm_keep_polls(&s_p, 0)); /* no lease */
+
+    sm_keep_set(&s_p, 1000, 60000, true);
+    TEST_ASSERT_TRUE(sm_keep_polls(&s_p, 1000));
+    TEST_ASSERT_TRUE(sm_keep_polls(&s_p, 60999));
+    TEST_ASSERT_FALSE(sm_keep_polls(&s_p, 61000)); /* run out, not dropped yet */
+    TEST_ASSERT_TRUE(sm_keep_expired(&s_p, 61000));
+    TEST_ASSERT_FALSE(sm_keep_polls(&s_p, 61000));
+
+    /* awake only: the lease runs, the car is left alone */
+    sm_keep_set(&s_p, 70000, 60000, false);
+    TEST_ASSERT_FALSE(sm_keep_polls(&s_p, 70001));
+    TEST_ASSERT_EQUAL_UINT32(59999, sm_keep_left_ms(&s_p, 70001));
+
+    /* a new call replaces the lease and what it asks for, both ways */
+    sm_keep_set(&s_p, 71000, 60000, true);
+    TEST_ASSERT_TRUE(sm_keep_polls(&s_p, 71001));
+    sm_keep_set(&s_p, 72000, 60000, false);
+    TEST_ASSERT_FALSE(sm_keep_polls(&s_p, 72001));
+
+    /* ended by its owner */
+    sm_keep_set(&s_p, 73000, 60000, true);
+    sm_keep_end(&s_p);
+    TEST_ASSERT_FALSE(sm_keep_polls(&s_p, 73001));
+
+    /* ended by a sleep that was asked for */
+    sm_keep_set(&s_p, 74000, 60000, true);
+    sm_request_enter(&s_p, &s_cfg, 12.4f, 75000, 0);
+    TEST_ASSERT_FALSE(sm_keep_polls(&s_p, 75001));
+
+    /* across the clock's wrap */
+    fresh();
+    sm_keep_set(&s_p, 0xFFFFF000u, 10000, true);
+    TEST_ASSERT_TRUE(sm_keep_polls(&s_p, 0x00000100u));
+    TEST_ASSERT_FALSE(sm_keep_polls(&s_p, 0x00002000u));
+}
+
 void sm_request_tests(void)
 {
     RUN_TEST(test_keep_awake_holds_the_sleep_delay);
@@ -389,4 +431,5 @@ void sm_request_tests(void)
     RUN_TEST(test_timed_wake_clock_wrap_safe);
     RUN_TEST(test_request_ends_a_lease_and_other_sleeps_are_untouched);
     RUN_TEST(test_by_keeps_what_is_printable);
+    RUN_TEST(test_keep_awake_keeps_the_car_polled);
 }

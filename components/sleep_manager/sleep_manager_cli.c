@@ -25,9 +25,10 @@
  * @brief The `sleep` CLI command (§6b). `sleep test <secs>` forces a
  *        full sleep entry with a timed wake: the bench smoke. `sleep hold
  *        <min>` is the web UI's "keep awake" button from the console
- *        (Ali, 2026-10-06). `sleep keep <secs>|off` and `sleep now
- *        [secs]` are a client's requests (2026-12-01): the keep-awake
- *        lease, and a sleep with or without a wake time.
+ *        (Ali, 2026-10-06). `sleep keep <secs> [nopoll]|off` and `sleep
+ *        now [secs]` are a client's requests (2026-12-01): the keep-awake
+ *        lease (the car stays polled unless `nopoll` follows), and a sleep
+ *        with or without a wake time.
  */
 #include <stdlib.h>
 #include <string.h>
@@ -108,14 +109,16 @@ static int cmd_sleep(int argc, char **argv)
 
     if (argc >= 3 && strcmp(argv[1], "keep") == 0)
     {
+        /* the car stays polled unless `nopoll` follows the seconds */
+        bool poll = !(argc >= 4 && strcmp(argv[3], "nopoll") == 0);
         esp_err_t err = (strcmp(argv[2], "off") == 0)
                             ? sleep_manager_keep_awake_end()
                             : sleep_manager_keep_awake((uint32_t)atoi(argv[2]),
-                                                       "console");
+                                                       "console", poll);
 
         if (err != ESP_OK)
         {
-            cmdline_printf("keep refused (%s): 1..86400 s, or off\n",
+            cmdline_printf("keep refused (%s): 1..86400 s [nopoll], or off\n",
                            esp_err_to_name(err));
             return 1;
         }
@@ -151,11 +154,13 @@ static int cmd_sleep(int argc, char **argv)
 
     if (st.keep_awake_s > 0)
     {
-        cmdline_printf("  kept awake by %s: %lu s left (the critical floor "
-                       "still applies)\n",
+        cmdline_printf("  kept awake by %s: %lu s left, the car %s (the "
+                       "critical floor still applies)\n",
                        (st.keep_awake_by[0] != '\0') ? st.keep_awake_by
                                                      : "a client",
-                       (unsigned long)st.keep_awake_s);
+                       (unsigned long)st.keep_awake_s,
+                       st.keep_awake_poll ? "stays polled"
+                                          : "not polled under the sleep voltage");
     }
 
     if (st.hold_s > 0)
@@ -190,8 +195,9 @@ esp_err_t sleep_manager_register_cli(void)
     {
         .command = "sleep",
         .help = "Sleep status; `sleep hold <min>` keeps the device awake "
-                "(1..30, three per boot); `sleep keep <secs>|off` keeps it "
-                "awake as an app would (1..86400); `sleep now [secs]` puts "
+                "(1..30, three per boot); `sleep keep <secs> [nopoll]|off` "
+                "keeps it awake as an app would (1..86400; the car stays "
+                "polled unless `nopoll`); `sleep now [secs]` puts "
                 "it to sleep, with a wake time (10..604800); `sleep test "
                 "<secs>` forces a timed test sleep",
         .func = cmd_sleep,

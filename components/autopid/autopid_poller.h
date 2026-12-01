@@ -52,8 +52,11 @@ autopid_stats_t *ap_core_stats(void);
 /* ---- autopid_poller.c ------------------------------------------------------- */
 
 /** Create the poller task. @p batt_q carries the voltage-pause events
- *  (battery_monitor_event_t), NULL = no voltage pause. Once. */
-void ap_poller_start(QueueHandle_t batt_q);
+ *  (battery_monitor_event_t), NULL = no voltage pause. @p follows_sleep:
+ *  that pause is the one at the sleep voltage, which a keep-awake lease
+ *  that polls lifts while it runs (sleep_manager_keep_awake_polls(),
+ *  2026-12-01); a threshold the user typed is not lifted. Once. */
+void ap_poller_start(QueueHandle_t batt_q, bool follows_sleep);
 
 /** Fill the `paused_*` flags of @p out. */
 void ap_poller_pauses(autopid_stats_t *out);

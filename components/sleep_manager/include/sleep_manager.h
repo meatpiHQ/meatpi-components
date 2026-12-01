@@ -71,7 +71,8 @@
  *
  * A client's requests (Ali, 2026-12-01: Home Assistant and apps): keep the
  * device awake for a time (a lease over the sleep delay, 24 h at most a
- * request, renewed by its owner; the critical floor does not know it),
+ * request, renewed by its owner; the critical floor does not know it; the
+ * car stays polled under the sleep voltage unless the request says no),
  * put it to sleep now, and put it to sleep with a wake time (10 s to 7
  * days). Runtime only, never saved. sleep_manager_keep_awake(),
  * sleep_manager_request_sleep(), `POST /api/sleep/keep_awake`,
@@ -136,6 +137,9 @@ typedef struct
     /* a client's requests (2026-12-01) */
     uint32_t              keep_awake_s; /**< seconds left of a keep-awake
                                              lease (0: none) */
+    bool                  keep_awake_poll; /**< that lease keeps the car
+                                             polled under the sleep voltage
+                                             (false with none) */
     char                  keep_awake_by[SLEEP_MANAGER_BY_LEN]; /**< who asked
                                              for it ("" with none) */
     uint32_t              wake_after_s; /**< the wake time of a sleep that was
@@ -184,13 +188,22 @@ esp_err_t sleep_manager_hold(uint32_t minutes);
  *  it). The critical floor and the boot-loop guard do not know it: a battery
  *  that low sleeps the device all the same. Runtime only, never saved.
  *  @p by: who asks, for the log and the status (NULL = not said).
+ *  @p poll (Ali, 2026-12-01: optional, on by default in the routes): the car
+ *  stays polled while the lease runs. AutoPID pauses its requests under the
+ *  sleep voltage so a parked car's ECUs are not kept awake; a device that is
+ *  kept awake for its values (a charging session) would then stay awake and
+ *  bring none. false: awake only, the pause as the settings have it.
  *  ESP_ERR_INVALID_ARG out of range, ESP_ERR_INVALID_STATE before the start
  *  or asleep, ESP_ERR_NOT_ALLOWED while a sleep that was asked for is about
  *  to begin. */
-esp_err_t sleep_manager_keep_awake(uint32_t seconds, const char *by);
+esp_err_t sleep_manager_keep_awake(uint32_t seconds, const char *by, bool poll);
 
 /** End a keep-awake lease now (ESP_OK with none running too). */
 esp_err_t sleep_manager_keep_awake_end(void);
+
+/** True while a keep-awake lease runs that keeps the car polled. For
+ *  AutoPID's poller, once a pass: no lock, one byte read. */
+bool sleep_manager_keep_awake_polls(void);
 
 /** Put the device to sleep on a client's request (Ali, 2026-12-01), whatever
  *  the `enabled` setting says; the entry begins a few seconds later, so the

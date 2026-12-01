@@ -209,6 +209,7 @@ esp_err_t autopid_start(void)
 
     int pause_below_mv = ap_settings_pause_below_mv();
     float resume_v = 0.0f; /* 0 = the fixed threshold's + 0.3 V rule */
+    bool follows_sleep = false; /* the pause is the sleep voltage's */
 
     if (pause_below_mv == 0 && ap_settings_pause_follow_sleep())
     {
@@ -222,6 +223,7 @@ esp_err_t autopid_start(void)
         {
             pause_below_mv = (int)(sst.sleep_v * 1000.0f);
             resume_v = sst.wake_v;
+            follows_sleep = true;
             ESP_LOGI(TAG, "request pause follows sleep voltage "
                      "(%.2f V, resumes at %.2f V)", sst.sleep_v, sst.wake_v);
         }
@@ -256,7 +258,7 @@ esp_err_t autopid_start(void)
     ap_dtc_db_load_all();
     ap_dbc_load_all();
 
-    ap_poller_start(s_batt_q);
+    ap_poller_start(s_batt_q, follows_sleep);
     s_started = true;
     ESP_LOGI(TAG, "started (%s; %u pids / %u params, %u groups)",
              s_enabled ? "enabled" : "disabled by settings",

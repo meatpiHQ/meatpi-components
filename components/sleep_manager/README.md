@@ -104,7 +104,7 @@ few seconds between a sleep request and its entry and the calls themselves
 are `sleep_manager_request.c`, which edits the policy under the state task's
 lock (`sm_task_claim()`), as the hold does.
 
-- **Keep awake** (`sleep_manager_keep_awake(seconds, by)`, 1 s to 24 h) is a
+- **Keep awake** (`sleep_manager_keep_awake(seconds, by, poll)`, 1 s to 24 h) is a
   lease over the sleep delay: while it runs the ladder's entry waits for the
   later of the delay and the lease's end, and the countdown names that end.
   It may be asked for at any time, also on a healthy battery (the hold of
@@ -117,6 +117,20 @@ lock (`sm_task_claim()`), as the hold does.
   and the boot-loop guard do not know the lease** (Ali: "low battery always
   wins"): under 11.90 V for 300 s the device sleeps all the same, and the
   countdown names the floor.
+  **A lease keeps the car polled unless its owner says no** (Ali, the same
+  day: "optional, on by default"; `poll`, true in the routes when left out).
+  AutoPID pauses its requests under the sleep voltage so that a parked car's
+  control units are not kept awake, and a device that is kept awake for its
+  values (a charging session whose 12 V stays low) stayed awake and read
+  nothing: measured on the bench, `paused_voltage` true and not one request
+  in 20 s under a lease at 12.5 V. With `poll` the pause waits for the
+  lease's end (`sleep_manager_keep_awake_polls()`, one byte the poller reads
+  once a pass; AutoPID lifts only the pause that follows the sleep voltage,
+  a `pause_below_mv` the user typed still holds). With `poll` false the
+  device is awake and the pause stays: what a download or a look at the page
+  wants. The status says which (`keep_awake_poll`), and it ends with the
+  lease however that ends: its time, its owner, the floor, a sleep that was
+  asked for.
 - **Sleep now** (`sleep_manager_request_sleep(0, by)`): the policy goes
   straight to SLEEPING, whatever the `enabled` setting says. The entry
   begins `SM_REQUEST_GRACE_MS` (3 s) after the call, so the caller's answer
@@ -336,7 +350,7 @@ which runs with the cache off: a PSRAM stack there was an interrupt-watchdog
 reset at the first nap, 2026-07-07; this line read "PSRAM" until 2026-12-01)
 and the FreeRTOS objects. A client's requests add about 60 bytes of state
 and no task. Host tests:
-`host_test/` (49 tests; fifteen of them on a client's requests,
+`host_test/` (50 tests; sixteen of them on a client's requests,
 `test_requests.c`, 2026-12-01: the lease over the sleep delay and not over
 the floor, set ahead, ended, run out, replaced, across the clock wrap; the
 refusal without a wake time; a requested sleep waking by voltage, waiting

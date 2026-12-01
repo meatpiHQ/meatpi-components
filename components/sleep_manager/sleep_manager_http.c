@@ -79,6 +79,7 @@ static int status_json(char *body, size_t len)
                     "\"hold_s\":%lu,\"holds_left\":%u,\"holds_max\":%u,"
                     "\"activity_s\":%lu,\"activity_why\":\"%s\","
                     "\"keep_awake_s\":%lu,\"keep_awake_by\":\"%s\","
+                    "\"keep_awake_poll\":%s,"
                     "\"wake_after_s\":%lu,\"request_by\":\"%s\"}",
                     st.enabled ? "true" : "false", state_str(st.state),
                     st.voltage, st.sleep_v, st.wake_v,
@@ -89,6 +90,7 @@ static int status_json(char *body, size_t len)
                     (unsigned)st.holds_max, (unsigned long)st.activity_s,
                     st.activity_why != NULL ? st.activity_why : "",
                     (unsigned long)st.keep_awake_s, st.keep_awake_by,
+                    st.keep_awake_poll ? "true" : "false",
                     (unsigned long)st.wake_after_s, st.request_by);
 }
 
@@ -203,11 +205,13 @@ static void body_by(const cJSON *in, char *by, size_t len)
     snprintf(by, len, "%s", cJSON_IsString(item) ? item->valuestring : "");
 }
 
-/* POST /api/sleep/keep_awake {"seconds":1..86400,"by"?}: a client keeps the
- * device awake (Ali, 2026-12-01). A lease: the sleep delay waits while it
- * runs, the critical floor does not; a new call replaces it, so its owner
- * renews it. Answers the status; 400 out of range, 409 while a sleep that
- * was asked for is about to begin, or asleep. */
+/* POST /api/sleep/keep_awake {"seconds":1..86400,"by"?,"poll"?}: a client
+ * keeps the device awake (Ali, 2026-12-01). A lease: the sleep delay waits
+ * while it runs, the critical floor does not; a new call replaces it, so its
+ * owner renews it. `poll` (true when left out): the car stays polled under
+ * the sleep voltage while the lease runs. Answers the status; 400 out of
+ * range or a `poll` that is not true or false, 409 while a sleep that was
+ * asked for is about to begin, or asleep. */
 static esp_err_t keep_handler(httpd_req_t *req)
 {
     char by[SLEEP_MANAGER_BY_LEN * 2];
@@ -222,6 +226,9 @@ static esp_err_t keep_handler(httpd_req_t *req)
     bool ok = cJSON_IsNumber(s) && s->valuedouble >= 1 &&
               s->valuedouble <= 86400;
     uint32_t seconds = ok ? (uint32_t)s->valuedouble : 0;
+    const cJSON *pl = cJSON_GetObjectItemCaseSensitive(in, "poll");
+    bool poll_ok = pl == NULL || cJSON_IsBool(pl);
+    bool poll = pl == NULL || cJSON_IsTrue(pl); /* on unless it says no */
 
     body_by(in, by, sizeof(by));
     cJSON_Delete(in);
@@ -231,7 +238,12 @@ static esp_err_t keep_handler(httpd_req_t *req)
         return send_error(req, "400 Bad Request", "seconds must be 1..86400");
     }
 
-    esp_err_t err = sleep_manager_keep_awake(seconds, by);
+    if (!poll_ok)
+    {
+        return send_error(req, "400 Bad Request", "poll must be true or false");
+    }
+
+    esp_err_t err = sleep_manager_keep_awake(seconds, by, poll);
 
     if (err == ESP_ERR_NOT_ALLOWED)
     {

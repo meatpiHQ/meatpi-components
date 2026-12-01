@@ -116,6 +116,7 @@ typedef struct
     /* a client's requests (2026-12-01), "A client's requests" below */
     bool                  keep;       /* a keep-awake lease runs       */
     uint32_t              t_keep;     /* its end                       */
+    bool                  keep_poll;  /* it keeps the car polled too   */
     bool                  timed;      /* this sleep has a wake time    */
     uint32_t              t_wake;     /* that wake time                */
     bool                  volt_armed; /* a wake by voltage is armed:
@@ -136,7 +137,11 @@ void sm_policy_init(sm_policy_t *p);
  * the lease's end). It may be set at any time, also on a healthy battery,
  * ends by itself, and its owner renews it. The critical floor does not
  * know it: a battery under SM_CRITICAL_V still sleeps the device (Ali:
- * "low battery always wins"), and so does the boot-loop guard.
+ * "low battery always wins"), and so does the boot-loop guard. A lease
+ * keeps the car polled as well unless its owner says no (Ali, "optional,
+ * on by default"): AutoPID's pause under the sleep voltage waits for the
+ * lease's end (sm_keep_polls(), sleep_manager_keep_awake_polls()). Awake
+ * and silent is what a download wants, not what a charging session wants.
  *
  * A REQUESTED SLEEP goes straight to SLEEPING. With a wake time it wakes
  * by that timer (not while the battery is under the critical floor, the
@@ -156,14 +161,18 @@ void sm_policy_init(sm_policy_t *p);
 #define SM_BY_LEN            SLEEP_MANAGER_BY_LEN /* who asked, with the
                                                      terminator            */
 
-/** Start or replace the lease: it ends @p keep_ms from @p now_ms. */
-void sm_keep_set(sm_policy_t *p, uint32_t now_ms, uint32_t keep_ms);
+/** Start or replace the lease: it ends @p keep_ms from @p now_ms. @p poll:
+ *  the car stays polled under the sleep voltage while it runs. */
+void sm_keep_set(sm_policy_t *p, uint32_t now_ms, uint32_t keep_ms, bool poll);
 
 /** End it now. */
 void sm_keep_end(sm_policy_t *p);
 
 /** What is left of it at @p now_ms, in ms (0: none, or run out). */
 uint32_t sm_keep_left_ms(const sm_policy_t *p, uint32_t now_ms);
+
+/** A lease runs at @p now_ms and keeps the car polled. */
+bool sm_keep_polls(const sm_policy_t *p, uint32_t now_ms);
 
 /** One pass over the lease: true ONCE, when it has run out (and is dropped). */
 bool sm_keep_expired(sm_policy_t *p, uint32_t now_ms);
@@ -353,8 +362,13 @@ bool sm_request_pending(uint32_t *due_ms);
 bool sm_request_due(sm_policy_t *p, const sm_cfg_t *cfg, float volts,
                     uint32_t now_ms);
 
-/** Once a pass: a lease that ran out is dropped, one I line. */
+/** Once a pass: a lease that ran out is dropped, one I line; what
+ *  sleep_manager_keep_awake_polls() answers is brought up to date. */
 void sm_request_tick(sm_policy_t *p, uint32_t now_ms);
+
+/** A sleep entry begins, whatever its cause: no lease keeps the car polled
+ *  from here on. The state task, in front of the entry sequence. */
+void sm_request_entering(void);
 
 /** The status's request fields (`keep_awake_*`, `wake_after_s`, `request_by`). */
 void sm_request_status(sleep_manager_status_t *out, const sm_policy_t *p,

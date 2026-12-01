@@ -12,7 +12,7 @@
  *        the hold (same day): ten more minutes on request, on both
  *        deadlines. The OBD chip through the naps is test_chip_watch.c,
  *        a client's requests (2026-12-01) are test_requests.c.
- *        Expected output: 49 Tests 0 Failures 0 Ignored.
+ *        Expected output: 50 Tests 0 Failures 0 Ignored.
  */
 #include "unity.h"
 

@@ -272,6 +272,7 @@ void sm_policy_init(sm_policy_t *p)
     p->t_periodic = 0;
     p->keep = false;
     p->t_keep = 0;
+    p->keep_poll = false;
     p->timed = false;
     p->t_wake = 0;
     p->volt_armed = true; /* every sleep but a requested one wakes by voltage */
@@ -285,10 +286,11 @@ static bool under_wake(const sm_cfg_t *cfg, float volts)
     return volts < cfg->wake_v - SM_WAKE_DELTA_V;
 }
 
-void sm_keep_set(sm_policy_t *p, uint32_t now_ms, uint32_t keep_ms)
+void sm_keep_set(sm_policy_t *p, uint32_t now_ms, uint32_t keep_ms, bool poll)
 {
     p->keep = true;
     p->t_keep = now_ms + keep_ms;
+    p->keep_poll = poll;
 }
 
 void sm_keep_end(sm_policy_t *p)
@@ -299,6 +301,11 @@ void sm_keep_end(sm_policy_t *p)
 uint32_t sm_keep_left_ms(const sm_policy_t *p, uint32_t now_ms)
 {
     return p->keep ? ms_left(p->t_keep, now_ms) : 0;
+}
+
+bool sm_keep_polls(const sm_policy_t *p, uint32_t now_ms)
+{
+    return p->keep_poll && sm_keep_left_ms(p, now_ms) > 0;
 }
 
 bool sm_keep_expired(sm_policy_t *p, uint32_t now_ms)

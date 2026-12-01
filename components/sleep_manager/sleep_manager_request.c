@@ -56,6 +56,11 @@ static struct
     char     keep_by[SM_BY_LEN]; /* who holds the keep-awake lease         */
 } s_req;
 
+/* A lease runs and keeps the car polled: written under the lock (the calls
+   below, the state task's pass, an entry), read without it by AutoPID's
+   poller once a pass (sleep_manager_keep_awake_polls()). */
+static volatile bool s_polls;
+
 /* who asked, for a log line */
 static const char *who(const char *by)
 {
@@ -118,6 +123,18 @@ void sm_request_tick(sm_policy_t *p, uint32_t now_ms)
         ESP_LOGI(TAG, "keep awake of %s ran out", who(s_req.keep_by));
         s_req.keep_by[0] = '\0';
     }
+
+    s_polls = sm_keep_polls(p, now_ms);
+}
+
+void sm_request_entering(void)
+{
+    s_polls = false;
+}
+
+bool sleep_manager_keep_awake_polls(void)
+{
+    return s_polls;
 }
 
 void sm_request_status(sleep_manager_status_t *out, const sm_policy_t *p,
@@ -126,6 +143,7 @@ void sm_request_status(sleep_manager_status_t *out, const sm_policy_t *p,
     uint32_t left_ms = sm_keep_left_ms(p, now_ms);
 
     out->keep_awake_s = (left_ms + 999u) / 1000u;
+    out->keep_awake_poll = sm_keep_polls(p, now_ms);
     sm_by_copy(out->keep_awake_by, sizeof(out->keep_awake_by),
                (left_ms > 0) ? s_req.keep_by : "");
     out->wake_after_s = s_req.wake_after_s;
@@ -134,7 +152,7 @@ void sm_request_status(sleep_manager_status_t *out, const sm_policy_t *p,
 
 /* ---- the public calls (another task) ---------------------------------------- */
 
-esp_err_t sleep_manager_keep_awake(uint32_t seconds, const char *by)
+esp_err_t sleep_manager_keep_awake(uint32_t seconds, const char *by, bool poll)
 {
     if (seconds < SM_KEEP_MIN_S || seconds > SM_KEEP_MAX_S)
     {
@@ -163,9 +181,11 @@ esp_err_t sleep_manager_keep_awake(uint32_t seconds, const char *by)
     }
     else
     {
-        fresh = sm_keep_left_ms(p, now) == 0;
-        sm_keep_set(p, now, seconds * 1000u);
+        /* a lease that changes what it asks for is a new one to the log */
+        fresh = sm_keep_left_ms(p, now) == 0 || sm_keep_polls(p, now) != poll;
+        sm_keep_set(p, now, seconds * 1000u, poll);
         sm_by_copy(s_req.keep_by, sizeof(s_req.keep_by), by);
+        s_polls = poll;
     }
 
     sm_task_release();
@@ -173,9 +193,10 @@ esp_err_t sleep_manager_keep_awake(uint32_t seconds, const char *by)
     /* one I line a lease: its owner renews it every few minutes */
     if (err == ESP_OK && fresh)
     {
-        ESP_LOGI(TAG, "kept awake on request of %s for %lu s: the sleep delay "
-                 "waits, the critical floor does not", who(s_req.keep_by),
-                 (unsigned long)seconds);
+        ESP_LOGI(TAG, "kept awake on request of %s for %lu s, the car %s: the "
+                 "sleep delay waits, the critical floor does not",
+                 who(s_req.keep_by), (unsigned long)seconds,
+                 poll ? "stays polled" : "not polled under the sleep voltage");
     }
     else if (err == ESP_OK)
     {
@@ -199,6 +220,7 @@ esp_err_t sleep_manager_keep_awake_end(void)
 
     sm_keep_end(p);
     s_req.keep_by[0] = '\0';
+    s_polls = false;
     sm_task_release();
 
     if (was_on)

@@ -1429,6 +1429,22 @@ bytes at most`.
 | `sw` | pin 1, 33.3 kbit/s | the OBD chip |
 | `ch` | pins 12 and 13, 500 kbit/s | the OBD chip |
 
+### `wait_ms` or `listen_ms`?
+
+Both make the chip wait longer after sending, for different answers:
+
+| | `wait_ms` | `listen_ms` |
+|---|---|---|
+| Waits for | the answer to each frame: a module replying to the request (`$22 8090` → `641 62 80 90 ..`) | whatever the bus carries afterwards: a broadcast nobody addressed to WiCAN (a lock's state, a key fob press) |
+| When | after every frame, before the next | once, after the last frame |
+| On the chip | `ATST` (the reply timeout) | one `ATMA` (a monitor of the whole bus) |
+| What comes back | in the reply: `reply` / `replies` | to the AutoPID filters of that bus (their values update); the reply carries counts (`listen`) |
+| Buses | `obd`, `ms`, `sw`, `ch` | `ms`, `sw`, `ch` |
+| Range | 4 to 1020 ms | 0 to 5000 ms |
+
+A read that a module answers needs `wait_ms`; a state the car announces by
+itself needs `listen_ms` and a filter for its frame. They can be combined.
+
 ### A module that answers late (2026-12-02)
 
 Through the chip each frame gets 100 ms for an answer (`ATST19` in the

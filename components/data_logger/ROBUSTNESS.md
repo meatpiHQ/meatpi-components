@@ -28,7 +28,7 @@ on the card. The table below says what happens to each place per case.
 
 | # | Case | Before | Now | Still at risk |
 |---|---|---|---|---|
-| 1 | Power cut / EN reset **mid-commit, sqlite** | `journal_mode=MEMORY` and the port compiled with `SQLITE_NO_SYNC`: a torn commit left the file malformed; the logger reopened the same file forever and dropped every record | The port syncs again (`SQLITE_NO_SYNC 0`: `esp32_Sync` = fflush+fsync), `journal_mode=PERSIST` (rollback journal on the card, header zeroed per commit: no create/delete churn) + `synchronous=FULL`: a commit is atomic, the next open rolls a hot journal back | the batch in flight (≤ `flush_ms` of samples) |
+| 1 | Power cut / EN reset **mid-commit, sqlite** | `journal_mode=MEMORY` and the port compiled with `SQLITE_NO_SYNC`: a torn commit left the file malformed; the logger reopened the same file forever and dropped every record | Meant since 2026-09-07: the port syncs, `journal_mode=PERSIST` + `synchronous=FULL`, a commit is atomic and the next open rolls a hot journal back. **Found 2026-12-03: not so** ("What the SQLite port does not do" below). The flush and `fsync` after each batch are real (`esp32_Sync`), but no PRAGMA runs and the port keeps the rollback journal in RAM, so a cut in the middle of a commit can leave a torn file. A torn file is caught when a table scan at resume or a later write meets the damage (case 5: set aside, salvaged), not before | the batch in flight (≤ `flush_ms` of samples); a file torn by the cut (case 5 for what SQLite can still read). Not tested with power cuts |
 | 2 | Power cut mid-write, **text** files (csv / jsonl / candump / asc) | the torn last line stayed; the next boot appended after it | resume cuts the file back to its last newline (`dl_recover_text_keep`, `truncate()`) before appending | the torn line + the batch in flight |
 | 3 | Power cut mid-write, **binary .wdl** | a torn record made everything after it unreadable; the next boot appended after the garbage | resume walks the file and truncates to the last complete record (`dl_recover_wdl_scan`); files over 16 MB are not resumed (the walk is a full read): a new file starts. `wdl_dump.py` already stops at a torn tail | the torn record + the batch in flight |
 | 4 | Power cut, **mf4 / blf** | single-use files with in-place header patches per commit | unchanged: a cut leaves stale header counts, readers see fewer records | the batch in flight |
@@ -47,8 +47,8 @@ on the card. The table below says what happens to each place per case.
 
 The rings already batch in PSRAM; the write cadence is `batch_rows` (256)
 or `flush_ms`. `flush_ms` now defaults to **5000 ms** (was 1000): five
-times fewer commits, and with case 1 fixed each commit is one journal
-write + two fsyncs, so the card sees far fewer, larger, atomic writes.
+times fewer commits, each one the changed pages and a sync, so the card
+sees far fewer, larger writes (not atomic ones: case 1).
 The trade: a power cut costs up to 5 s of samples; a crash or a restart
 costs nothing (cases 6 to 8). The param ring grew to 2048 records so a
 5 s batch at the fastest autopid rate is a small fraction of it.
@@ -62,10 +62,14 @@ costs nothing (cases 6 to 8). The param ring grew to 2048 records so a
 - **Trust nothing that answers nothing.** With `SQLITE_OMIT_INTEGRITY_CHECK`
   in the port, `PRAGMA quick_check` returned no row and the first build
   set every good file aside. The port now builds the check, yet it still
-  answers nothing (open question, `rc 101`), so a missing answer counts
-  as *unknown*, never as corrupt, and the effective resume check is the
+  answers nothing (`rc 101`), so a missing answer counts as *unknown*,
+  never as corrupt, and the effective resume check is the
   `SELECT COUNT(*)` scan of each table that `sq_open` runs anyway: it
-  walks the whole b-tree and returns `SQLITE_CORRUPT` on a torn file.
+  walks a b-tree and returns `SQLITE_CORRUPT` on a torn one. The open
+  question was answered on 2026-12-03: the port's file layer answers
+  every PRAGMA itself, so none runs ("What the SQLite port does not do"
+  below). And SQLite may count a table by its smallest index, so the scan
+  does not see all damage to the table itself.
 
 ## Boot safety
 
@@ -74,8 +78,9 @@ costs nothing (cases 6 to 8). The param ring grew to 2048 records so a
   the boot path.
 - A corrupt or unreadable file is set aside inside the writer task; the
   main loop, HTTP and everything else never wait for it.
-- `quick_check` runs only for files ≤ 8 MB (≈ a few seconds on the
-  card); bigger files are trusted until a write fails.
+- `quick_check` is asked only for files ≤ 8 MB (≈ a few seconds on the
+  card); bigger files are trusted until a write fails. It does not run
+  today ("What the SQLite port does not do" below).
 - Salvage is attempted **once**, right after detection: a crash during
   salvage leaves `<name>.corrupt` (never retried) and a valid, partial
   `<name>.db` that the next boot simply resumes.
@@ -289,6 +294,75 @@ What stays as it was:
   while tasks on the other core can touch it. No fault is tied to them;
   they are not part of this change.
 
+## A database file that is not the logger's (2026-12-03)
+
+The card comes out of the unit, and a file can be uploaded to it
+(`/api/fs`). A SQLite database file carries SQL of its own, its schema:
+triggers, views, the expressions of an index or of a default value. SQLite
+compiles that text and runs it when the file is used. Until this change the
+logger went on in any `.db` file that had the name of its series, so SQL from
+a file on the card ran inside the unit (bench, `.\test.ps1 logdbfile`, the
+firmware before the change):
+
+| What the file carried | What happened |
+|---|---|
+| a trigger on `frames` | it ran with every frame the logger wrote: 255 rows written by the file's own SQL |
+| a trigger that calls a SQL function of the port (`shox96_0_2c`) | it ran, 277 rows: the port's functions could be called from a file |
+| a view in the place of a table | the stream stood still: "views may not be indexed", a retry every 10 s, no frame written, 7 errors, no fault |
+
+Now a file from the card is not trusted:
+
+- **Every connection is hardened** (`sq_harden`: the writer's, and both
+  ends of the salvage copy) with the settings sqlite.org names for a file
+  that is not trusted (`sqlite.org/security.html`): no trigger fires, no
+  view opens, a function in a schema runs only if SQLite marks it
+  harmless, the schema table cannot be written, and the limits (statement
+  length, columns, expression depth, the parser's stack and more) are
+  sized for the logger's own statements. The build options set the same
+  as the floor (`sqlite3/config_ext.h`).
+- **A file is resumed only when its schema is the logger's own, word for
+  word** (`sq_file_verdict`: every row of `sqlite_master` must be one of
+  the seven objects the logger creates, with the SQL text the logger
+  writes). Anything else makes the file a stranger. So does a schema that
+  cannot be read, for example a file that asks for the write-ahead log,
+  which this build does not have.
+- **A stranger is treated like a corrupt file** (case 5): set aside as
+  `<name>.corrupt`, byte for byte as it was, the fault
+  `logger_file_corrupt` names it, the rows SQLite can read from the
+  logger's own tables are copied into a fresh file of the old name (by a
+  hardened connection: nothing of the file's SQL runs), and logging goes
+  on in a new file.
+- **An error that says nothing about the file** (the card, the unit's
+  memory) gives no verdict: the file is closed and tried again, never set
+  aside for that.
+- **The port's own SQL functions are gone**, and SQLite itself is 3.54.1
+  with eight more years of fixes (`sqlite3/PROVENANCE.md`).
+- **A file written by an earlier firmware is the logger's own**: its
+  schema has the same words, and the logger goes on in it (the bench keeps
+  a file of 6.0.0-beta.17 as a fixture for this).
+
+What this does not cover: a file whose schema is right and whose pages are
+made to hit a fault inside SQLite. Against that stand SQLite 3.54.1's own
+checks and the hardened settings; the per-page check the logger asks for
+(`cell_size_check`) does not run today (next section).
+
+## What the SQLite port does not do (found 2026-12-03)
+
+Found while the SQLite update was tested, true for every release so far, and
+not changed with the update: each is a decision of its own. The details and
+the measurements are in `sqlite3/PROVENANCE.md`.
+
+1. **No PRAGMA runs.** The port's file layer answers every PRAGMA itself,
+   so SQLite takes it as handled. For the logger: `quick_check` at resume
+   and `cell_size_check` never ran, and `journal_mode` and `synchronous`
+   are SQLite's defaults whatever `sq_open` asks for. With a port that
+   passes them on (a test build) the check of a 0.5 MB file took 0.8 s
+   and the stream wrote 260 frames/s against 263 to 273.
+2. **The rollback journal is in RAM**, never on the card. A power cut in
+   the middle of a commit leaves nothing to roll back with (case 1).
+3. **The page cache holds no pages** (1 KB against pages of 4 KB). This is
+   the likely reason the SQLite stream writes about 260 frames/s.
+
 ## Surfaces
 
 - `GET /api/logger`: `names{used, cap, refused}` (the name table: what it
@@ -315,6 +389,24 @@ What stays as it was:
   (test_recover.c), the export's query values (test_main.c); 49 tests
   pass (2026-11-22). The name table's rules (test_registry.c, 7 cases,
   2026-11-29); 58 tests pass.
+- Bench, 2026-12-03, a file that is not the logger's and the SQLite update
+  ("A database file that is not the logger's"): `.\test.ps1 logdbfile`
+  (`tools/testbench/system/log_dbfile_bench.py`) on the bench unit. Per case
+  a file is put on the card under the name the logger would go on in, the
+  logger is started and 200 frames are sent from the console.
+
+  | Build | Verdict | What happened |
+  |---|---|---|
+  | before (image `58e5ef90...`, SQLite 3.25.2) | `LOG DBFILE FAIL` | the table of that section: a file's trigger ran with every frame (255 and 277 rows), a view stopped the stream; no file was set aside, no fault. The earlier firmware's own file passed |
+  | SQLite 3.54.1 with the option list of 2018 | not reached | the unit restarted at the first statement on every existing file and parked after three crashes (`SQLITE_OMIT_TEMPDB`, `sqlite3/PROVENANCE.md`) |
+  | this change (image `96616a1f...`, SQLite 3.54.1) | `LOG DBFILE PASS`, 35 checks, 118 s (`test-reports/2026-12-03_2230_logdbfile.md`) | the four stranger files (a trigger, a trigger calling a function of the port, a view, a file that asks for the write-ahead log) set aside byte for byte, each with its fault; 0 rows written by a file's SQL; the 200 frames of every case in a file of the logger's; the rows of the logger's tables copied (3 of 3); the file of 6.0.0-beta.17 carried on from 400 to 600 frames, no fault |
+
+  On the same image: `.\test.ps1 lognames` and `.\test.ps1 logburst` pass,
+  the logger bench over the USB link passes (`DATALOG PASS`, 25 checks),
+  and 10000 frames go into a new `.db` file at 263 frames/s, as on
+  6.0.0-beta.17 as released. No E line of data_logger besides the ones the
+  cases ask for, no unexpected reset, stack headroom `dl_writer` 5280 B and
+  `dl_can` 1008 B, the internal heap's floor 44 KB.
 - Bench, 2026-12-03, a burst of CAN frames right after a restart ("A
   cache line written back while the other core uses it"): `.\test.ps1
   logburst` (`tools/testbench/system/log_burst_bench.py`) on the bench

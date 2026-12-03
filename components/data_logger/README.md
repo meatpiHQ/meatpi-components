@@ -335,8 +335,13 @@ business is what happens to rows when that clock is set or moves:
 ## Robustness (power cuts, crashes, corrupt files)
 
 See `ROBUSTNESS.md` (2026-09-07): the fail-case matrix and what each
-case costs. In short: sqlite commits are atomic (the port syncs again,
-`journal_mode=PERSIST` + `synchronous=FULL`); text and `.wdl` files get
+case costs. In short: a sqlite batch is flushed and synced to the card, but
+a commit is not atomic across a power cut (found 2026-12-03: the port keeps
+the rollback journal in RAM and runs no PRAGMA, `ROBUSTNESS.md` "What the
+SQLite port does not do"); a `.db` file from the card is resumed only when
+its schema is the logger's own, word for word, and is set aside like a
+corrupt one otherwise (`ROBUSTNESS.md` "A database file that is not the
+logger's"); text and `.wdl` files get
 their torn tail cut on resume; a corrupt file is set aside as
 `<name>.corrupt` (fault `logger_file_corrupt`, best-effort salvage into a
 fresh file of the old name, `tools/db_recover.py` for the thorough pass)
@@ -427,11 +432,16 @@ no longer depends on the flash worker (`filesystem`, the stream helpers).
 Legacy toggled `journal_mode` per store call and got the DELETE-journal
 worst case; setting the pragmas once + batching was the 5.6× fix
 (`BENCHMARKS.md`: legacy 130 → tuned 724 rows/s; littlefs-on-SD
-rejected, 7 to 13× slower everywhere). Until 2026-09-07 the port also
-compiled out xSync and ran `journal_mode=MEMORY`: fast, but a power cut
-mid-commit corrupted the file. Now: sync on, `journal_mode=PERSIST`,
-`synchronous=FULL` (ROBUSTNESS.md case 1); the extra fsyncs are paid
-for by the 5 s default batch.
+rejected, 7 to 13× slower everywhere). Since 2026-09-07 `sq_open` asks
+for `journal_mode=PERSIST` and `synchronous=FULL` (ROBUSTNESS.md case 1).
+
+Read this with one fact found on 2026-12-03: **the port runs no PRAGMA at
+all** (its file layer answers each one itself, `sqlite3/PROVENANCE.md`
+"What the port does not do"). So the gain measured in `BENCHMARKS.md`
+cannot have come from a pragma: what is left is the batching and the
+prepared statements (not measured again). The statements stay in the code
+as the record of what is meant, and become live the day the port passes
+them on.
 
 ## Footprint
 

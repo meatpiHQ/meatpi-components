@@ -28,14 +28,25 @@
  *        requirement, not style. Takes a dl_sq_ctx_t since 2026-07-09
  *        (two streams can both pick sqlite = two open .db files).
  *
- * Pragma hygiene per BENCHMARKS.md (the 5.6× fix): everything set ONCE
- * at open, plus forever-prepared INSERTs. Since 2026-09-07 (ROBUSTNESS.md
- * case 1) the commits are ATOMIC: the port syncs again (SQLITE_NO_SYNC
- * off), journal_mode=PERSIST (rollback journal on the card, header zeroed
- * per commit, no create/delete churn) and synchronous=FULL. A resumed
- * file gets PRAGMA quick_check first; SQLITE_CORRUPT/NOTADB anywhere sets
- * the ctx's `corrupt` flag so the writer sets the file aside instead of
+ * Everything is set ONCE at open, plus forever-prepared INSERTs
+ * (BENCHMARKS.md, the 5.6× fix). SQLITE_CORRUPT/NOTADB anywhere sets the
+ * ctx's `corrupt` flag so the writer sets the file aside instead of
  * retrying it (that loop dropped every record on the bench).
+ *
+ * THE PRAGMAS BELOW DO NOT RUN (found 2026-12-03, sqlite3/PROVENANCE.md
+ * "What the port does not do"): the port answers every PRAGMA itself, so
+ * sqlite takes it as handled. journal_mode, synchronous, quick_check and
+ * cell_size_check are sqlite's defaults whatever is asked here, and the
+ * port keeps the rollback journal in RAM: a commit is NOT atomic across a
+ * power cut (ROBUSTNESS.md case 1). The statements stay as they are, the
+ * record of what was meant, until the port is changed.
+ *
+ * Since 2026-12-03 a file from the card is not trusted (ROBUSTNESS.md "A
+ * database file that is not the logger's"): every connection gets the
+ * settings sqlite.org names for an untrusted file (sq_harden), and a file
+ * is resumed only when its schema is the logger's own, word for word
+ * (sq_file_verdict). The only SQL text sqlite compiles here is the
+ * firmware's.
  *
  * Schema: params(id, source, name UNIQUE) + records(ts, param_id,
  * value REAL) + frames(ts, id, ext, rtr, dlc, data BLOB), ts-indexed,
@@ -135,20 +146,30 @@ static esp_err_t sq_exec(dl_sq_ctx_t *c, const char *sql)
     return err;
 }
 
+/* ---- the schema, said once ------------------------------------------------------
+   Each object from its name on, exactly as the statement that creates it
+   says it. sqlite keeps that text in the file ("CREATE TABLE " + the text),
+   and sq_file_verdict compares a resumed file with it byte for byte: a
+   changed letter here makes every file written before it a stranger (it is
+   set aside and its rows are copied out). A new object is ADDED to the
+   list; an old one keeps its words. */
+#define SQ_T_PARAMS  "params (id INTEGER PRIMARY KEY, source TEXT, name TEXT, " \
+                     "UNIQUE(source, name))"
+#define SQ_T_RECORDS "records (ts INTEGER, param_id INTEGER, value REAL)"
+#define SQ_T_FRAMES  "frames (ts INTEGER, id INTEGER, ext INTEGER, rtr INTEGER, " \
+                     "dlc INTEGER, data BLOB)"
+/* the clock stepped while the file was open (2026-10-13): rows with
+   ts <= the step's ts - delta_ms were stamped on the old clock */
+#define SQ_T_CLOCK   "clock_steps (ts INTEGER, delta_ms INTEGER, source TEXT)"
+#define SQ_I_RECORDS "records_ts ON records(ts)"
+#define SQ_I_FRAMES  "frames_ts ON frames(ts)"
+
 static esp_err_t sq_tables(sqlite3 *db)
 {
-    if (dl_exec(db, "CREATE TABLE IF NOT EXISTS params ("
-                "id INTEGER PRIMARY KEY, source TEXT, name TEXT, "
-                "UNIQUE(source, name));") != ESP_OK ||
-        dl_exec(db, "CREATE TABLE IF NOT EXISTS records ("
-                "ts INTEGER, param_id INTEGER, value REAL);") != ESP_OK ||
-        dl_exec(db, "CREATE TABLE IF NOT EXISTS frames ("
-                "ts INTEGER, id INTEGER, ext INTEGER, rtr INTEGER, "
-                "dlc INTEGER, data BLOB);") != ESP_OK ||
-        /* the clock stepped while the file was open (2026-10-13): rows
-           with ts <= the step's ts - delta_ms were stamped on the old clock */
-        dl_exec(db, "CREATE TABLE IF NOT EXISTS clock_steps ("
-                "ts INTEGER, delta_ms INTEGER, source TEXT);") != ESP_OK)
+    if (dl_exec(db, "CREATE TABLE IF NOT EXISTS " SQ_T_PARAMS ";") != ESP_OK ||
+        dl_exec(db, "CREATE TABLE IF NOT EXISTS " SQ_T_RECORDS ";") != ESP_OK ||
+        dl_exec(db, "CREATE TABLE IF NOT EXISTS " SQ_T_FRAMES ";") != ESP_OK ||
+        dl_exec(db, "CREATE TABLE IF NOT EXISTS " SQ_T_CLOCK ";") != ESP_OK)
     {
         return ESP_FAIL;
     }
@@ -158,15 +179,151 @@ static esp_err_t sq_tables(sqlite3 *db)
 
 static esp_err_t sq_indexes(sqlite3 *db)
 {
-    if (dl_exec(db, "CREATE INDEX IF NOT EXISTS records_ts "
-                "ON records(ts);") != ESP_OK ||
-        dl_exec(db, "CREATE INDEX IF NOT EXISTS frames_ts "
-                "ON frames(ts);") != ESP_OK)
+    if (dl_exec(db, "CREATE INDEX IF NOT EXISTS " SQ_I_RECORDS ";") != ESP_OK ||
+        dl_exec(db, "CREATE INDEX IF NOT EXISTS " SQ_I_FRAMES ";") != ESP_OK)
     {
         return ESP_FAIL;
     }
 
     return ESP_OK;
+}
+
+/* ---- a file from the card is not trusted (2026-12-03) ---------------------------
+   The card comes out of the unit, and a file can be uploaded to it. A
+   database file carries SQL of its own (its schema: triggers, views,
+   expressions in an index or a default), and sqlite compiles and runs that
+   text when the file is used. Two things keep it out:
+
+   - sq_harden, on every connection: the settings sqlite.org/security.html
+     names for a file that is not trusted. No trigger fires, no view opens,
+     a function in the schema runs only if sqlite marks it harmless, the
+     schema table cannot be written, a damaged cell is caught on the page,
+     and the limits are sized for the logger's own statements.
+   - sq_file_verdict, before a file is resumed: every object of its schema
+     must be one of the logger's own, word for word. Anything else makes the
+     file a stranger: the writer sets it aside like a corrupt one, copies
+     out the rows sqlite can read (dl_sq_salvage, a hardened connection
+     too) and goes on in a fresh file. */
+
+static void sq_harden(sqlite3 *db)
+{
+    (void)sqlite3_db_config(db, SQLITE_DBCONFIG_DEFENSIVE, 1, (int *)NULL);
+    (void)sqlite3_db_config(db, SQLITE_DBCONFIG_TRUSTED_SCHEMA, 0, (int *)NULL);
+    (void)sqlite3_db_config(db, SQLITE_DBCONFIG_ENABLE_TRIGGER, 0, (int *)NULL);
+    (void)sqlite3_db_config(db, SQLITE_DBCONFIG_ENABLE_VIEW, 0, (int *)NULL);
+
+    (void)sqlite3_limit(db, SQLITE_LIMIT_LENGTH, 1000000);
+    (void)sqlite3_limit(db, SQLITE_LIMIT_SQL_LENGTH, 4096);
+    (void)sqlite3_limit(db, SQLITE_LIMIT_COLUMN, 16);
+    (void)sqlite3_limit(db, SQLITE_LIMIT_EXPR_DEPTH, 10);
+    (void)sqlite3_limit(db, SQLITE_LIMIT_COMPOUND_SELECT, 2);
+    (void)sqlite3_limit(db, SQLITE_LIMIT_VDBE_OP, 25000);
+    (void)sqlite3_limit(db, SQLITE_LIMIT_FUNCTION_ARG, 8);
+    (void)sqlite3_limit(db, SQLITE_LIMIT_ATTACHED, 0);
+    (void)sqlite3_limit(db, SQLITE_LIMIT_LIKE_PATTERN_LENGTH, 50);
+    (void)sqlite3_limit(db, SQLITE_LIMIT_VARIABLE_NUMBER, 10);
+    (void)sqlite3_limit(db, SQLITE_LIMIT_TRIGGER_DEPTH, 1);
+    (void)sqlite3_limit(db, SQLITE_LIMIT_WORKER_THREADS, 0);
+    /* the parser's stack grows on the heap up to here (the default is
+       2500 entries); sqlite's own fixed stack was 100 until 3.45 */
+    (void)sqlite3_limit(db, SQLITE_LIMIT_PARSER_DEPTH, 100);
+
+    /* asks for nothing from the file. It does not run today (the port
+       answers every PRAGMA itself, the file's head); no harm either way */
+    (void)sqlite3_exec(db, "PRAGMA cell_size_check=ON;", NULL, NULL, NULL);
+}
+
+typedef struct
+{
+    const char *type;
+    const char *name;
+    const char *sql; /* NULL: an index sqlite makes itself */
+} sq_object_t;
+
+static const sq_object_t SQ_OURS[] =
+{
+    { "table", "params",                    "CREATE TABLE " SQ_T_PARAMS },
+    { "table", "records",                   "CREATE TABLE " SQ_T_RECORDS },
+    { "table", "frames",                    "CREATE TABLE " SQ_T_FRAMES },
+    { "table", "clock_steps",               "CREATE TABLE " SQ_T_CLOCK },
+    { "index", "records_ts",                "CREATE INDEX " SQ_I_RECORDS },
+    { "index", "frames_ts",                 "CREATE INDEX " SQ_I_FRAMES },
+    { "index", "sqlite_autoindex_params_1", NULL }, /* the UNIQUE of params */
+};
+
+typedef enum
+{
+    SQ_FILE_OURS,     /* every object is the logger's own (some may be missing) */
+    SQ_FILE_STRANGER, /* something else is in the schema, or it does not read as one */
+    SQ_FILE_UNREAD,   /* the card or the unit's memory: no verdict about the file */
+} sq_verdict_t;
+
+static bool sq_same(const unsigned char *a, const char *b)
+{
+    if (a == NULL || b == NULL)
+    {
+        return a == NULL && b == NULL;
+    }
+
+    return strcmp((const char *)a, b) == 0;
+}
+
+/* an error that says nothing about the file: the card, the memory, a lock */
+static bool rc_is_not_the_file(int rc)
+{
+    rc &= 0xFF;
+    return rc == SQLITE_IOERR || rc == SQLITE_NOMEM || rc == SQLITE_FULL ||
+           rc == SQLITE_CANTOPEN || rc == SQLITE_BUSY || rc == SQLITE_LOCKED ||
+           rc == SQLITE_INTERRUPT;
+}
+
+static sq_verdict_t sq_file_verdict(sqlite3 *db, const char *path)
+{
+    sqlite3_stmt *st = NULL;
+    sq_verdict_t v = SQ_FILE_OURS;
+    int rc = sqlite3_prepare_v2(db, "SELECT type, name, sql FROM sqlite_master;",
+                                -1, &st, NULL);
+
+    while (rc == SQLITE_OK && (rc = sqlite3_step(st)) == SQLITE_ROW)
+    {
+        const unsigned char *type = sqlite3_column_text(st, 0);
+        const unsigned char *name = sqlite3_column_text(st, 1);
+        const unsigned char *sql = sqlite3_column_text(st, 2);
+        bool ours = false;
+
+        for (size_t i = 0; i < sizeof(SQ_OURS) / sizeof(SQ_OURS[0]) && !ours; i++)
+        {
+            ours = sq_same(type, SQ_OURS[i].type) &&
+                   sq_same(name, SQ_OURS[i].name) &&
+                   sq_same(sql, SQ_OURS[i].sql);
+        }
+
+        if (!ours)
+        {
+            ESP_LOGE(TAG, "%s: not a file of the logger's (its schema holds "
+                     "the %.12s '%.32s', or other words for it)", path,
+                     type ? (const char *)type : "?",
+                     name ? (const char *)name : "?");
+            v = SQ_FILE_STRANGER;
+            break;
+        }
+
+        rc = SQLITE_OK;
+    }
+
+    if (v == SQ_FILE_OURS && rc != SQLITE_DONE)
+    {
+        /* the schema did not load or read to its end */
+        v = rc_is_not_the_file(rc) ? SQ_FILE_UNREAD : SQ_FILE_STRANGER;
+        ESP_LOG_LEVEL((v == SQ_FILE_STRANGER) ? ESP_LOG_ERROR : ESP_LOG_WARN,
+                      TAG, "%s: schema not read (%s)%s", path,
+                      sqlite3_errmsg(db),
+                      (v == SQ_FILE_STRANGER) ? ": not a file of the logger's"
+                                              : "");
+    }
+
+    sqlite3_finalize(st);
+    return v;
 }
 
 static esp_err_t sq_schema(sqlite3 *db)
@@ -209,9 +366,12 @@ static bool sq_count(dl_sq_ctx_t *c, const char *sql, uint64_t *out)
     return ok;
 }
 
-/* PRAGMA quick_check(1): "ok", or a damage report. No answer at all (a
- * build with the check omitted: that was the case on 2026-09-07 and it
- * set every good file aside) counts as UNKNOWN, never as corrupt. */
+/* PRAGMA quick_check(1): "ok", or a damage report. No answer at all
+ * counts as UNKNOWN, never as corrupt: on 2026-09-07 it set every good
+ * file aside. No answer is what every build gives so far, because the
+ * port answers the PRAGMA itself (the file's head); with a port that
+ * passes it on the check ran and said "ok" in 0.8 s for a 0.5 MB file
+ * (bench, 2026-12-03). */
 static bool sq_quick_check(sqlite3 *db)
 {
     sqlite3_stmt *st = NULL;
@@ -336,10 +496,24 @@ static esp_err_t sq_open(void *ctx, const char *path, bool frames)
     }
 
     c->db = db;
+    sq_harden(db);
+
+    /* a file that was on the card is the logger's own or it is not resumed
+       (a hot journal from a cut commit is rolled back by this first access) */
+    if (existing)
+    {
+        sq_verdict_t v = sq_file_verdict(db, path);
+
+        if (v != SQ_FILE_OURS)
+        {
+            c->corrupt = (v == SQ_FILE_STRANGER); /* the writer sets it aside */
+            sq_close(c);
+            return ESP_FAIL;
+        }
+    }
 
     /* a resumed file is checked before it is trusted (bounded: a few
-       seconds of card reads); a hot journal from a cut commit is rolled
-       back by this first access */
+       seconds of card reads) */
     if (existing && (uint64_t)sb.st_size <= DL_QUICKCHECK_MAX)
     {
         int64_t t0 = esp_timer_get_time();
@@ -398,11 +572,11 @@ static esp_err_t sq_open(void *ctx, const char *path, bool frames)
     c->ins_frame = st;
 
     /* resuming an existing file: seed the size estimates. These full
-       scans double as THE resume check: the port answers nothing to
-       PRAGMA quick_check (bench 2026-09-07), but walking each table's
-       btree surfaces SQLITE_CORRUPT on a torn file, which sets the
-       ctx's corrupt flag and fails the open (the writer sets the file
-       aside). */
+       scans double as THE resume check: PRAGMA quick_check does not run
+       (the file's head), but walking a btree surfaces SQLITE_CORRUPT on
+       a torn one, which sets the ctx's corrupt flag and fails the open
+       (the writer sets the file aside). sqlite may count a table by
+       its smallest index, so damage to the table itself can pass. */
     c->rows = 0;
     c->frame_rows = 0;
 
@@ -644,11 +818,19 @@ esp_err_t dl_sq_salvage(const char *src, const char *dst, bool frames,
         return ESP_FAIL;
     }
 
+    sq_harden(in); /* the file was set aside: trusted least of all */
     unlink(dst);
 
     /* tables only: the indexes are built once, after the copy (an index
        maintained per insert halved the salvage rate on the bench) */
-    if (sqlite3_open(dst, &out) != SQLITE_OK ||
+    int orc = sqlite3_open(dst, &out);
+
+    if (out != NULL)
+    {
+        sq_harden(out);
+    }
+
+    if (orc != SQLITE_OK ||
         dl_exec(out, "PRAGMA journal_mode=MEMORY;") != ESP_OK ||
         dl_exec(out, "PRAGMA synchronous=OFF;") != ESP_OK ||
         dl_exec(out, "PRAGMA temp_store=MEMORY;") != ESP_OK || /* the index sort: no temp file on the card (bench: "disk I/O error") */
@@ -770,9 +952,9 @@ esp_err_t dl_sq_salvage(const char *src, const char *dst, bool frames,
 
         (void)sqlite3_exec(out, "PRAGMA cache_size=-4096;", NULL, NULL, NULL);
 
-        if (sqlite3_exec(out, "CREATE INDEX IF NOT EXISTS records_ts "
-                         "ON records(ts); CREATE INDEX IF NOT EXISTS frames_ts "
-                         "ON frames(ts);", NULL, NULL, &errmsg) != SQLITE_OK)
+        if (sqlite3_exec(out, "CREATE INDEX IF NOT EXISTS " SQ_I_RECORDS "; "
+                         "CREATE INDEX IF NOT EXISTS " SQ_I_FRAMES ";",
+                         NULL, NULL, &errmsg) != SQLITE_OK)
         {
             ESP_LOGW(TAG, "salvage: ts index not built (%s); the file is "
                      "complete, queries just walk it", errmsg ? errmsg : "?");

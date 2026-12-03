@@ -1439,6 +1439,9 @@ wait back as it does after the setup's. The route's own limit is far
 longer, so nothing else changes; a request with `wait_ms` simply takes
 that much longer per frame that is not answered.
 
+Memory (measured 2026-12-02, `nm -S` on the WiCAN Pro image): 197 B of
+code (`ap_send_wait_parse`, `ap_send_wait_word`), no RAM.
+
 ```json
 {"bus": "obd", "id": "241", "data": "0322809000000000", "wait_ms": 300}
 ```
@@ -1468,6 +1471,11 @@ filter on that bus`, `the chip did not start the monitor`. Only `ms`, `sw`
 and `ch`: the park never listens on the car's own bus, and `can`'s filters
 are fed by the controller already. A filter's parameters are copied eight
 at a time in the job's task (the poller's copy buffer is the poller's).
+
+Memory (measured 2026-12-02, `nm -S` on the WiCAN Pro image): PSRAM
+`.bss` 1,856 B for the job's copy of eight filter parameters
+(`s_job_prm`) and 16 B for what it heard (`s_heard`); 354 B of code
+(`ap_park_job_listen`). No task, no heap.
 
 ### What goes to the chip
 

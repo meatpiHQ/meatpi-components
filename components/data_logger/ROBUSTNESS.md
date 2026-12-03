@@ -201,6 +201,94 @@ what a unit can meet in one run; then the first refused name is a W line
 and the fault `logger_names_full`, every refusal counts in
 `names.refused`, and a restart (not a power cut) frees the table.
 
+## A cache line written back while the other core uses it (2026-12-03)
+
+The write-back of the indices (above, 2026-11-22) brought a fault of its
+own, in the firmware from 6.0.0-beta.15 to beta.17: with the logger on and
+a busy CAN stream the unit restarted on its own, and frames could be
+written wrongly.
+
+Found by the `live` stage's logger bench (leg 4: three bursts of 20000
+frames from the console right after a restart) when it ran again; every
+`live` report from 2026-10-14 to 2026-12-03 had skipped it ("USB-NCM
+192.168.82.1 not up"). Measured with a loop of that leg (a planned restart,
+the log files removed, three bursts; `internal/dl_ring_race/tools/dl_loop.py`):
+
+| Image | Rounds | Ended in a reset nobody asked for |
+|---|---|---|
+| 6.0.0-beta.17 as released | 14 | 8 |
+| the same code in the build of 2026-12-03 | 14 | 7 |
+| a test image, the write-back as released | 10 | 5 |
+| the test image, the write-back under the lock | 14 | 0 |
+| the test image, the write-back through the IDF's frozen path | 14 | 0 |
+| this change | 20 | 0 |
+
+The crashes had no one place: `IntegerDivideByZero` in the push (the ring's
+length read as 0), `StoreProhibited` in the push's copy (the ring's buffer
+read as NULL, or as a wild address), `LoadProhibited` in the pop and in the
+binary engine's write (a record of no known kind), once `Cache error`. In
+rounds that went through, the count of written frames ran up to 61010,
+where it is 60110 to 60122 in every round with the fix (the 60000 queued
+and the bench bus's own): more frames were written than had arrived.
+
+**The cause** is the ESP32-S3 erratum CACHE-126, "Cache Hit Error During
+Cache Write-Backs" (chip revisions v0.0 to v0.2, no fix scheduled): while a
+cache line is written back, an access to that line by an interrupt of the
+same CPU or by the other CPU counts as a miss. The line is loaded a second
+time, and from then on a read can take the wrong copy and a write can be
+lost. The errata page says the IDF works around it; the source says how far
+(`Cache_WriteBack_Addr` in `esp_rom/patches/esp_rom_cache_esp32s2_esp32s3.c`,
+the same in IDF 6.0.2 and 6.1): the cache is frozen for the other CPU only
+for the partial lines at the two ends of a range that is not aligned to the
+line size. A whole line goes through the ROM's plain write-back, with this
+CPU's interrupts off (`esp_cache_msync`) and nothing that keeps the other
+CPU away. `dl_core_commit_indices()` wrote two whole lines back, the two
+rings' indices, after every batch and without the lock, while the CAN drain
+task on the other core pushed records and read and wrote those very lines.
+
+A probe settled what is at risk (`internal/dl_ring_race/`, two PSRAM lines,
+a task that owns their content, a task on the other core that writes them
+back, 6 s a mode): on one core, under one mutex, and through the frozen
+path there was no wrong word in 27,000 to 210,000 write-backs; a task that
+works on OTHER lines (of the same cache set or another) is not disturbed
+(226,000 write-backs each); the plain write-back against the SAME lines
+from the other core took the unit down every time, also when the other
+task only read them. So the lines that are being written back are the ones
+at risk, and a reader counts as much as a writer.
+
+**The rule since** (`data_logger_envelope.c`, the notes "The lock and the
+write-backs"): whoever reads or writes a line that is written back while
+the logger runs holds the logger's lock, and so does the write-back.
+
+- `dl_core_commit_indices()` writes the two index lines back under the
+  lock. A push or a pop on the other core waits for it: the write-back
+  itself takes a few microseconds.
+- The readers of those lines that took no lock take it now: a ring's fill
+  and its dropped count (the writer's loop, `GET /api/logger`, the
+  console's pacing), the live length of the CAN ring.
+- The header's line (the names' count) and a name's lines go to the chip
+  when a name is added, under the lock as before. Their readers hold it
+  now: the names' count for `/api/logger`, the "is this name in use" of
+  every value pushed (`dl_core_param_used()`), and the writer's sweep of
+  the file ids at a new file, which takes the lock in steps of 64 names so
+  that a producer never waits for the whole table.
+
+What stays as it was:
+
+- The writer reads and writes a name's lines without the lock when it
+  writes one of the name's records. A name's own lines go to the chip
+  once, when the name is added, and no record of it exists before that
+  call returned; a neighbour's write-back shares only the partial lines at
+  its ends with it, which the IDF covers.
+- The write-back at a restart (`dl_core_commit()`) waits 200 ms for the
+  lock and then runs without it: a restart never waits for a producer, the
+  reset that follows drops the cache, and what reached the chip has its
+  checks (the record's CRC, the rings' sanity, the names' check).
+- `log_manager` and `restart_tracker` write their PSRAM state back the
+  same way (after every log line, at every change of the restart record)
+  while tasks on the other core can touch it. No fault is tied to them;
+  they are not part of this change.
+
 ## Surfaces
 
 - `GET /api/logger`: `names{used, cap, refused}` (the name table: what it
@@ -227,6 +315,22 @@ and the fault `logger_names_full`, every refusal counts in
   (test_recover.c), the export's query values (test_main.c); 49 tests
   pass (2026-11-22). The name table's rules (test_registry.c, 7 cases,
   2026-11-29); 58 tests pass.
+- Bench, 2026-12-03, a burst of CAN frames right after a restart ("A
+  cache line written back while the other core uses it"): `.\test.ps1
+  logburst` (`tools/testbench/system/log_burst_bench.py`) on the bench
+  unit: per round a planned restart and three bursts of 20000 frames from
+  the console; the round's files are decoded and must hold every frame
+  once, in the order it was queued.
+
+  | Build | Rounds | Verdict | What the files held |
+  |---|---|---|---|
+  | 6.0.0-beta.17 as released (image `6a7c9f0c...`) | 1: the rounds end at the first reset | `LOG BURST FAIL`, twice (over the bench AP, `test-reports/2026-12-03_1940_logburst.md`, and over the USB link) | not reached: the unit restarted during the bursts both times (`LoadProhibited` in `dl_writer`, 10 s after the start) |
+  | this change (image `58e5ef90...`) | 8 | `LOG BURST PASS`, 39 checks, 253 s (`test-reports/2026-12-03_1934_logburst.md`) | 60000 of 60000 frames in every round, once each and in order, none damaged; 69 to 73 frames of the bench bus besides; nothing dropped. Round 1 went on in a file that was on the card (268 KB) and crossed its rotation |
+
+  No E line of data_logger, no unexpected reset in 10 planned restarts,
+  stack headroom `dl_writer` 6880 B and `dl_can` 1104 B, the internal
+  heap's floor 40 KB.
+
 - Bench, 2026-11-29, the name table (issue #1107): `.\test.ps1 lognames`
   (`tools/testbench/system/log_names_bench.py`) on the bench unit, the
   logger on as sqlite with `autopid_log` changed (the reporter's

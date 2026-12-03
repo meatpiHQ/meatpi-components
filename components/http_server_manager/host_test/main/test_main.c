@@ -31,6 +31,17 @@ void test_token_table_by_name_and_hash(void);
 void test_token_table_full(void);
 void test_token_query_value_is_decoded(void);
 void test_auth_scan_hands_over_every_secret(void);
+void test_route_path_of_an_origin_form_target(void);
+void test_route_path_of_an_absolute_target(void);
+void test_route_path_none(void);
+void test_route_exact_path_and_method(void);
+void test_route_the_length_given_is_the_path(void);
+void test_route_first_registered_wins(void);
+void test_route_wildcard_and_optional_character(void);
+void test_route_any_method(void);
+void test_route_behind_the_table(void);
+void test_route_empty_table_and_bad_arguments(void);
+void test_route_taken_by_an_earlier_route(void);
 
 void app_main(void)
 {
@@ -62,5 +73,16 @@ void app_main(void)
     RUN_TEST(test_token_table_full);
     RUN_TEST(test_token_query_value_is_decoded);
     RUN_TEST(test_auth_scan_hands_over_every_secret);
+    RUN_TEST(test_route_path_of_an_origin_form_target);
+    RUN_TEST(test_route_path_of_an_absolute_target);
+    RUN_TEST(test_route_path_none);
+    RUN_TEST(test_route_exact_path_and_method);
+    RUN_TEST(test_route_the_length_given_is_the_path);
+    RUN_TEST(test_route_first_registered_wins);
+    RUN_TEST(test_route_wildcard_and_optional_character);
+    RUN_TEST(test_route_any_method);
+    RUN_TEST(test_route_behind_the_table);
+    RUN_TEST(test_route_empty_table_and_bad_arguments);
+    RUN_TEST(test_route_taken_by_an_earlier_route);
     UNITY_END();
 }

@@ -8,6 +8,11 @@ import pytest
 
 @pytest.mark.esp32
 def test_http_server_manager(dut):
+    # Two routes that could never be reached are refused at registration:
+    # the same path and method again, and a path behind a wildcard.
+    dut.expect_exact("REFUSED same=ESP_ERR_HTTPD_HANDLER_EXISTS "
+                     "behind_wildcard=ESP_ERR_HTTPD_HANDLER_EXISTS")
+
     # Specific API route wins over the catch-all.
     dut.expect("PING status=200")
 
@@ -28,5 +33,16 @@ def test_http_server_manager(dut):
     # Unknown path 404s; traversal is rejected with 400.
     dut.expect("NOPE status=404")
     dut.expect("TRAVERSAL status=400")
+
+    # The manager's own route matching (2026-12-03): registration order
+    # decides inside a family, a method no route has is 405, a route
+    # registered after the start is served, a WebSocket route after the
+    # start is refused, and the table holds the routes that were accepted
+    # (ping, the family's two, the late one, the three token routes).
+    dut.expect_exact("FAMILY one=200:one other=200:family")
+    dut.expect_exact("METHOD route=405 unknown=405")
+    dut.expect_exact("LATE reg=ESP_OK status=200 body=late")
+    dut.expect_exact("LATEWS reg=ESP_ERR_INVALID_STATE")
+    dut.expect_exact("TABLE used=7 cap=160")
 
     dut.expect_exact("TEST DONE")

@@ -16,7 +16,7 @@ application that covers every `/api` + `/ws` feature. Like v6 it is
 
 Only the selected UI is embedded; `main` calls both `web_ui_v2_register()`
 and `web_ui_register()` but the unselected one is a no-op. API/WS routes
-always win because the catch-all is installed last.
+always win because the asset catch-all stands behind the route table.
 
 Set it with `idf.py menuconfig` or in `sdkconfig.defaults`:
 ```
@@ -1152,6 +1152,37 @@ Probe: the firmware checkout's `tools/webui_preview/probe_app_tokens.mjs`
 (`APP TOKENS PROBE PASS`, 27 checks, in Chrome through playwright because
 the button's place is part of the claim; the mock's `appTokens`,
 `appTokenDeletes` and `appTokenRefuse`).
+
+## Secrets the device does not return (2026-12-03)
+
+The settings route hides four keys besides the passwords since 2026-12-03
+(`settings_manager/HTTP_API.md`): the Bluetooth passkey (a number, served as
+`null`), the dongle's SIM PIN and the two webhook addresses (served as `""`).
+The schema form engine (`formRow`) shows them the way it shows a password:
+
+- **The SIM PIN** joined `SECRET` (the name test): a masked field with
+  "show" and the placeholder "unchanged, type to replace".
+- **The webhook addresses** are in `HIDDEN_AT` (by component and key, because
+  "url" is no secret anywhere else): the same placeholder, typed in clear.
+- **The passkey** is in `HIDDEN_NUM`: the number field shows the placeholder
+  and sends `null` while nothing is typed. Before, an emptied number field
+  sent 0, which is the passkey 000000.
+- **Remove.** A blank keeps the stored value, so blanking a field no longer
+  removes it. The three text fields (`REMOVABLE`) have a Remove button: the
+  key is left out of the save and the device puts its default (empty) in.
+  The placeholder then reads "Will be removed when saved"; typing after it
+  takes the Remove back.
+
+What a person loses: the stored passkey, PIN and addresses cannot be read
+back on the page (the Home Assistant card still prints the registered
+address under "Webhook stats", from `GET /api/webhook`).
+
+Test: `tools/webui_preview/probe_hidden_secrets.mjs` (`HIDDEN SECRETS PROBE
+PASS`, 26 checks over the mock, which hides and keeps these keys the way the
+device does): each field empty with the placeholder, the stored value not on
+the page, an untouched save sends back what was served and the mock keeps
+its own, a typed value replaces it, a passkey typed and blanked again is
+`null` and never 0, Remove leaves the key out of the PUT.
 
 ## The new-car bar (2026-10-26)
 

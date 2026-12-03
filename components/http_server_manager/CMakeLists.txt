@@ -1,6 +1,7 @@
 idf_component_register(
     SRCS "http_server_manager.c"
          "http_server_manager_match.c"
+         "http_server_manager_route.c"
          "http_server_manager_serve.c"
          "http_server_manager_auth.c"
          "http_server_manager_token.c"

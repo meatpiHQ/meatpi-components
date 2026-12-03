@@ -16,8 +16,9 @@ glue depends **down** on them (Architecture §10). Feature components
 ## Routes implemented (authoritative detail lives next to each component)
 
 - **`/api/settings*`** (`settings_manager/HTTP_API.md`): list, GET with
-  password redaction + `degraded` flag, full-replace PUT (`""` password =
-  keep stored; validated; `changed` dedup), schema GET,
+  the secrets hidden + `degraded` flag, full-replace PUT (a secret sent
+  back as it was served = keep stored; validated; `changed` dedup), schema
+  GET,
   `POST /api/settings/submit` → `{"reboot":bool}` then a ~1 s-deferred
   `restart_tracker_restart(CONFIG_APPLY, CONFIG_SERVER)` iff anything changed.
 - **`/api/status`** (`dev_status_manager/HTTP_API.md`): every named bit,
@@ -87,9 +88,15 @@ down anyway).
 
 ## Tests
 
-- **Host (`host_test/`, 7 tests)**: the pure utility layer, password
-  redaction/unredaction (`""` keeps stored), settings route parsing
-  (name/schema/rejects), log-level mapping.
+- **Host (`host_test/`, 18 tests)**: the pure utility layer. The secrets
+  of a settings answer and their way back on a PUT (`""` keeps stored, in
+  rows by name or by index); since 2026-12-03 the keys hidden by component
+  and name (`ble_manager.passkey`, `espnetlink.sim_pin`, `ha_webhooks.url`
+  and `url2`: hidden in their own component only, the passkey as `null`,
+  `null` back keeps the stored number while `0` is a new passkey, a key
+  left out is not put back, a read followed by an untouched save gives the
+  stored document); settings route parsing (name/schema/rejects),
+  log-level mapping, the bridge of a jack.
 - **Target (`test_apps/`)**: full composed stack on the lwIP loopback,
   TWO-PHASE (reboots once through the real submit path), see
   `test_apps/README.md`. **Green on hardware 2026-07-03.**

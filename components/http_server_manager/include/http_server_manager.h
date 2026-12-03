@@ -84,7 +84,10 @@ typedef esp_err_t (*http_asset_fetch_fn_t)(const char *url, const char *dest_pat
 /** @brief Prepare server config. Nothing listens yet. */
 esp_err_t http_server_manager_init(void);
 
-/** @brief Start the server: install buffered routes, catch-all last, listen. */
+/** @brief Start the server and listen. The server itself is given the
+ *         WebSocket routes and one wildcard; a request on that wildcard is
+ *         matched against the manager's route table (registration order),
+ *         the asset catch-all behind it. */
 esp_err_t http_server_manager_start(void);
 
 /** @brief Stop the server and release resources. */
@@ -93,9 +96,21 @@ esp_err_t http_server_manager_stop(void);
 /**
  * @brief Register one API route.
  *
- * Before start: buffered and installed on start (in registration order).
- * After start: installed immediately on the live server.
- * The httpd_uri_t (and its handler/user_ctx) must outlive the server.
+ * The route goes into the manager's table and is matched there, in
+ * registration order, by httpd's own rule (httpd_uri_match_wildcard): the
+ * first route whose template and method fit answers. Before the start or
+ * after it, a route is served from the next request on. Exception: a
+ * WebSocket route registers before the start only (the server itself
+ * matches those, ESP_ERR_INVALID_STATE after it).
+ *
+ * A route that could never be reached is refused with
+ * ESP_ERR_HTTPD_HANDLER_EXISTS: the same path and method again, or a path
+ * that a wildcard registered before it already takes. A full table is
+ * ESP_ERR_NO_MEM. Each refusal is logged as an error.
+ *
+ * Call it from one task at a time (the composition root does). The
+ * handler and the user_ctx must outlive the server; the struct itself is
+ * copied.
  */
 esp_err_t http_server_manager_register_uri(const httpd_uri_t *uri);
 
@@ -156,8 +171,10 @@ void http_server_manager_capacity(size_t *used, size_t *cap);
  * @brief The underlying server handle, for APIs that require it (e.g. async
  *        WebSocket sends via httpd_ws_send_frame_async).
  * @return Handle, or NULL when not started.
- * @warning Escape hatch. Do not register handlers through it directly: use
- *          register_uri so ordering vs. the catch-all stays correct.
+ * @warning Escape hatch. Do not register handlers through it directly: the
+ *          server holds a wildcard for every path and method (the manager's
+ *          dispatcher), so it refuses any handler registered behind it, and
+ *          such a handler would bypass the gates.
  */
 httpd_handle_t http_server_manager_handle(void);
 

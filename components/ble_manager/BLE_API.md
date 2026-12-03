@@ -510,7 +510,10 @@ repository).
 ## 7. Settings that shape this interface
 
 `/api/settings/ble_manager` (reboot-to-apply): `enabled` (default false),
-`passkey` (123456), `tx_power_dbm` (9), `pairing_at_boot` (true),
+`passkey` (123456; since 2026-12-03 a settings answer serves it as `null`,
+like a password is served as `""`: an app cannot read the passkey back, it
+sends `null` to keep the stored one or a number to set a new one),
+`tx_power_dbm` (9), `pairing_at_boot` (true),
 `bonding` (true), `sc_only` (true), `conn_profile` (`ios` |
 `android_fast`), and since descriptor v4 (2026-09-21) `phy` (`1m` |
 `2m` | `coded` | `auto`, default `1m`) and `advertising` (`legacy` |

@@ -24,9 +24,21 @@ asset entry, fetch-on-miss (exactly one fetch via the injected stub, second
 request served locally, destination written atomically via
 `filesystem_write`), 404 for unknown paths, traversal rejected with 400.
 
+Since 2026-12-03 the manager's own route matching (README "Routes are
+matched by the manager"): a route that could never be reached is refused at
+its registration (the same path and method again, a path behind a wildcard),
+a specific route registered before the wildcard of its family answers its
+own path, a method no route has is 405 on a route's path and on an unknown
+one, a route registered after the start is served, a WebSocket route after
+the start is refused, and the table holds exactly the accepted routes. The
+three refusals each write an E line in the product; this app asks for them
+on purpose and reads the return code, so it silences the component's log
+for those calls (the run stays at `errors=0`).
+
 ## Expected result: serial markers, in this order (clean flash)
 
 ```
+REFUSED same=ESP_ERR_HTTPD_HANDLER_EXISTS behind_wildcard=ESP_ERR_HTTPD_HANDLER_EXISTS
 PING status=200 body={"pong":true}
 TOKENS status=200 body={"auth_enabled":false,"cap":8,"tokens":[]}
 INDEX status=200 match=1
@@ -35,12 +47,19 @@ MISS1 status=200 body=fetched-content fetches=1
 MISS2 status=200 body=fetched-content fetches=1
 NOPE status=404
 TRAVERSAL status=400
+FAMILY one=200:one other=200:family
+METHOD route=405 unknown=405
+LATE reg=ESP_OK status=200 body=late
+LATEWS reg=ESP_ERR_INVALID_STATE
+TABLE used=7 cap=160
 TEST DONE
 ```
 
 `Failed to post esp_http_server event` log lines are benign (no default event
-loop in this app; tracked in CHECKLIST). Last verified green: 2026-11-29 on
-WiCAN Pro (every marker above, `errors=0`).
+loop in this app; tracked in CHECKLIST). Last verified green: 2026-12-03 on
+WiCAN Pro with the manager's own route matching (every marker above,
+`errors=0`; `test-reports/2026-12-03_2013_target_http_server_manager.md` in
+the firmware repository).
 
 **The runner's judge is not the markers' judge.** `.\test.ps1 target` passes a
 run that reaches `TEST DONE` without a crash; it does not compare the markers

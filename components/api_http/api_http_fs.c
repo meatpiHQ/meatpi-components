@@ -318,6 +318,17 @@ static esp_err_t fs_upload_handler(httpd_req_t *req)
                               "invalid path (POST /api/fs/upload?path=...)");
     }
 
+    /* A folder the HTTP surface never reaches (the certificate sets, the
+       device's own backup copies) is 404 here like on every other route.
+       Until 2026-12-03 this route alone did not ask: a file sent to
+       /data/certs/<set>/client.crt was stored, and the certificate set had
+       a part nobody gave it through the certificate routes. The body is
+       not read: the server drops it behind the answer. */
+    if (filesystem_api_hidden(path))
+    {
+        return api_send_error(req, "404 Not Found", "not found");
+    }
+
     fs_upload_ctx_t ctx = { .err = ESP_OK };
     esp_err_t err = filesystem_write_open(path, &ctx.ws);
 

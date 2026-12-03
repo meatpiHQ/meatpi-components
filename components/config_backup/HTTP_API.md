@@ -61,7 +61,9 @@ The file, chunked, `Content-Disposition: attachment;
 filename="wican-<id>-<date>[-encrypted].json"`, `Cache-Control: no-store`.
 `include` defaults to the five file parts; `certs` is refused (400: it never
 leaves the device). `redact=1` blanks the secret keys and sets
-`"redacted": true`. `encrypt=1` seals the document with the device's key;
+`"redacted": true` (the Bluetooth passkey, the one secret that is a number,
+reads `null`; the list of keys is in the README). `encrypt=1` seals the
+document with the device's key;
 409 `download the key first` until the key file was downloaded once.
 
 Plain document:

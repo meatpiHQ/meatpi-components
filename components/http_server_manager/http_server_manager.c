@@ -22,12 +22,14 @@
 
 /**
  * @file http_server_manager.c
- * @brief Lifecycle and registries: the one httpd instance, buffered API routes,
+ * @brief Lifecycle and registries: the one httpd instance, the route table,
  *        asset tables, and the injected fetch-on-miss hook.
  *
- * Content-agnostic: components register routes and asset tables into it; the
- * wildcard catch-all is installed last so specific routes always win.
+ * Content-agnostic: components register routes and asset tables into it. A
+ * request is matched against the manager's own table (hsm_dispatch); the
+ * asset catch-all stands behind the table, so specific routes always win.
  */
+#include <stdatomic.h>
 #include <string.h>
 #include <unistd.h>
 
@@ -47,10 +49,14 @@ static const char *TAG = "http_server_manager";
 #endif
 
 /* Registries live in PSRAM .bss (prefer static in PSRAM, Coding Standard §2).
-   They are written only between init and start (single-threaded composition in
-   main) and read-only afterwards, so the catch-all reads them lock-free. */
+   The asset tables are written only between init and start (single-threaded
+   composition in main) and read-only afterwards, so the catch-all reads them
+   lock-free. The route table may still grow after the start: a row is
+   written whole before the count that makes it visible is stored, so the
+   server's task, which walks the table for every request, never reads half
+   a row. One writer at a time (the composition root, or one task). */
 static httpd_uri_t         s_uris[HSM_MAX_BUFFERED_URIS] EXT_RAM_BSS_ATTR;
-static size_t              s_uri_count;
+static atomic_size_t       s_uri_count;
 static const http_asset_t *s_tables[HSM_MAX_ASSET_TABLES] EXT_RAM_BSS_ATTR;
 static size_t              s_table_count;
 
@@ -59,11 +65,12 @@ static httpd_handle_t        s_server;
 static bool                  s_inited;
 
 /* per-request admission gate (network-trust lockdown) ---------------------
- * Every registered route is installed as a TRAMPOLINE whose user_ctx is
- * the original entry in s_uris[]; the trampoline consults the gate, then
- * restores the original user_ctx and chains to the original handler.
- * s_uris entries persist for the server's lifetime, so the ctx pointers
- * stay valid. */
+ * Every registered route is served through a TRAMPOLINE whose user_ctx is
+ * the original entry in s_uris[]: a WebSocket route is installed on the
+ * server that way, every other route gets it from the dispatcher
+ * (hsm_dispatch). The trampoline consults the gate, then restores the
+ * original user_ctx and chains to the original handler. s_uris entries
+ * persist for the server's lifetime, so the ctx pointers stay valid. */
 static http_request_gate_fn_t s_gate;
 
 esp_err_t http_server_manager_set_request_gate(http_request_gate_fn_t fn)
@@ -100,7 +107,7 @@ void http_server_manager_capacity(size_t *used, size_t *cap)
 {
     if (used != NULL)
     {
-        *used = s_uri_count;
+        *used = atomic_load(&s_uri_count);
     }
 
     if (cap != NULL)
@@ -223,7 +230,8 @@ static esp_err_t hsm_gate_ws_pre_handshake(httpd_req_t *req)
     return ESP_OK;
 }
 
-/** Install @p orig on the live server wrapped in the gate trampoline. */
+/** Install @p orig on the live server wrapped in the gate trampoline. Only
+ *  a WebSocket route is installed there (the dispatcher has the others). */
 static esp_err_t install_wrapped(const httpd_uri_t *orig)
 {
     httpd_uri_t wrapped = *orig;
@@ -239,6 +247,64 @@ static esp_err_t install_wrapped(const httpd_uri_t *orig)
     return httpd_register_uri_handler(s_server, &wrapped);
 }
 
+/* ---- the dispatcher (2026-12-03) ------------------------------------------
+ * The server holds the WebSocket routes (their handshake is its own work)
+ * and, behind them, ONE route that takes every path and every method. Its
+ * handler is this function: the request is matched against the manager's
+ * table (PSRAM) by the server's own rule, in registration order, and served
+ * through the same trampoline as before.
+ *
+ * Why: every route registered with the server costs it a 32 B record and a
+ * copy of the path, both in internal RAM (allocations of 32 B or less stay
+ * internal, CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL). 153 routes took 8,564 B;
+ * the WebSocket routes and the one wildcard take 192 B (bench 2026-12-03,
+ * README "Routes are matched by the manager"). */
+
+/* the asset server, behind every registered route. Outside s_uris[] on
+   purpose: the trampoline accounts it to the audit's catch-all row */
+static const httpd_uri_t s_catchall =
+{
+    .uri     = "/*",
+    .method  = HTTP_GET,
+    .handler = hsm_serve_catchall,
+};
+
+static esp_err_t hsm_dispatch(httpd_req_t *req)
+{
+    size_t path_len = 0;
+    size_t idx = 0;
+    const char *path = hsm_route_path(req->uri, req->method == HTTP_CONNECT,
+                                      &path_len);
+
+    if (path == NULL)
+    {
+        return ESP_FAIL; /* no path: the server ends such a request itself,
+                            before it would come here */
+    }
+
+    switch (hsm_route_find(s_uris, atomic_load(&s_uri_count), path, path_len,
+                           req->method, &idx))
+    {
+        case HSM_ROUTE_HIT:
+            req->user_ctx = (void *)&s_uris[idx];
+            return hsm_gate_trampoline(req);
+
+        case HSM_ROUTE_ASSET:
+            req->user_ctx = (void *)&s_catchall;
+            return hsm_gate_trampoline(req);
+
+        default:
+            break;
+    }
+
+    /* A method no route has on this path. The server's own answer, as when
+       it held every route: 405 without asking the gates, and the session
+       ended (a body the client sent with it is never read). */
+    ESP_LOGD(TAG, "no route for method %d on '%s'", req->method, req->uri);
+    httpd_resp_send_err(req, HTTPD_405_METHOD_NOT_ALLOWED, NULL);
+    return ESP_FAIL;
+}
+
 esp_err_t http_server_manager_init(void)
 {
     if (s_server != NULL)
@@ -251,7 +317,7 @@ esp_err_t http_server_manager_init(void)
     log_manager_register(&LOG_DESC); /* per-TAG level control (§9.2) */
     hsm_settings_register();         /* admin password (2026-07-19)    */
 
-    s_uri_count   = 0;
+    atomic_store(&s_uri_count, 0);
     s_table_count = 0;
     memset(s_uris, 0, sizeof(s_uris));
     memset((void *)s_tables, 0, sizeof(s_tables));
@@ -278,28 +344,46 @@ esp_err_t http_server_manager_register_uri(const httpd_uri_t *uri)
         return ESP_ERR_INVALID_STATE;
     }
 
-    if (s_uri_count >= HSM_MAX_BUFFERED_URIS)
+    size_t count = atomic_load(&s_uri_count);
+
+    if (count >= HSM_MAX_BUFFERED_URIS)
     {
         ESP_LOGE(TAG, "route buffer full (%d), '%s' rejected",
                  HSM_MAX_BUFFERED_URIS, uri->uri);
         return ESP_ERR_NO_MEM;
     }
 
-    /* buffer ALWAYS (the trampoline ctx must outlive the request);
-       after start additionally install on the live server */
-    s_uris[s_uri_count] = *uri;
+    /* A route that could never be reached: the same path and method again,
+       or a path a wildcard registered before it already takes. The server
+       refused such a route itself while it held them all, but only at the
+       start, and then the whole server stayed down. Here it costs the one
+       registration. */
+    int taken = hsm_route_taken_by(s_uris, count, uri->uri, uri->method);
 
-    if (s_server != NULL)
+    if (taken >= 0)
     {
-        esp_err_t err = install_wrapped(&s_uris[s_uri_count]);
-
-        if (err != ESP_OK)
-        {
-            return err;
-        }
+        ESP_LOGE(TAG, "route %s '%s' rejected: '%s', registered before it, "
+                 "already answers it", http_method_str(uri->method), uri->uri,
+                 s_uris[taken].uri);
+        return ESP_ERR_HTTPD_HANDLER_EXISTS;
     }
 
-    s_uri_count++;
+    /* A WebSocket route is the server's own to match (the handshake), and it
+       must stand before the wildcard there. Once the server runs, its route
+       list is not ours to reorder from another task. (No loss: a route
+       registered after the start was refused before this change too, the
+       asset catch-all "already answered" every GET.) */
+    if (s_server != NULL && uri->is_websocket)
+    {
+        ESP_LOGE(TAG, "WebSocket route '%s' rejected: the server is running, "
+                 "a WebSocket route registers before the start", uri->uri);
+        return ESP_ERR_INVALID_STATE;
+    }
+
+    /* the row first, then the count that makes it visible: after the start
+       the server's task matches against this table while we write */
+    s_uris[count] = *uri;
+    atomic_store(&s_uri_count, count + 1);
     return ESP_OK;
 }
 
@@ -425,7 +509,10 @@ esp_err_t http_server_manager_start(void)
     httpd_config_t config = HTTPD_DEFAULT_CONFIG();
     config.server_port      = HTTP_SERVER_MANAGER_PORT;
     config.uri_match_fn     = httpd_uri_match_wildcard;
-    config.max_uri_handlers = HSM_MAX_BUFFERED_URIS + 1;   /* + the catch-all */
+    /* what the server itself holds: the WebSocket routes and the one
+       wildcard (hsm_dispatch). Sized for a table of nothing but WebSocket
+       routes: a slot is one pointer */
+    config.max_uri_handlers = HSM_MAX_BUFFERED_URIS + 1;
     config.lru_purge_enable = true;
     config.close_fn         = session_close;
 #if !CONFIG_FREERTOS_UNICORE
@@ -480,10 +567,19 @@ esp_err_t http_server_manager_start(void)
         return err;
     }
 
-    /* Buffered API routes first, in registration order (each behind the
-       gate trampoline)... */
-    for (size_t i = 0; i < s_uri_count; i++)
+    /* The WebSocket routes first, in registration order (each behind the
+       gate trampoline): the handshake is the server's own work, so these
+       it must hold itself... */
+    size_t count = atomic_load(&s_uri_count);
+    unsigned held = 0;
+
+    for (size_t i = 0; i < count; i++)
     {
+        if (!s_uris[i].is_websocket)
+        {
+            continue;
+        }
+
         err = install_wrapped(&s_uris[i]);
 
         if (err != ESP_OK)
@@ -494,29 +590,32 @@ esp_err_t http_server_manager_start(void)
             s_server = NULL;
             return err;
         }
+
+        held++;
     }
 
-    /* ...catch-all strictly last, so every specific route wins. */
-    static const httpd_uri_t catchall =
+    /* ...then the one route for everything else, strictly last: its handler
+       matches the request against the table, the asset catch-all behind it. */
+    static const httpd_uri_t dispatch =
     {
         .uri     = "/*",
-        .method  = HTTP_GET,
-        .handler = hsm_serve_catchall,
+        .method  = HTTP_ANY,
+        .handler = hsm_dispatch,
     };
 
-    err = install_wrapped(&catchall);
+    err = httpd_register_uri_handler(s_server, &dispatch);
 
     if (err != ESP_OK)
     {
-        ESP_LOGE(TAG, "catch-all install failed: %s", esp_err_to_name(err));
+        ESP_LOGE(TAG, "dispatcher install failed: %s", esp_err_to_name(err));
         httpd_stop(s_server);
         s_server = NULL;
         return err;
     }
 
-    ESP_LOGI(TAG, "listening on :%d (%u routes, %u asset tables)",
-             HTTP_SERVER_MANAGER_PORT,
-             (unsigned)s_uri_count, (unsigned)s_table_count);
+    ESP_LOGI(TAG, "listening on :%d (%u routes, %u of them WebSocket routes "
+             "held by the server, %u asset tables)", HTTP_SERVER_MANAGER_PORT,
+             (unsigned)count, held, (unsigned)s_table_count);
     return ESP_OK;
 }
 
@@ -542,7 +641,7 @@ httpd_handle_t http_server_manager_handle(void)
 
 const httpd_uri_t *hsm_route_at(size_t idx)
 {
-    return (idx < s_uri_count) ? &s_uris[idx] : NULL;
+    return (idx < atomic_load(&s_uri_count)) ? &s_uris[idx] : NULL;
 }
 
 const http_asset_t *const *hsm_asset_tables(size_t *count_out)

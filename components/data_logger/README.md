@@ -403,6 +403,13 @@ no longer depends on the flash worker (`filesystem`, the stream helpers).
   the table filled to its cap and 50 names beyond (counted, one W line,
   the fault), a plain restart that frees the names while 5 records queued
   behind the paused gate are written under their own name. TESTING.md.
+- A burst right after a restart: `tools/testbench/system/log_burst_bench.py`
+  (`.\test.ps1 logburst`, `LOG BURST PASS`, 2026-12-03): 8 rounds of a
+  planned restart and three bursts of 20000 frames from the console
+  (`logger frametest`); every burst queued, no reset, nothing dropped, and
+  the round's files hold all 60000 frames once and in the order they were
+  queued (ROBUSTNESS.md "A cache line written back while the other core
+  uses it"). TESTING.md.
 - Live: `tools/testbench/data_logger_bench.py` (`test.ps1` stage
   `live datalog`), the full format matrix with CONTENT validation
   (python sqlite3 / csv / wdl_dump byte-exact vs PCAN-sent frames),

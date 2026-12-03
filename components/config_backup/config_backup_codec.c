@@ -46,11 +46,15 @@ typedef struct
 } secret_extra_t;
 
 /* usernames and the addresses that carry a token: out of a file without
-   sensitive data, on top of the api_http suffixes */
+   sensitive data, on top of the api_http suffixes. Since 2026-12-03 also
+   the SIM PIN and the Bluetooth passkey (a number), which api_http hides in
+   its settings answers too (its own list: api_http_util.c). */
 static const secret_extra_t SECRET_EXTRA[] =
 {
     { "mqtt_manager",      "username"       },
     { "espnetlink",        "apn_user"       },
+    { "espnetlink",        "sim_pin"        },
+    { "ble_manager",       "passkey"        },
     { "ha_webhooks",       "url"            },
     { "ha_webhooks",       "url2"           },
     { "data_destinations", "url"            },
@@ -109,6 +113,17 @@ static void redact_value(cJSON *node, const char *component)
                  cb_key_is_secret(component, item->string))
         {
             cJSON_SetValuestring(item, "");
+        }
+        else if (cJSON_IsNumber(item) && item->string != NULL &&
+                 cb_key_is_secret(component, item->string))
+        {
+            /* a secret number (the Bluetooth passkey): no value of its range
+               can stand for "left out", so the key stays and reads null. A
+               number holds no allocation, the node changes its kind in
+               place and keeps the flag bits above the kind. */
+            item->type = (item->type & ~0xFF) | cJSON_NULL;
+            item->valuedouble = 0;
+            item->valueint = 0;
         }
     }
 }
@@ -196,6 +211,14 @@ void cb_unredact(cJSON *data, const cJSON *stored, const char *component)
                  cJSON_IsString(was) && was->valuestring[0] != '\0')
         {
             cJSON_SetValuestring(item, was->valuestring);
+        }
+        else if (cJSON_IsNull(item) && cJSON_IsNumber(was) &&
+                 cb_key_is_secret(component, item->string))
+        {
+            /* the secret number a redacted file left out: this device's own */
+            item->type = (item->type & ~0xFF) | cJSON_Number;
+            item->valuedouble = was->valuedouble;
+            item->valueint = was->valueint;
         }
     }
 }

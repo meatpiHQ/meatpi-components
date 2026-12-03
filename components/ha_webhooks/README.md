@@ -315,4 +315,7 @@ identical on every product built from the V6 core.
 See `HTTP_API.md` in this directory. Routes: `GET/POST/DELETE
 /api/webhook`. Settings: `/api/settings/ha_webhooks` (version 2: `enabled`,
 `url`, `url2`, `interval_s`, `data_mode`, `gzip`, `manual_override`,
-`cert_set`, `networks`, `rev`, `rev_sum`, `cli`).
+`cert_set`, `networks`, `rev`, `rev_sum`, `cli`). The two addresses carry
+the webhook id and are served as `""` by the settings route since
+2026-12-03 (`HTTP_API.md`, "Settings"); `GET /api/webhook` still returns
+them.

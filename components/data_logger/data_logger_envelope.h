@@ -62,6 +62,8 @@ void              dl_core_names(uint32_t *used, uint32_t *refused);
 bool              dl_core_pop(int st, dl_record_t *rec);
 uint32_t          dl_core_fill(int st);
 dl_param_entry_t *dl_core_param(int idx);
+/* a slot of the name table holds a name (false for a number outside the table) */
+bool              dl_core_param_used(int idx);
 void              dl_core_forget_db_ids(void);  /* after every open of the params file */
 void              dl_core_commit_indices(void); /* after a batch reached the card */
 

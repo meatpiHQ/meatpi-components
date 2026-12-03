@@ -6,8 +6,9 @@ Service component that owns the firmware's single HTTP server (`httpd_handle_t`)
 port, socket configuration, and lifecycle. It is content-agnostic: it knows
 nothing about dashboards or settings. Components register **API routes**
 (`httpd_uri_t` handlers) and **static asset tables** (`http_asset_t`) into it;
-the manager serves assets through one wildcard catch-all installed last, so
-specific routes always win. Assets can be embedded blobs (`EMBED_FILES`) or
+the manager matches every request against its own route table and serves
+assets through a catch-all that stands behind the table, so specific routes
+always win. Assets can be embedded blobs (`EMBED_FILES`) or
 filesystem files (VFS path: SD or internal), with optional **fetch-on-miss**:
 a missing file with a `source_url` is downloaded once via an injected fetcher,
 then served locally on every later request. See `ARCHITECTURE.md` §8.
@@ -17,9 +18,9 @@ then served locally on every later request. See `ARCHITECTURE.md` §8.
 `include/http_server_manager.h`:
 
 - `esp_err_t http_server_manager_init(void)`: prepare config; nothing listens yet.
-- `esp_err_t http_server_manager_start(void)`: install buffered routes, catch-all last, listen.
+- `esp_err_t http_server_manager_start(void)`: start the server and listen. The server itself gets the WebSocket routes and one wildcard; everything else is matched in the manager's table ("Routes are matched by the manager" below).
 - `esp_err_t http_server_manager_stop(void)`: stop and release.
-- `esp_err_t http_server_manager_register_uri(const httpd_uri_t *uri)`: one API route. Buffered before start; installed live after start. The struct must outlive the server.
+- `esp_err_t http_server_manager_register_uri(const httpd_uri_t *uri)`: one API route, into the manager's table (the struct is copied; the handler and `user_ctx` must outlive the server). Before the start or after it, the route is served from the next request on; a WebSocket route registers before the start only (`ESP_ERR_INVALID_STATE` after it). A route that could never be reached is refused with `ESP_ERR_HTTPD_HANDLER_EXISTS` (the same path and method again, or a path behind a wildcard registered earlier), a full table with `ESP_ERR_NO_MEM`; each refusal is an E line. One caller at a time (the composition root).
 - `esp_err_t http_server_manager_register_handlers(const httpd_uri_t *uris, size_t count)`: batch form.
 - `esp_err_t http_server_manager_register_assets(const http_asset_t *table)`, sentinel-terminated asset table. **Pre-start only** (tables are read lock-free by the catch-all). Earlier tables win on conflicts.
 - `esp_err_t http_server_manager_set_asset_fetcher(http_asset_fetch_fn_t fn)`: inject the fetch-on-miss downloader (main wires the download component's ensure-present here). NULL disables; misses then 404 with `source_url` logged.
@@ -27,7 +28,7 @@ then served locally on every later request. See `ARCHITECTURE.md` §8.
 - `esp_err_t http_server_manager_set_lock_gate(http_lock_gate_fn_t fn)`: a lock gate `bool fn(int method, const char *uri)` (2026-11-27, the script engine's ECU flash lock). The same trampoline asks it after the admission gate and the password, for every request but WebSocket frames; `false` → `423 Locked` (`{"error":"locked: a script is writing an ECU. Wait for it to end, or ask it to stop (POST /api/scripts/stop)"}`). One gate; the composition root wires it to `script_engine_http_allowed()` (`main_glue.c`, since 2026-11-30; the script engine's init did it before), which passes reads and the run's own controls while a script is past its `flash_commit()` and refuses every other change (reboot, OTA, settings, file writes). A flash that failed, or a restart in the middle of one, refuses nothing here (2026-11-30): the device stays manageable, the bus stays locked. NULL disables. httpd-task context: fast + non-blocking.
 - `esp_err_t http_server_manager_register_close_hook(http_session_close_fn_t fn)`: a listener for the end of a session (2026-11-18), called on the server's task with the session's socket BEFORE that socket is closed (it is installed as the server's `close_fn`, which runs the listeners and then closes). For a component that sends on a session's socket from a task of its own (`websocket_manager`): it forgets the socket under its own lock, so it can never send on a socket that is closed or whose number a later connection took. The server frees a session's context only after closing the socket, which is too late for that. At most `HTTP_SERVER_MANAGER_CLOSE_HOOKS` (4, one in use); one more is refused with an E line. A hook must be short and must not call back into the server.
 - `void http_server_manager_capacity(size_t *used, size_t *cap)`: occupancy of the route table (2026-10-03): routes registered so far, WebSocket channels included, and the table's size (`HSM_MAX_BUFFERED_URIS`, 144). Main prints it as `WICAN CAPS http_routes=113/144` and latches `registry_headroom` below 2 free; `/api/status` carries it in `health.caps.http_routes`. The table had overflowed three times (80, 96, 112) with the last registration refused each time; the third was found by this getter on its first boot, at 112 of 112.
-- `httpd_handle_t http_server_manager_handle(void)`: escape hatch for APIs needing the raw handle (async WebSocket sends). Do not register handlers through it.
+- `httpd_handle_t http_server_manager_handle(void)`: escape hatch for APIs needing the raw handle (async WebSocket sends). Do not register handlers through it: the server holds a wildcard for every path and method, so it refuses a handler registered behind it, and such a handler would bypass the gates.
 
 `http_asset_t` fields: `uri` (exact, or a prefix entry: a path ending in `/` plus
 `*`, which serves a whole directory), `content_type` (inferred from extension if
@@ -41,13 +42,92 @@ Registration validates each entry has exactly one usable source.
 ## Request pipeline
 
 ```
-GET /api/ping        → specific registered route            → component handler
-GET /                → catch-all → normalize → "/index.html" → table lookup
-GET /web/icons/x.svg → catch-all → prefix entry → fs_path + remainder
-GET /cached.js       → catch-all → fs miss + source_url → fetcher() → serve
-GET /a/../b          → catch-all → normalize rejects traversal → 400
-GET /nope            → catch-all → no table entry → 404
+GET /api/ping        → route table → gates → component handler
+GET /                → no route → catch-all → normalize → "/index.html" → asset lookup
+GET /web/icons/x.svg → no route → catch-all → prefix entry → fs_path + remainder
+GET /cached.js       → no route → catch-all → fs miss + source_url → fetcher() → serve
+GET /a/../b          → no route → catch-all → normalize rejects traversal → 400
+GET /nope            → no route → catch-all → no asset entry → 404
+POST /api/ping       → no route with this method → 405, the session ended
+GET /ws/obd (upgrade)→ the server's own WebSocket route → gates → handshake
 ```
+
+## Routes are matched by the manager (2026-12-03)
+
+Until 2026-12-03 every route was registered with the web server
+(`httpd_register_uri_handler`). The server keeps a 32 B record and a copy of
+the path for each one, and with `CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL=32` both
+land in **internal** RAM: 8,564 B for 153 routes, measured. The manager
+already held every route in its own table in PSRAM (`s_uris[]`, for the gate
+trampoline), so the server's copies bought nothing.
+
+Now the server is given only what it must hold itself:
+
+- **the WebSocket routes**, in registration order, each behind the gate
+  trampoline as before. The handshake is the server's own work, so it has
+  to find those routes itself;
+- **one wildcard for every path and method**, registered last. Its handler
+  (`hsm_dispatch`) reads the path of the request line the way the server
+  does, walks the manager's table and serves the request through the same
+  trampoline as before (the admission gate, the password or an app token,
+  the lock gate, the flash audit's row).
+
+The matching rule is the server's own, so no answer changes:
+
+- the routes are tried **in registration order**, the template compared by
+  `httpd_uri_match_wildcard()` (a trailing `*` takes any rest, a trailing
+  `?` makes the character before it optional), and the first route whose
+  template and method fit answers. A specific route registered before the
+  wildcard of its family wins (`/api/fs/list` before `/api/fs/*`);
+- **behind the table stands the asset catch-all**, a GET on every path. A
+  GET no route took is the asset server's, which answers 404 for a file it
+  does not have. Any other method no route has is **405**, on a route's
+  path and on a path nothing has alike, and the server ends the session
+  after it. As before, 405 is answered without asking the gates;
+- an absolute target (`GET http://host/api/status`, what a proxy sends)
+  reaches the route of its path; the query string is no part of the match.
+
+What changed for a registrant:
+
+- **A route that could never be reached is refused at its registration**
+  (`ESP_ERR_HTTPD_HANDLER_EXISTS`, one E line that names the route in its
+  way): the same path and method again, or a path that a wildcard
+  registered earlier already takes. The server made the same test, but only
+  when the manager handed it the routes at the start, and one such route
+  kept the whole server down.
+- **A route registered after the start is served.** Before, the server
+  refused it when its method was GET: the asset catch-all "already
+  answered" every GET. Only a WebSocket route still has to register before
+  the start (`ESP_ERR_INVALID_STATE` after it): it must stand before the
+  wildcard in the server's own list, and that list is not the manager's to
+  reorder while the server's task reads it.
+- The table may grow while the server runs: a row is written whole before
+  the count that makes it visible is stored (`atomic_size_t`), so the
+  server's task never reads half a row. Registrations themselves are not
+  serialised: one caller at a time, as the composition root does.
+
+Measured on the bench unit (2026-12-03, firmware `dcdeac0` with and without
+the change, `heap_probe.py --only found`: two restarts a side, read 156 s
+after each boot, Bluetooth off):
+
+| | Internal RAM free at idle | Lowest since boot |
+|---|---|---|
+| every route registered with the server | 78,699 B, 78,703 B | 41,840 B, 41,772 B |
+| routes matched by the manager | 86,911 B, 86,935 B | 46,568 B, 46,592 B |
+| difference | **+8.2 KB** | **+4.7 KB** |
+
+A request costs what it cost: the server walked its own list with the same
+function. 300 requests through the bench tunnel took 110 and 112 ms each in
+two runs with the change and 116 ms in the one run without (no verdict on
+speed, only that it is no slower). The image is 880 B larger.
+
+The pure half is `http_server_manager_route.c` (the path of a request
+line, the route that answers, the test for a route that could never be
+reached), host-tested with 11 cases. Bench, in the firmware repo:
+`.\test.ps1 routes` asks for every kind of answer (15 checks) and only
+reads, so it also passes on a firmware from before the change: that run
+(6.0.0-beta.17, 2026-12-03) is the reference the new matching was compared
+with.
 
 Serving details: query strings/fragments are stripped before matching; `/` maps
 to `/index.html`; embedded assets (the UI itself) carry `Cache-Control:
@@ -77,7 +157,8 @@ by `304` either way. Filesystem files stream in 4 KB chunks.
 
 Init order: after the network stack and any filesystems it will serve from;
 routes/assets register between `init` and `start`; `start` after everything has
-registered (the catch-all must be installed last).
+registered (asset tables and WebSocket routes register before the start
+only; another route may still come after it).
 
 ## Settings
 
@@ -107,8 +188,9 @@ five of nine runs that day, did not appear.
   socket; with `lru_purge_enable` other requests still proceed. If this bites,
   the alternative (redirect-to-source while caching in the background) is a
   serve-path-only change.
-- **GET only** on the catch-all. Other methods on asset URIs 404 through httpd's
-  method matching; API routes declare their own methods.
+- **GET only** on the catch-all. Any other method on an asset URI is answered
+  405 (the path is known, the method is not; measured 2026-12-03, this line
+  said 404 before); API routes declare their own methods.
 - **ETag is identity-weak** (size+mtime for filesystem files, size+build hash
   prefix for embedded ones). Two filesystem files with identical size and
   mtime would collide: acceptable for fetched library assets, not
@@ -152,7 +234,8 @@ numbers **estimated**: replace with **measured** before release.
 
 | Region                          | Where           | Size (est.) | Notes                          |
 |---------------------------------|-----------------|-------------|---------------------------------|
-| Route buffer `s_uris[160]`      | PSRAM `.bss`    | ~5 KB       | `EXT_RAM_BSS_ATTR` (138 in use, 2026-10-28) |
+| Route table `s_uris[160]`       | PSRAM `.bss`    | ~5 KB       | `EXT_RAM_BSS_ATTR` (153 in use, 2026-12-03); the table requests are matched against |
+| Routes held by the server       | internal heap   | 192 B (measured) | the WebSocket routes and one wildcard: a 32 B record and the path each. 8,564 B while the server held all 153 routes (until 2026-12-03) |
 | Asset table ptrs `s_tables[16]` | PSRAM `.bss`    | 128 B       | `EXT_RAM_BSS_ATTR`             |
 | Audit rows `s_rows[161]`        | PSRAM `.bss`    | ~2.6 KB     | `EXT_RAM_BSS_ATTR`, the per-route flash counters |
 | App tokens `s_store`, `s_undo`  | PSRAM `.bss`    | 600 B + 576 B | `EXT_RAM_BSS_ATTR`: the record as it is in NVS, and its copy for a save that fails (2026-11-29) |
@@ -168,24 +251,38 @@ Measure: `idf.py size-components`; internal-heap delta around a large file GET.
 
 ## Testing
 
-- **Host (linux target):** `host_test/`, Unity suite for the pure match logic:
-  normalization (query/fragment strip, root→index, traversal + overlong
-  rejection), exact/prefix resolution, table precedence, remainder joining,
-  MIME inference.
+- **Host (linux target):** `host_test/`, Unity suite for the pure logic (38
+  cases): the asset match (normalization with query/fragment strip,
+  root→index, traversal + overlong rejection; exact/prefix resolution, table
+  precedence, remainder joining, MIME inference), the admin password, the
+  flash audit, the app tokens, and the route matching (11 cases: the path
+  of an origin-form and of an absolute target, a target without a path, the
+  exact path and its method, the length that ends the path, first
+  registered wins, wildcard and optional character, a route for every
+  method, what stands behind the table, an empty table, a route that could
+  never be reached).
 - **On-target (pytest-embedded):** `test_apps/`, fully self-contained over
   **lwIP loopback** (`CONFIG_LWIP_NETIF_LOOPBACK`): the app starts the server,
   registers an API route + embedded + FS + fetch-on-miss assets with a stub
   fetcher, then asserts against `http://127.0.0.1` using `esp_http_client`.
   Covers route-beats-catch-all, embedded body match, FS prefix serving,
-  exactly-one-fetch-then-local, 404, and traversal→400. No external network or
-  instruments required, so no `test_apps/README.md` is needed.
+  exactly-one-fetch-then-local, 404, and traversal→400; since 2026-12-03 the
+  manager's own route matching: a specific route before its family's
+  wildcard, 405 for a method no route has, a route registered after the
+  start, and the three refusals (the same route again, a route behind a
+  wildcard, a WebSocket route after the start). No external network or
+  instruments required; the markers are in `test_apps/README.md`.
+- **Bench (the composed firmware, in the firmware repo):** `.\test.ps1
+  routes` (every kind of answer, 15 checks, read-only), `.\test.ps1
+  httpauth` (the gates and the app tokens).
 
 ## Files
 
 | File                              | Responsibility                            | Host-testable |
 |-----------------------------------|-------------------------------------------|:-------------:|
-| `http_server_manager.c`           | lifecycle, registries, catch-all install  |               |
-| `http_server_manager_match.c`     | URI normalize, table resolve, MIME        |       ✓       |
+| `http_server_manager.c`           | lifecycle, registries, the gate trampoline, the dispatcher |  |
+| `http_server_manager_route.c`     | route matching: the request's path, the route that answers, a route that could never be reached | ✓ |
+| `http_server_manager_match.c`     | asset URI normalize, table resolve, MIME  |       ✓       |
 | `http_server_manager_serve.c`     | embedded/FS serving, fetch-on-miss, ETag  |               |
 | `http_server_manager_auth.c`      | the admin password: the secrets a request presents | ✓      |
 | `http_server_manager_token_core.c`| app tokens: form, names, the table        |       ✓       |

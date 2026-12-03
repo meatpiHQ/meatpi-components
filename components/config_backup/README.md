@@ -39,9 +39,13 @@ Plain (`wican-<id>-<date>.json`): `{"wican_backup":2,"device_id","fw_version",
 `HTTP_API.md`. Remove sensitive data blanks the secret keys (the api_http
 suffixes `_password`, `private_key`, `preshared_key`, `auth_key`, `_token`,
 `api_key`, plus `mqtt_manager.username`, `espnetlink.apn_user`,
-`ha_webhooks.url/url2`, `data_destinations` `url` and `basic_username`) and
+`ha_webhooks.url/url2`, `data_destinations` `url` and `basic_username`, and
+since 2026-12-03 `espnetlink.sim_pin` and `ble_manager.passkey`) and
 marks the document `redacted`; on restore a blank secret keeps the stored
-value (the PUT rule), so such a file never wipes a password.
+value (the PUT rule), so such a file never wipes a password. The passkey is
+a number: it reads `null` in such a file (the key stays, so a restore does
+not take it for "the default passkey") and a restore puts the device's own
+passkey in its place.
 
 Encrypted (`wican-<id>-<date>-encrypted.json`): `{"wican_backup":2,
 "encrypted":true,"redacted","device_id","fw_version","created",
@@ -242,8 +246,9 @@ nothing to internal RAM)
 
 ## Testing
 
-- Host: `host_test/` (24 tests: the CRC-32 vectors, the scanner, the redaction rule and its
-  inverse, the names, the left-out list, the key file, the manifest and its
+- Host: `host_test/` (26 tests: the CRC-32 vectors, the scanner, the redaction rule and its
+  inverse (the SIM PIN and the passkey, a number that reads null, since
+  2026-12-03), the names, the left-out list, the key file, the manifest and its
   hold, a document indexed with its `left_out` member, a version-1 document,
   a 64 KB string skipped). `filesystem/host_test` covers
   `filesystem_api_hidden`.

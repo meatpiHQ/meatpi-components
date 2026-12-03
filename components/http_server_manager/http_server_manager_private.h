@@ -101,6 +101,49 @@ const http_asset_t *hsm_match_resolve(const http_asset_t *const *tables,
 /** @brief MIME type from a path's extension ("application/octet-stream" fallback). */
 const char *hsm_match_mime_from_path(const char *path);
 
+/* ---- routes (http_server_manager_route.c, pure / host-tested, 2026-12-03) --
+   The manager matches a request against its own table: the server holds the
+   WebSocket routes and one wildcard whose handler asks hsm_route_find().
+   Every route the server holds costs it a record and a copy of the path in
+   internal RAM; the table is in PSRAM. README "Routes are matched by the
+   manager". */
+
+typedef enum
+{
+    HSM_ROUTE_HIT = 0,   /* a registered route answers: its index is given   */
+    HSM_ROUTE_ASSET,     /* a GET no route took: the asset catch-all's        */
+    HSM_ROUTE_METHOD,    /* no route for this method on this path: 405        */
+} hsm_route_verdict_t;
+
+/**
+ * @brief The path of a request line, as the server itself reads it: an
+ *        origin-form target, or an absolute one (the path behind the host).
+ *        Query and fragment are not part of it.
+ * @param connect  The request's method is CONNECT (its target is a host).
+ * @param len_out  The path's length (it is not terminated there).
+ * @return The path inside @p uri, NULL for a target without one.
+ */
+const char *hsm_route_path(const char *uri, bool connect, size_t *len_out);
+
+/**
+ * @brief The route that answers @p method on @p path: the first one, in
+ *        registration order, whose template matches by the server's rule
+ *        (httpd_uri_match_wildcard) and whose method is this one or HTTP_ANY.
+ * @param idx_out  The route's index for HSM_ROUTE_HIT (may be NULL).
+ */
+hsm_route_verdict_t hsm_route_find(const httpd_uri_t *routes, size_t count,
+                                   const char *path, size_t path_len,
+                                   int method, size_t *idx_out);
+
+/**
+ * @brief Whether a route about to be registered could ever be reached: the
+ *        index of the route that already answers its template with this
+ *        method (the same route again, or a wildcard before it), -1 for
+ *        none. The server's own test at a registration.
+ */
+int hsm_route_taken_by(const httpd_uri_t *routes, size_t count,
+                       const char *uri, int method);
+
 /* ---- admin password (auth.c pure + settings.c, 2026-07-19) ----------------- */
 
 /** PURE credential check (host-tested): Authorization header (Basic

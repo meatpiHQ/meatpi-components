@@ -74,8 +74,9 @@ a power cut mid-upload never leaves a torn file; missing parent directories
 are created.
 
 **Response 200** `{"ok":true,"size":36,"path":"/data/ui/testfile.txt"}`
-**Errors**: 400 invalid path/no file part/interrupted; 413 over the 2 MB
-limit; 503 backend unavailable.
+**Errors**: 400 invalid path/no file part/interrupted; 404 a folder this
+API never reaches (below); 413 over the 2 MB limit; 503 backend
+unavailable.
 
 ## DELETE /api/fs/file?path={file-or-empty-dir}
 
@@ -85,6 +86,22 @@ limit; 503 backend unavailable.
 
 Creates the directory and any missing parents. **Response 200**
 `{"ok":true}`.
+
+## Folders this API never reaches
+
+`/data/certs`, `/data/backups` and `/sd/backups` (and everything under
+them) hold key material: the certificate sets and the device's own backup
+copies. Every route here answers **404 `not found`** for a path in them, as
+for a path that does not exist, and a listing of the parent leaves them
+out (`filesystem_api_hidden()`). Certificates go through `/api/certs`, the
+copies through the backup routes.
+
+Until 2026-12-03 the upload route did not ask: `POST
+/api/fs/upload?path=/data/certs/<set>/client.crt` stored the file, and the
+set had a certificate part nobody gave it through the certificate routes
+(reading and deleting there were refused all along). It answers 404 now,
+before it reads the body. Bench: leg b2 of `.\test.ps1 backup` in the
+firmware repo.
 
 ## Flash-wear note
 

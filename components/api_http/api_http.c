@@ -239,7 +239,7 @@ static esp_err_t settings_get_handler(httpd_req_t *req)
 
     if (!is_schema)
     {
-        api_util_redact(obj);
+        api_util_redact(name, obj);
         cJSON_AddBoolToObject(obj, "degraded",
                               settings_manager_is_degraded(name));
         cJSON_AddBoolToObject(obj, "pending_reboot",
@@ -287,7 +287,7 @@ static esp_err_t settings_put_handler(httpd_req_t *req)
         return api_send_error(req, "400 Bad Request", "body is not JSON");
     }
 
-    api_util_unredact(in, stored);
+    api_util_unredact(name, in, stored);
     cJSON_Delete(stored);
 
     /* strip the transport's own synthetic GET keys so a UI echoing the GET

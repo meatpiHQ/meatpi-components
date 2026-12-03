@@ -78,7 +78,7 @@ static esp_err_t check_enum(const char *key, const cJSON *enum_arr,
 
     cJSON_ArrayForEach(opt, enum_arr)
     {
-        if (cJSON_Compare(opt, value, true))
+        if (sm_json_equal(opt, value))
         {
             return ESP_OK;
         }

@@ -83,6 +83,9 @@ submit endpoint uses this to skip the reboot).
 |---|---|---|
 | 400 | `{"error":"channel: above maximum 13"}` | schema violation (validator message verbatim) |
 | 400 | `{"error":"sta_password set but sta_ssid is empty"}` | component `on_validate` rejection |
+| 400 | `{"error":"settings nested deeper than 12 levels"}` | the document nests deeper than 12 levels (2026-12-03). A scalar is level 0, an object or an array is one level more than the deepest thing it holds; the deepest real document has 4. Nothing is stored |
+| 400 | `{"error":"body is not JSON"}` | the body does not parse, or is not an object. That includes any text nested deeper than 24 levels, the firmware's limit for the JSON parser on every route (`CONFIG_CJSON_NESTING_LIMIT`, 2026-12-03; it was 1000) |
+| 400 | `{"error":"missing/oversized body"}` | no body, or one over 8 KB |
 | 404 | `{"error":"unknown component"}` | unregistered name |
 
 ## GET /api/settings/{name}/schema
@@ -152,6 +155,11 @@ from a newer firmware with extra components still restores the rest).
 ```
 Also `400 {"error":"not a WiCAN settings backup"}` when the body lacks
 `wican_backup`/`components`. Body cap 32 KB.
+
+A component whose `data` nests deeper than 12 levels is one of those
+per-component errors (`"settings nested deeper than 12 levels"`,
+2026-12-03), so the whole document is rejected. The backup as a whole may
+nest 24 levels, the parser's limit: a real one has 7.
 
 ## POST /api/settings/factory_reset
 

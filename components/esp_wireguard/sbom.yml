@@ -1,0 +1,8 @@
+# Software list entry (esp-idf-sbom). The version, the address and the licence come
+# from idf_component.yml. This component has no name in the vulnerability
+# database (checked 2026-12-03): the keyword is what the extended scan searches
+# for. Its WireGuard core is the component wireguard_lwip.
+supplier: 'Organization: MeatPi Electronics'
+originator: 'Person: Kenta Ida'
+cve-keywords:
+  - esp_wireguard

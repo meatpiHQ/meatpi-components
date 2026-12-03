@@ -58,7 +58,15 @@ static uint32_t s_gps_stamp_ms;
 static SemaphoreHandle_t s_gps_lock;
 static StaticSemaphore_t s_gps_lock_buf;
 static usb_acm_gps_sink_t s_gps_sink;
-static usb_acm_gps_source_t s_gps_fallback;
+/* the other sources and their order (gps_sources, 2026-12-02): main
+   registers link and car; usb is this cache */
+static usb_acm_gps_source_t s_gps_src[USB_ACM_GPS_SRC_COUNT];
+static usb_acm_gps_src_t s_order[USB_ACM_GPS_SRC_COUNT] =
+{
+    USB_ACM_GPS_SRC_USB, USB_ACM_GPS_SRC_LINK, USB_ACM_GPS_SRC_CAR,
+};
+static int s_order_n = USB_ACM_GPS_SRC_COUNT;
+static portMUX_TYPE s_order_mux = portMUX_INITIALIZER_UNLOCKED; /* internal */
 
 /* PSRAM-stacked poll task: USB + a pure parse only, no flash */
 static TaskHandle_t s_gps_task;
@@ -106,18 +114,31 @@ void usb_acm_cli_set_gps_sink(usb_acm_gps_sink_t sink)
     s_gps_sink = sink;
 }
 
-void usb_acm_cli_set_gps_fallback(usb_acm_gps_source_t source)
+void usb_acm_cli_set_gps_source(usb_acm_gps_src_t src,
+                                usb_acm_gps_source_t source)
 {
-    s_gps_fallback = source;
+    if (src > USB_ACM_GPS_SRC_USB && src < USB_ACM_GPS_SRC_COUNT)
+    {
+        s_gps_src[src] = source;
+    }
 }
 
-esp_err_t usb_acm_cli_gps_get(usb_acm_gps_t *out)
+void usb_acm_cli_set_gps_fallback(usb_acm_gps_source_t source)
 {
-    if (out == NULL)
-    {
-        return ESP_ERR_INVALID_ARG;
-    }
+    usb_acm_cli_set_gps_source(USB_ACM_GPS_SRC_LINK, source);
+}
 
+void usb_acm_cli_gps_set_order(const usb_acm_gps_src_t *order, int n)
+{
+    portENTER_CRITICAL(&s_order_mux);
+    s_order_n = (n < 0) ? 0 : (n > USB_ACM_GPS_SRC_COUNT) ? USB_ACM_GPS_SRC_COUNT : n;
+    memcpy(s_order, order, sizeof(s_order[0]) * (size_t)s_order_n);
+    portEXIT_CRITICAL(&s_order_mux);
+}
+
+/* the USB connector's own fix: this cache, stale when nobody refreshed it */
+static void own_fix(usb_acm_gps_t *out)
+{
     if (s_gps_lock == NULL)
     {
         memset(out, 0, sizeof(*out));
@@ -140,20 +161,67 @@ esp_err_t usb_acm_cli_gps_get(usb_acm_gps_t *out)
             out->age_ms = out->valid ? age : 0;
         }
     }
+}
 
-    /* no live fix of our own: ask the other GPS source (espnetlink_link's
-     * HTTP poll, the WiFi-modem topology has no console at all) */
-    if (!out->valid && s_gps_fallback != NULL)
+esp_err_t usb_acm_cli_gps_get_src(usb_acm_gps_t *out, usb_acm_gps_src_t *src)
+{
+    usb_acm_gps_src_t order[USB_ACM_GPS_SRC_COUNT];
+    int n;
+
+    if (out == NULL)
     {
-        usb_acm_gps_t alt;
+        return ESP_ERR_INVALID_ARG;
+    }
 
-        if (s_gps_fallback(&alt) == ESP_OK && alt.valid)
+    portENTER_CRITICAL(&s_order_mux);
+    n = s_order_n;
+    memcpy(order, s_order, sizeof(order));
+    portEXIT_CRITICAL(&s_order_mux);
+
+    memset(out, 0, sizeof(*out));
+
+    if (src != NULL)
+    {
+        *src = USB_ACM_GPS_SRC_COUNT; /* none */
+    }
+
+    /* the first source of the list with a live fix; one left out of the
+       list is never asked (the WiFi-modem topology has no console: link) */
+    for (int i = 0; i < n; i++)
+    {
+        usb_acm_gps_t fix;
+        usb_acm_gps_source_t get = s_gps_src[order[i]];
+
+        memset(&fix, 0, sizeof(fix));
+
+        if (order[i] == USB_ACM_GPS_SRC_USB)
         {
-            *out = alt;
+            own_fix(&fix);
+        }
+        else if (get == NULL || get(&fix) != ESP_OK)
+        {
+            continue;
+        }
+
+        if (fix.valid)
+        {
+            *out = fix;
+
+            if (src != NULL)
+            {
+                *src = order[i];
+            }
+
+            break;
         }
     }
 
     return ESP_OK;
+}
+
+esp_err_t usb_acm_cli_gps_get(usb_acm_gps_t *out)
+{
+    return usb_acm_cli_gps_get_src(out, NULL);
 }
 
 /* ---- the ESPNetLink console poll ----------------------------------------------- */

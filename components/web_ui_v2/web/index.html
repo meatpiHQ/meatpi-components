@@ -1723,7 +1723,7 @@ const LABELS={
   idle_mode:"Idle LED",idle_r:"Idle red",idle_g:"Idle green",idle_b:"Idle blue",
   sntp:"Sync time from the internet (SNTP)",ntp_server:"NTP server",ntp_server2:"Backup NTP server",sync_interval_h:"Sync interval (h)",
   poll_s:"Poll interval (s)",hold_s:"Hold to reset (s)",auth_enabled:"Require a password",auth_password:"Web password",
-  uart:"UART console","usb_acm_cli.gps":"USB GPS receiver","usb_acm_cli.console":"ESPNetLink console over USB",
+  uart:"UART console","usb_acm_cli.gps":"USB GPS receiver","usb_acm_cli.gps_sources":"GPS sources, in order","usb_acm_cli.console":"ESPNetLink console over USB",
   /* config_backup (issue #979, 2026-10-11) */
   "config_backup.auto_copy":"Keep the copies up to date",
 };
@@ -1738,6 +1738,7 @@ const HELP={
   "fw_update.cert_set":"A certificate set (System > Certificates) that signs a private release server. Empty: the built-in certificate bundle.",
   /* usb_acm_cli v2 (issue #978, 2026-10-11): a receiver is read by default; the console switch is the dongle's */
   "usb_acm_cli.gps":"Reads a GPS receiver plugged into the USB connector (NMEA, a u-blox for one): position, speed, heading and altitude join the vehicle data, Home Assistant and the dashboard. On by default: a receiver is read the moment it is plugged in. Off: a receiver on the connector is ignored.",
+  "usb_acm_cli.gps_sources":"Where the position comes from (Home Assistant's device tracker, the GPS values, the GPX track): the first source in this list that has a live fix. Move one up to prefer it; untick one to never use it. Comma-separated as text: usb, link, car. Default usb,link,car. Applied at the next restart.",
   "usb_acm_cli.console":"Lets WiCAN talk to the dongle's own console over the cable: the Dongle console tab, the acm console command, the acm bridge endpoint and a GPS poll of the dongle every 5 s in USB Ethernet mode. A USB GPS receiver does not need this.",
   "config_backup.auto_copy":"After every change (a settings submit, a vehicle or parameter edit, a script, the dashboard, a certificate) the copies on the device are refreshed, part by part: a few seconds after a change the device sees, within two minutes otherwise. Nothing is written when nothing changed. Off: Refresh the copies now is the only way.",
   "script_engine.enabled":"Lets scripts run: from the Scripts page, from rules (script.run) and the console. Restart to apply.",
@@ -2025,6 +2026,32 @@ async function settingsForm(component,keys,opts={}){
     if(!props[k]||props[k].type==="array"||!r.load)return;
     r.load(values[k]);});
   return rows;
+}
+/* usb_acm_cli's gps_sources (2026-12-02): which GPS GET /api/gps serves, in order.
+   One row a source: a checkbox (off = never used) and up / down for the order.
+   Writes the list into the SHARED values object and stages it, as the form does. */
+const GPS_SRC={usb:"USB connector (a GPS receiver, or the ESPNetLink over its cable)",
+  link:"ESPNetLink over the network",car:"The car's own GPS (a vehicle profile's GPS_LAT / GPS_LON)"};
+function gpsSourcesRow(component,values){
+  const parse=t=>String(t==null?"usb,link,car":t).split(",").map(x=>x.trim()).filter(x=>GPS_SRC[x]);
+  let on=parse(values.gps_sources);
+  let all=[...on,...Object.keys(GPS_SRC).filter(k=>!on.includes(k))];
+  const box=h("div",{style:"display:flex;flex-direction:column;gap:4px"});
+  const save=()=>{values.gps_sources=all.filter(k=>on.includes(k)).join(",");store.stage(component,values);draw();};
+  const move=(i,d)=>{const j=i+d;if(j<0||j>=all.length)return;[all[i],all[j]]=[all[j],all[i]];save();};
+  function draw(){
+    box.replaceChildren(...all.map((k,i)=>h("div",{class:"rowflex",style:"gap:6px;align-items:center"},
+      h("input",{type:"checkbox",checked:on.includes(k),title:"Use this source",
+        onchange:e=>{on=e.target.checked?[...on,k]:on.filter(x=>x!==k);save();}}),
+      h("span",{style:"flex:1;"+(on.includes(k)?"":"opacity:.55")},(on.includes(k)?(all.filter(x=>on.includes(x)).indexOf(k)+1)+". ":"")+GPS_SRC[k]),
+      h("button",{class:"btn sm gh",type:"button",title:"Higher priority",disabled:i===0,onclick:()=>move(i,-1)},ic("up")),
+      h("button",{class:"btn sm gh",type:"button",title:"Lower priority",disabled:i===all.length-1,onclick:()=>move(i,1)},ic("down")))));
+  }
+  draw();
+  const r=h("div",{class:"frow"},h("label",{},"GPS sources, in order"),h("div",{class:"ctl"},box,
+    h("p",{class:"help",style:"margin:6px 0 0"},HELP["usb_acm_cli.gps_sources"])));
+  r.dataset.key="gps_sources";
+  return r;
 }
 /* Swap a settingsForm cert_set text input for a dropdown of
    cert_manager sets ("" = built-in CA bundle). MUST share the form's
@@ -5709,7 +5736,9 @@ PAGES.usb=async(view,sub)=>{
     delete acmVals.degraded;delete acmVals.pending_reboot;
     if(acmSchema&&acmSchema.properties&&acmSchema.properties.gps){
       const gpsRows=await settingsForm("usb_acm_cli",["gps"],{values:acmVals,schema:acmSchema,visible:false});
-      const c=card("USB GPS receiver","navigation",...gpsRows);c.id="usb-gps-settings-card";
+      /* the order of the GPS sources beside it (2026-12-02), when the build has it */
+      if(acmSchema.properties.gps_sources)gpsRows.push(gpsSourcesRow("usb_acm_cli",acmVals));
+      const c=card("GPS","navigation",...gpsRows);c.id="usb-gps-settings-card";
       paneSettings.append(c);}
   }catch{/* usb_acm_cli absent in this build */}
   let nlTimer=null;

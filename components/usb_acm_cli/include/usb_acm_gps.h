@@ -63,6 +63,40 @@ typedef struct
  */
 bool usb_acm_gps_parse(const char *json, usb_acm_gps_t *out);
 
+/* ---- the order of the GPS sources (usb_acm_gps_order.c, 2026-12-02) --------- */
+
+/** Where a fix comes from. GET /api/gps serves the first source of the
+ *  `gps_sources` setting's list that has a live fix; one left out of the
+ *  list is never served. */
+typedef enum
+{
+    USB_ACM_GPS_SRC_USB = 0, /**< the USB connector: a receiver (NMEA) or
+                                  the ESPNetLink's console poll             */
+    USB_ACM_GPS_SRC_LINK,    /**< the ESPNetLink over the network (its
+                                  HTTP-polled fix, espnetlink_link)         */
+    USB_ACM_GPS_SRC_CAR,     /**< the car's own (car_gps: the GPS_* values
+                                  of the AutoPID tables)                    */
+    USB_ACM_GPS_SRC_COUNT
+} usb_acm_gps_src_t;
+
+/** The default list: today's order, every source. */
+#define USB_ACM_GPS_SOURCES_DEFAULT "usb,link,car"
+
+/** The word of @p src ("usb", "link", "car"); "" when out of range. */
+const char *usb_acm_gps_src_word(usb_acm_gps_src_t src);
+
+/**
+ * Parse the `gps_sources` list: the words "usb", "link" and "car", comma
+ * separated, in the order of preference; spaces around a word are allowed.
+ * An empty list is valid (no GPS source at all). A word this firmware does
+ * not know, a word twice or an empty item ("usb,,car") is refused.
+ * @param order  out: the sources in order (USB_ACM_GPS_SRC_COUNT entries)
+ * @param n      out: how many
+ * @return true when valid; else false and the reason in @p err.
+ */
+bool usb_acm_gps_order_parse(const char *text, usb_acm_gps_src_t *order,
+                             int *n, char *err, int err_len);
+
 #ifdef __cplusplus
 }
 #endif

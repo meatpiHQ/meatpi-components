@@ -251,8 +251,8 @@ esp_err_t em_value_resolve(const char *name, char *out, size_t out_len);
 esp_err_t em_value_age(const char *name, uint32_t *age_ms);
 
 /** The action event_manager_reapply() asked for, once: true and its name in
- *  @p out (dispatcher). */
-bool em_reapply_take(char *out, size_t out_len);
+ *  @p out and when it was asked in @p since_us (dispatcher, 2026-12-03). */
+bool em_reapply_take(char *out, size_t out_len, int64_t *since_us);
 void em_ring_append(const em_event_t *ev, uint16_t fired);
 int em_source_count(void);
 int em_action_count(void);

@@ -106,6 +106,9 @@ same day.
   `autopid.group` rule action); `< 0` keeps the period, 0 = max rate.
 - `autopid_group_restore(group)` (2026-09-17): back to the configured
   enable + rate: the undo of an `autopid.group` while-rule.
+- `autopid_group_hold(group, take, &last)` (2026-12-03): a while rule's hold on
+  group: take = one more rule holds it, else one lets go; `last` = none is
+  left, the caller restores the configured state.
 - `autopid_snapshot(&json)` / `autopid_get_value(param, &v, &unit)` /
   `autopid_set_value_sink(sink)` / `autopid_publish_external(...)`: the
   live value cache in and out.
@@ -1948,7 +1951,10 @@ switches it on while the car's value says so and back when it stops:
   When no row is left for the chip on the car's bus because groups are
   switched off, the periodic DTC scan and first contact's probe wait too,
   and the chip parks on its second bus if `park_listen` is on
-  (`ap_park_quiet()`).
+  (`ap_park_quiet()`). Any switched-off group counts, also one switched
+  off in the tables with no automation at all: with every group of the
+  car's bus off, nothing is asked on it. To keep the periodic fault-code
+  scan with the other groups off, leave one small group on.
 - From 2026-11-26 to 2026-12-03 a group carried this condition itself (a
   `when` in the tables). It is not read any more: a stored file with one
   loads with a W line (``config file: 2 groups with a `when`, which this

@@ -105,7 +105,10 @@ an OR (until then the first undo switched the group back while the other
 still held). `event_manager_reapply(action)` (2026-12-03): an owner that
 reset what its active while rules set (new AutoPID tables put every group
 back to its configured state) has the dispatcher run their action again
-on its next 1 s pass.
+on its next 1 s pass, except a rule that already ran its action since the
+request (2026-12-03: its hold would count twice). A rule's own `hold` or
+`undo` key in `with` is dropped: only the engine sets them. `undo_in_s`
+never reports below 0.
 **`hold_s` and `fresh_s`** (2026-12-03, GitHub issue #1048: a group
 polled only while the car says so is a while-rule on `autopid.group`,
 the single place for such triggers). `hold_s` (0 to 86400, while rules
@@ -218,8 +221,8 @@ vocabulary (zero hardcoded dropdowns; actions carry `undoable`).
   `fresh_s` (`test_hold.c`, 2026-12-03: the parse and its refusals, a hold
   on a trigger field started, cancelled by a holding event, ended by the
   re-check and by a later event, `hold_s` 0 as before; on a live value
-  between events, a value older than `fresh_s`, the limit itself, a value
-  ageing out while active, a provider without an age): 31 tests.
+  ageing out while active, no `hold_s` with a value ageing out past `fresh_s`
+  (undo at once), a provider without an age): 32 tests.
 - Bench (`tools/testbench/rules_bench.py`, composed firmware): the registry
   surfaces, a `wifi.sta` while-rule firing at boot and overriding a group's
   rate, a timer rule with a live `${time.epoch}` condition undone by the 1 s

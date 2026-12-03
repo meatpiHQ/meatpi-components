@@ -32,6 +32,7 @@
 
 #include "esp_attr.h"
 #include "esp_log.h"
+#include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 
@@ -165,6 +166,7 @@ static int value_entry(const char *name)
 /* event_manager_reapply(): one action pending, taken by the dispatcher */
 static portMUX_TYPE s_reapply_mux = portMUX_INITIALIZER_UNLOCKED; /* internal */
 static char s_reapply[EM_NAME_LEN];
+static int64_t s_reapply_us; /* when it was asked (2026-12-03) */
 
 void event_manager_reapply(const char *action)
 {
@@ -175,10 +177,11 @@ void event_manager_reapply(const char *action)
 
     portENTER_CRITICAL(&s_reapply_mux);
     strcpy(s_reapply, action);
+    s_reapply_us = esp_timer_get_time();
     portEXIT_CRITICAL(&s_reapply_mux);
 }
 
-bool em_reapply_take(char *out, size_t out_len)
+bool em_reapply_take(char *out, size_t out_len, int64_t *since_us)
 {
     bool due;
 
@@ -188,6 +191,7 @@ bool em_reapply_take(char *out, size_t out_len)
     if (due)
     {
         strcpy(out, s_reapply);
+        *since_us = s_reapply_us;
     }
 
     s_reapply[0] = '\0';

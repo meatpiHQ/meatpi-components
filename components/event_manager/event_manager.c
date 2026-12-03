@@ -332,6 +332,10 @@ static bool run_action(const em_rule_t *rule, int r, const em_event_t *ev,
 
     render_with(with, ev, s_render, sizeof(s_render));
 
+    /* only the engine's "hold"/"undo" (2026-12-03) */
+    cJSON_DeleteItemFromObjectCaseSensitive(with, "hold");
+    cJSON_DeleteItemFromObjectCaseSensitive(with, "undo");
+
     if (!undo && rule->undo)
     {
         /* a while rule applies its action: "hold" lets an action that can
@@ -436,14 +440,17 @@ static void recheck_active(void)
 {
     const em_rule_t *rules = em_settings_rules();
     char again[EM_NAME_LEN];
+    int64_t since_us = 0;
 
     /* an owner reset what its active while rules set (new AutoPID tables):
-       their action again, as when they became true (2026-12-03) */
-    if (em_reapply_take(again, sizeof(again)))
+       their action again (2026-12-03), unless a rule fired since the request:
+       it did it on the new tables already (a hold counts once) */
+    if (em_reapply_take(again, sizeof(again), &since_us))
     {
         for (int r = 0; r < em_rule_count(); r++)
         {
             if (rules[r].enabled && rules[r].undo && s_rule_state[r].active &&
+                s_rule_state[r].last_fired_us < since_us &&
                 strcmp(rules[r].action, again) == 0)
             {
                 (void)run_action(&rules[r], r, &s_rule_state[r].last_ev, false);
@@ -478,11 +485,13 @@ cJSON *em_core_rules_json(void)
         cJSON_AddBoolToObject(o, "enabled", rules[r].enabled);
         cJSON_AddBoolToObject(o, "undo", rules[r].undo);
         cJSON_AddBoolToObject(o, "active", st->active);
-        /* a hold running (2026-12-03): seconds until the undo, else -1 */
+        /* a hold running (2026-12-03): seconds to the undo, >= 0, else -1 */
+        int64_t left_us = (int64_t)rules[r].hold_ms * 1000 - (now - st->release_us);
+
         cJSON_AddNumberToObject(o, "undo_in_s",
                                 (st->active && st->release_us != 0)
-                                    ? (double)(((int64_t)rules[r].hold_ms * 1000 -
-                                                (now - st->release_us)) / 1000000)
+                                    ? (double)((left_us > 0 ? left_us : 0) /
+                                               1000000)
                                     : -1);
         cJSON_AddNumberToObject(o, "fired", st->fired);
         cJSON_AddNumberToObject(o, "last_fired_age_s",

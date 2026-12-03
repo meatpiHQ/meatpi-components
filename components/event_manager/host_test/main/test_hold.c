@@ -252,9 +252,32 @@ static void test_hold_and_fresh_on_a_live_value(void)
     TEST_ASSERT_EQUAL(EM_STEP_RUN, step(&st, &tick, sel, S(300)));
 }
 
+/* no hold_s (2026-12-03): the value ages past fresh_s between events and
+   the undo is due at once */
+static void test_fresh_without_hold_undoes_at_once(void)
+{
+    em_rule_state_t st;
+    em_event_t tick = ev_tick();
+
+    TEST_ASSERT_EQUAL_MESSAGE(ESP_OK, parse("[{\"name\":\"drive\",\"on\":\"timer.tick\","
+        "\"when\":[{\"value\":\"${autopid.SW_PWRMODE}\",\"op\":\">=\",\"val\":1}],"
+        "\"do\":\"autopid.group\",\"undo\":true,\"fresh_s\":120}]"), s_err);
+    em_eval_set_age_reader(age);
+    memset(&st, 0, sizeof(st));
+    s_mode = "1";
+    s_age_ok = true;
+    s_age_ms = 5000;
+    TEST_ASSERT_EQUAL(EM_STEP_RUN, step(&st, &tick, "timer.tick", S(0)));
+    TEST_ASSERT_FALSE(em_rule_recheck(&s_r[0], &st, S(1), resolve));
+    s_age_ms = 125000;
+    TEST_ASSERT_TRUE(em_rule_recheck(&s_r[0], &st, S(2), resolve));
+    em_eval_set_age_reader(NULL);
+}
+
 void run_hold_tests(void)
 {
     RUN_TEST(test_hold_fresh_parse);
     RUN_TEST(test_hold_on_a_trigger_field);
     RUN_TEST(test_hold_and_fresh_on_a_live_value);
+    RUN_TEST(test_fresh_without_hold_undoes_at_once);
 }

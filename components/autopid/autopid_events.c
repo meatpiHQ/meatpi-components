@@ -217,7 +217,7 @@ static esp_err_t act_group(const cJSON *with, const em_event_t *trigger)
     if (cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(with, "undo")))
     {
         bool last = true;
-        esp_err_t e = ap_group_hold(group->valuestring, false, &last);
+        esp_err_t e = autopid_group_hold(group->valuestring, false, &last);
 
         if (e != ESP_OK || !last)
         {
@@ -227,21 +227,34 @@ static esp_err_t act_group(const cJSON *with, const em_event_t *trigger)
         return autopid_group_restore(group->valuestring);
     }
 
-    if (cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(with, "hold")))
-    {
-        bool last = false;
-
-        (void)ap_group_hold(group->valuestring, true, &last);
-    }
-
+    /* validate first, then take the hold (2026-12-03: a refused `with` must
+       not leave a hold nobody releases) */
     if (!cJSON_IsBool(enabled))
     {
         return ESP_ERR_INVALID_ARG;
     }
 
-    return autopid_group_set(group->valuestring, cJSON_IsTrue(enabled),
-                             cJSON_IsNumber(period)
-                                 ? (int32_t)period->valuedouble : -1);
+    bool held = false;
+
+    if (cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(with, "hold")))
+    {
+        bool last = false;
+
+        held = (autopid_group_hold(group->valuestring, true, &last) == ESP_OK);
+    }
+
+    esp_err_t err = autopid_group_set(group->valuestring, cJSON_IsTrue(enabled),
+                                      cJSON_IsNumber(period)
+                                          ? (int32_t)period->valuedouble : -1);
+
+    if (err != ESP_OK && held)
+    {
+        bool last = false;
+
+        (void)autopid_group_hold(group->valuestring, false, &last);
+    }
+
+    return err;
 }
 
 /* ---- DTC events + actions (TASK_dtc.md §7) ------------------------------------- */

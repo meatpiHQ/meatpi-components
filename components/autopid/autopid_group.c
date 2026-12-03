@@ -87,7 +87,7 @@ esp_err_t autopid_group_set(const char *group, bool enabled,
     return ESP_OK;
 }
 
-esp_err_t ap_group_hold(const char *group, bool take, bool *last)
+esp_err_t autopid_group_hold(const char *group, bool take, bool *last)
 {
     ap_core_lock();
 

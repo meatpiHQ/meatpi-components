@@ -267,25 +267,16 @@ int ap_sched_next_of(const ap_sched_t *st, const ap_config_t *cfg,
 /** The scheduling class of entry @p i (filters are chip rows). */
 ap_row_class_t ap_sched_entry_class(const ap_config_t *cfg, int i);
 
-/** Record a run of entry @p i: reschedule + fail-streak bookkeeping. */
-/** Runtime group control (pure): set = the §5b override (period < 0 keeps
- *  the current override), restore = back to the configured defaults (the
- *  undo of a while-rule). @p g is a valid group index. */
+/** Runtime group control (pure) on group index @p g: set = the §5b override
+ *  (period < 0 keeps it), restore = back to the configured defaults (undo of
+ *  a while-rule), hold (2026-12-03) = @p take: one more rule holds it, else
+ *  one lets go; @return holds left (0 = last: the caller restores). */
 void ap_sched_group_set(ap_sched_t *st, int g, bool enabled,
                         int32_t period_override_ms);
 void ap_sched_group_restore(ap_sched_t *st, const ap_config_t *cfg, int g);
-
-/** A while rule's hold on group @p g (2026-12-03): @p take true = one more
- *  rule holds it (its action applied), false = one let go. @return the
- *  holds left; on letting go, 0 = the last one: the caller restores the
- *  configured state, else the group stays as the rules that still hold it
- *  set it. New tables (ap_sched_reset) forget every hold. */
 int ap_sched_group_hold(ap_sched_t *st, int g, bool take);
 
-/** autopid_group.c: ap_sched_group_hold() on a group by name, under the
- *  core lock. @p last: no rule holds it any more. */
-esp_err_t ap_group_hold(const char *group, bool take, bool *last);
-
+/** Record a run of entry @p i: reschedule + fail-streak bookkeeping. */
 void ap_sched_ran(ap_sched_t *st, const ap_config_t *cfg, int i,
                   int64_t now_us, bool ok);
 

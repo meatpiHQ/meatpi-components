@@ -295,9 +295,11 @@ static void poller_task(void *arg)
             }
         }
 
-        /* the groups' `when` (autopid_gate.h): off = a gate shut, no chip row */
-        bool quiet = false;
-        bool gated_off = ap_gate_poll(&quiet) && quiet;
+        /* no chip row on the car's bus may run (autopid_park.h): quiet; off =
+           because a group was switched off (an automation, or at start) */
+        bool groups_off = false;
+        bool quiet = ap_park_quiet(&groups_off);
+        bool gated_off = quiet && groups_off;
 
         ap_park_in_t pin = { /* the chip parked on a second bus */
             .client = s_paused_client, .paused_voltage = s_paused_voltage,

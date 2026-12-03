@@ -88,10 +88,6 @@ void ap_sched_reset(ap_sched_t *st, const ap_config_t *cfg, int64_t now_us)
         st->group_enabled[g] = cfg->groups[g].enabled_default;
         st->group_period_override[g] = -1;
     }
-
-    /* every gate shut: it opens on news from the new tables' values
-       (autopid_gate.h, 2026-11-26) */
-    memset(st->gate, 0, sizeof(st->gate));
 }
 
 bool ap_sched_entry_enabled(const ap_sched_t *st, const ap_config_t *cfg,
@@ -107,13 +103,6 @@ bool ap_sched_entry_enabled(const ap_sched_t *st, const ap_config_t *cfg,
     if (g < 0 || g >= cfg->n_groups || !st->group_enabled[g])
     {
         return false;
-    }
-
-    uint8_t gate = cfg->groups[g].gate;
-
-    if (gate > 0 && gate <= AP_MAX_GATES && !st->gate[gate - 1].open)
-    {
-        return false; /* its `when` does not hold (autopid_gate.h) */
     }
 
     if (i < cfg->n_pids)

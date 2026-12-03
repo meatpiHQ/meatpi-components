@@ -56,8 +56,8 @@ static void test_park_may(void)
     in = ok; in.backoff = true;       TEST_ASSERT_FALSE(ap_park_may(&in));
     in = ok; in.key = 0;              TEST_ASSERT_FALSE(ap_park_may(&in));
 
-    /* no row for the chip on the car's bus (2026-11-26, a group's `when`
-       shut it, autopid_gate.h): it parks without the pause, and
+    /* no row for the chip on the car's bus (2026-11-26: its groups
+       switched off, ap_park_quiet): it parks without the pause, and
        pause_mode "all" (a word about the pause) does not stop that */
     in = ok; in.paused_voltage = false; in.quiet = true;
     TEST_ASSERT_TRUE(ap_park_may(&in));

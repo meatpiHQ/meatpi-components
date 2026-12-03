@@ -350,6 +350,25 @@ static esp_err_t dtc_value_read(const char *key, char *out, size_t out_len)
     return ESP_ERR_NOT_FOUND;
 }
 
+/* ${autopid.<param>}'s age (2026-12-03): a while-rule's fresh_s ignores a
+   value the bus stopped sending (a quiet bus leaves its last "on" behind) */
+static esp_err_t value_age(const char *name, uint32_t *age_ms)
+{
+    double value = 0;
+    int64_t ts = 0;
+
+    if (strncmp(name, "autopid.", 8) != 0 || strcmp(name, "autopid.data") == 0 ||
+        autopid_get_value(name + 8, &value, &ts) != ESP_OK || ts <= 0)
+    {
+        return ESP_ERR_NOT_FOUND;
+    }
+
+    int64_t age = (esp_timer_get_time() - ts) / 1000;
+
+    *age_ms = (age < 0) ? 0 : (age > UINT32_MAX) ? UINT32_MAX : (uint32_t)age;
+    return ESP_OK;
+}
+
 static esp_err_t value_read(const char *name, char *out, size_t out_len)
 {
     if (strncmp(name, "autopid.dtc_", 12) == 0)
@@ -553,4 +572,5 @@ void ap_events_register(void)
     ap_send_events_register(); /* can.send (autopid_send.c) */
     (void)event_manager_register_value("autopid.data", value_read);
     (void)event_manager_register_value("autopid.", value_read);
+    (void)event_manager_register_value_age("autopid.", value_age);
 }

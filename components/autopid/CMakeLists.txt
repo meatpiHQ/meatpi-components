@@ -17,8 +17,6 @@ idf_component_register(
          "autopid_transport_obd.c"
          "autopid_filter.c"
          "autopid_park.c"
-         "autopid_gate.c"
-         "autopid_gate_core.c"
          "autopid_park_core.c"
          "autopid_park_poller.c"
          "autopid_park_hs.c"

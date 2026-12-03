@@ -60,8 +60,8 @@ typedef struct
     bool enabled;       /* Automate on                                      */
     bool paused_voltage;/* the voltage pause: the chip's rows are off       */
     bool pause_all;     /* pause_mode "all": nothing listens in the pause   */
-    bool quiet;         /* no row for the chip on the car's bus (a group's
-                           `when` shut it, groups off: autopid_gate.h)      */
+    bool quiet;         /* no row for the chip on the car's bus (its
+                           groups switched off: ap_park_quiet)              */
     bool busy;          /* a scan or test, a diagnostic tool, a chip update:
                            the chip is somebody else's                      */
     bool client;        /* an app on a bridge drives the chip: its bytes are
@@ -165,6 +165,14 @@ bool ap_park_listen(uint32_t ticks, ap_param_t *scratch, bool turn);
  *  and the chip is not parked. @return true when parked after the call. */
 bool ap_park_step(ap_park_in_t *in, bool was_parked, bool base_owed,
                   void (*base_back)(bool now), bool *bus_out);
+
+/** Poller task, every loop (autopid_park_poller.c): no row the chip asks on
+ *  the car's bus (or through it on another) may run now: the chip is
+ *  quiet, and may park. A filter of another bus only listens (the park
+ *  feeds it); one of the car's bus that the CAN controller feeds needs no
+ *  chip. @p groups_off: some such row waits because its group is switched
+ *  off (an automation, or at start). Takes the core lock. */
+bool ap_park_quiet(bool *groups_off);
 
 /** Poller task, its idle wait of @p ticks. Not @p parked: the chip's turn
  *  given back (@p turn), then the wait. @p parked: the turn kept, taken when

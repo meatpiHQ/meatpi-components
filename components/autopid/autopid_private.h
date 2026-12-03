@@ -32,7 +32,6 @@
 #include <stdint.h>
 
 #include "esp_err.h"
-#include "autopid_gate.h" /* a group's `when` (2026-11-26) */
 
 #ifdef __cplusplus
 extern "C" {
@@ -171,7 +170,6 @@ typedef struct
 {
     char     name[AP_NAME_LEN];
     bool     enabled_default;
-    uint8_t  gate;      /* its `when`: gates[gate - 1]; 0 = none        */
     uint32_t period_ms;
 } ap_group_t;
 
@@ -182,8 +180,8 @@ typedef struct
     ap_pid_t    pids[AP_MAX_PIDS];
     ap_filter_t filters[AP_MAX_FILTERS];
     ap_param_t  params[AP_MAX_PARAMS];
-    ap_gate_t   gates[AP_MAX_GATES]; /* the groups' `when`s (2026-11-26) */
     uint16_t    n_groups;
+    uint8_t     groups_when; /* groups with a `when`, not read (2026-12-03) */
     uint16_t    n_pids;
     uint16_t    n_filters;
     uint16_t    n_params;
@@ -206,7 +204,6 @@ typedef struct
     bool    group_enabled[AP_MAX_GROUPS];  /* EPHEMERAL: autopid_group_set() */
     int32_t group_period_override[AP_MAX_GROUPS]; /* <0 = none             */
     bool    type_enabled[3];          /* per-type enables from settings */
-    ap_gate_run_t gate[AP_MAX_GATES]; /* the gates now: shut at a reset */
     /* the type's init carries a word the OBD chip stores (autopid_bus.h):
        its rows on the car's protocol are not asked while it does */
     bool    type_held[3];

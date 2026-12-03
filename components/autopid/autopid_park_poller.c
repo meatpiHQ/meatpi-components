@@ -35,6 +35,7 @@
 #include "dev_status_manager.h"
 
 #include "autopid_bus.h"
+#include "autopid_park_hs.h"
 #include "autopid_poller.h"
 #include "autopid_private.h"
 #include "autopid_transport.h"
@@ -98,4 +99,45 @@ void ap_park_idle(bool parked, uint32_t ticks, ap_param_t *scratch,
     }
 
     (void)ap_park_listen(ticks, scratch, *turn);
+}
+
+bool ap_park_quiet(bool *groups_off)
+{
+    bool quiet = true;
+
+    *groups_off = false;
+    ap_core_lock();
+
+    const ap_config_t *cfg = ap_core_config();
+    const ap_sched_t *st = ap_core_sched();
+
+    for (int i = 0; i < cfg->n_pids + cfg->n_filters; i++)
+    {
+        ap_row_class_t c = ap_sched_entry_class(cfg, i);
+        bool chip = (c == AP_CLASS_CHIP || c == AP_CLASS_CHIP_BUS) &&
+                    (i < cfg->n_pids ||
+                     !ap_hs_takes(&cfg->filters[i - cfg->n_pids]));
+
+        if (!chip)
+        {
+            continue;
+        }
+
+        if (ap_sched_entry_enabled(st, cfg, i))
+        {
+            quiet = false;
+            break;
+        }
+
+        int g = (i < cfg->n_pids) ? cfg->pids[i].group
+                                  : cfg->filters[i - cfg->n_pids].group;
+
+        if (g >= 0 && g < cfg->n_groups && !st->group_enabled[g])
+        {
+            *groups_off = true;
+        }
+    }
+
+    ap_core_unlock();
+    return quiet;
 }

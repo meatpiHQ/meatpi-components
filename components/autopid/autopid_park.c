@@ -360,7 +360,7 @@ bool ap_park_update(ap_park_in_t *in)
                         : in->paused_voltage && in->pause_all
                             ? "pause mode: everything"
                         : !in->paused_voltage && !in->quiet
-                            ? "the pause lifted, or a group opened"
+                            ? "the pause lifted, or a group was switched on"
                         : in->client ? "an app"
                         : in->busy ? "a job or a tool"
                         : in->waiters ? "a task waits for the chip"

@@ -266,6 +266,15 @@ esp_err_t autopid_config_load(ap_config_t *cfg)
     }
     else
     {
+        if (cfg->groups_when > 0)
+        {
+            ESP_LOGW(TAG, "config file: %u group%s with a `when`, which this "
+                          "firmware does not read: an automation switches a "
+                          "group (a while rule on autopid.group)",
+                     (unsigned)cfg->groups_when,
+                     cfg->groups_when == 1 ? "" : "s");
+        }
+
         ESP_LOGI(TAG, "config: %u groups, %u pids, %u filters, %u params",
                  cfg->n_groups, cfg->n_pids, cfg->n_filters,
                  cfg->n_params);

@@ -75,7 +75,6 @@ void run_park_tests(void);
 /* test_park_hs.c: the car's own bus's filters from WiCAN's CAN controller
    (issue #1093): which, the subscription per width, a frame's filter */
 void run_park_hs_tests(void);
-void run_gate_tests(void);
 
 /* ---- helpers ----------------------------------------------------------------- */
 
@@ -2187,7 +2186,6 @@ void app_main(void)
     run_cut_tests();
     run_park_tests();
     run_park_hs_tests();
-    run_gate_tests();
 
     UNITY_END();
 }

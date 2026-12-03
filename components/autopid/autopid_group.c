@@ -137,7 +137,6 @@ esp_err_t ap_core_group_json(cJSON *arr)
                                 (st->group_period_override[g] >= 0)
                                     ? st->group_period_override[g]
                                     : (double)cfg->groups[g].period_ms);
-        ap_gate_json(o, g); /* its `when`, if it has one (2026-11-26) */
         cJSON_AddItemToArray(arr, o);
     }
 

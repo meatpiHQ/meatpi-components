@@ -137,26 +137,10 @@ static void turn_off(void)
     }
 }
 
-/* nothing to do for @p ticks: the idle wait, the turn given back first; or,
-   parked, the listening, the turn kept (2026-11-25, #1078: ap_park_listen) */
+/* nothing to do for @p ticks (autopid_park.h: ap_park_idle) */
 static void poller_idle(TickType_t ticks)
 {
-    if (s_parked)
-    {
-        dev_status_manager_clear(DEV_STATUS_BIT_AUTOPID_IDLE);
-
-        if (!s_turn && ap_be()->turn_begin != NULL)
-        {
-            s_turn = ap_be()->turn_begin(AP_CLIENT_YIELD_MS);
-        }
-
-        (void)ap_park_listen(ticks, s_params_copy, s_turn);
-        return;
-    }
-
-    dev_status_manager_set(DEV_STATUS_BIT_AUTOPID_IDLE);
-    turn_off();
-    ulTaskNotifyTake(pdTRUE, ticks);
+    ap_park_idle(s_parked, ticks, s_params_copy, &s_turn);
 }
 
 /* ---- the poller task --------------------------------------------------------------- */
@@ -318,29 +302,12 @@ static void poller_task(void *arg)
         bool quiet = false;
         bool gated_off = ap_gate_poll(&quiet) && quiet;
 
-        if (ap_park_on() || s_parked)
-        {
-            ap_park_in_t pin = { /* the chip parked on a second bus */
-                .enabled = ap_core_enabled(), .client = s_paused_client,
-                .paused_voltage = s_paused_voltage, .quiet = quiet,
-                .pause_all = ap_settings_pause_all(),
-                .busy = s_scan_pause || s_paused_diag || s_paused_chip_fw,
-                .sleeping = (dev_status_manager_get() & DEV_STATUS_BIT_SLEEP) != 0,
-                .waiters = ap_be()->waiters != NULL && ap_be()->waiters() > 0,
-            };
-            if (!s_parked && s_base_owed && (s_paused_voltage || quiet) &&
-                !pin.client && !pin.busy)
-            {
-                poller_base_back(true); /* an app's ATS0 etc.: baseline */
-            }
-
-            bool parked = ap_park_update(&pin);
-
-            /* left on that bus (not after a hand-over): home as after a row */
-            s_bus_out = (s_parked && !parked) ? (ap_bus_now() != AP_BUS_OBD)
-                                              : s_bus_out;
-            s_parked = parked;
-        }
+        ap_park_in_t pin = { /* the chip parked on a second bus */
+            .client = s_paused_client, .paused_voltage = s_paused_voltage,
+            .quiet = quiet, .busy = s_scan_pause || s_paused_diag || s_paused_chip_fw,
+        };
+        s_parked = ap_park_step(&pin, s_parked, s_base_owed, poller_base_back,
+                                &s_bus_out);
 
         ap_hs_update(s_params_copy); /* car's-bus filters, CAN controller */
 

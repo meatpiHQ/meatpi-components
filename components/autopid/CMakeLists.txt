@@ -20,6 +20,7 @@ idf_component_register(
          "autopid_gate.c"
          "autopid_gate_core.c"
          "autopid_park_core.c"
+         "autopid_park_poller.c"
          "autopid_park_hs.c"
          "autopid_park_hs_core.c"
          "autopid_config.c"

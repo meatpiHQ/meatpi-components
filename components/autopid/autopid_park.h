@@ -157,6 +157,21 @@ bool ap_park_update(ap_park_in_t *in);
  *  without the turn, the chip): the next ap_park_update() ends the park. */
 bool ap_park_listen(uint32_t ticks, ap_param_t *scratch, bool turn);
 
+/** Poller task, every loop (autopid_park_poller.c, 2026-12-02): @p in
+ *  carries the poller's own pauses (client, paused_voltage, quiet, busy);
+ *  the rest of it is read here. A baseline the chip owes (@p base_owed) is
+ *  put back with @p base_back before it may park. @p bus_out is set when a
+ *  park ends with the chip on that bus. Nothing while the setting is off
+ *  and the chip is not parked. @return true when parked after the call. */
+bool ap_park_step(ap_park_in_t *in, bool was_parked, bool base_owed,
+                  void (*base_back)(bool now), bool *bus_out);
+
+/** Poller task, its idle wait of @p ticks. Not @p parked: the chip's turn
+ *  given back (@p turn), then the wait. @p parked: the turn kept, taken when
+ *  it is free (2026-11-25, #1078), and ap_park_listen() for @p ticks. */
+void ap_park_idle(bool parked, uint32_t ticks, ap_param_t *scratch,
+                  bool *turn);
+
 /** What a job's listen heard (2026-11-28, can.send's `listen_ms`). */
 typedef struct
 {

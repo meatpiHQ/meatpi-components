@@ -988,7 +988,15 @@ wait), `last_end`, `line_age_s` (seconds since the last
 line, -1 = none yet: a sleeping bus prints nothing). `lines`, `fed` and
 `published` count can.send's listens too (`listen_ms`, same monitor);
 `fed` counts a line once per filter it feeds, also when the filter's
-period then keeps the frame from being evaluated (2026-12-02). The decision, the place, the line
+period then keeps the frame from being evaluated (2026-12-02). Memory
+(measured 2026-12-02, the object files of the WiCAN Pro build): the park
+(`autopid_park.c`, `_core`, `_poller`) 9,256 B of PSRAM `.bss` (the
+chip's chunk queue, the line buffer, what was seen per filter, and the
+1,856 B of can.send's listen copy), 176 B of internal RAM (the queue's control
+block, counters, flags) and 5,641 B of code; the car's bus's filters
+(`autopid_park_hs.c`, `_core`) 4,480 B of PSRAM (the frame queue and what
+was seen and heard per filter), 146 B internal and 2,298 B of code plus
+280 B of constants. No task, no heap. The decision, the place, the line
 splitter, the match of a line to a filter and the rule of when a frame is
 evaluated are pure (`autopid_park_core.c`, host-tested in `test_park.c`).
 Layers under the same switch (#1093), each its own setting and files:

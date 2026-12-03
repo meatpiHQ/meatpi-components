@@ -202,7 +202,8 @@ void test_send_parse_refusals(void)
     TEST_ASSERT_FALSE(parse("{\"bus\":\"ms\",\"id\":\"7DF\",\"data\":\"01\","
                             "\"repeat\":3}"));
     TEST_ASSERT_EQUAL_STRING("unknown key \"repeat\" (bus, bus_kbps, "
-                             "listen_ms, id, ext, data, wake, gap_ms)", s_err);
+                             "listen_ms, wait_ms, id, ext, data, wake, gap_ms)",
+                             s_err);
     TEST_ASSERT_FALSE(parse("{\"bus\":\"ms\",\"ID\":\"7DF\",\"data\":\"01\"}"));
     TEST_ASSERT_NOT_NULL(strstr(s_err, "unknown key \"ID\""));
     TEST_ASSERT_FALSE(parse("{\"bus\":\"sw\",\"gap_ms\":300,"
@@ -211,7 +212,7 @@ void test_send_parse_refusals(void)
     TEST_ASSERT_FALSE(parse("{\"bus\":\"sw\",\"note\":\"x\","
                             "\"frames\":[{\"id\":\"100\",\"data\":\"00\"}]}"));
     TEST_ASSERT_EQUAL_STRING("unknown key \"note\" (bus, bus_kbps, frames, "
-                             "listen_ms)", s_err);
+                             "listen_ms, wait_ms)", s_err);
     TEST_ASSERT_FALSE(parse("{\"bus\":\"sw\",\"frames\":["
                             "{\"id\":\"100\",\"data\":\"00\"},"
                             "{\"id\":\"621\",\"data\":\"00\",\"at_ms\":300}]}"));
@@ -661,6 +662,72 @@ void test_send_listen_ms(void)
     TEST_ASSERT_NOT_NULL(strstr(s_err, "frame 1: unknown key \"listen_ms\""));
 }
 
+/* 2026-12-02: wait_ms, how long the chip waits for each frame's answer (a
+   GM body control module read after a remote command said NO DATA in the
+   setup's 100 ms) */
+void test_send_wait_ms(void)
+{
+    /* the read of the issue: one frame through the chip on the car's bus */
+    TEST_ASSERT_TRUE_MESSAGE(
+        parse("{\"bus\":\"obd\",\"id\":\"241\","
+              "\"data\":\"0322809000000000\",\"wait_ms\":300}"), s_err);
+    TEST_ASSERT_EQUAL(300, s_req.wait_ms);
+
+    /* the frames form, the other chip buses, the bounds; 0 or absent = none */
+    TEST_ASSERT_TRUE(parse("{\"bus\":\"sw\",\"wait_ms\":1020,\"frames\":["
+                           "{\"id\":\"100\",\"data\":\"00\"}]}"));
+    TEST_ASSERT_EQUAL(1020, s_req.wait_ms);
+    TEST_ASSERT_TRUE(parse("{\"bus\":\"ms\",\"id\":\"7DF\",\"data\":\"01\","
+                           "\"wait_ms\":4}"));
+    TEST_ASSERT_EQUAL(4, s_req.wait_ms);
+    TEST_ASSERT_TRUE(parse("{\"bus\":\"ch\",\"id\":\"7DF\",\"data\":\"01\"}"));
+    TEST_ASSERT_EQUAL(0, s_req.wait_ms);
+    TEST_ASSERT_TRUE(parse("{\"bus\":\"can\",\"id\":\"7DF\",\"data\":\"01\","
+                           "\"wait_ms\":0}"));
+    TEST_ASSERT_EQUAL(0, s_req.wait_ms);
+
+    const char *refused[] =
+    {
+        "{\"bus\":\"obd\",\"id\":\"7DF\",\"data\":\"01\",\"wait_ms\":1021}",
+        "{\"bus\":\"obd\",\"id\":\"7DF\",\"data\":\"01\",\"wait_ms\":3}",
+        "{\"bus\":\"obd\",\"id\":\"7DF\",\"data\":\"01\",\"wait_ms\":-4}",
+        "{\"bus\":\"obd\",\"id\":\"7DF\",\"data\":\"01\",\"wait_ms\":\"300\"}",
+        "{\"bus\":\"can\",\"id\":\"7DF\",\"data\":\"01\",\"wait_ms\":300}",
+    };
+
+    for (size_t i = 0; i < sizeof(refused) / sizeof(refused[0]); i++)
+    {
+        TEST_ASSERT_FALSE_MESSAGE(parse(refused[i]), refused[i]);
+        TEST_ASSERT_EQUAL_STRING("wait_ms needs bus obd, ms, sw or ch, and 4 "
+                                 "to 1020 (the chip waits in 4 ms steps)",
+                                 s_err);
+    }
+
+    /* a key of the request, not of a frame */
+    TEST_ASSERT_FALSE(parse("{\"bus\":\"sw\",\"frames\":["
+                            "{\"id\":\"100\",\"data\":\"00\","
+                            "\"wait_ms\":300}]}"));
+    TEST_ASSERT_NOT_NULL(strstr(s_err, "frame 1: unknown key \"wait_ms\""));
+
+    /* the word: 4 ms steps rounded up, never shorter than asked */
+    char w[12];
+
+    TEST_ASSERT_EQUAL(6, ap_send_wait_word(300, w, sizeof(w)));
+    TEST_ASSERT_EQUAL_STRING("ATST4B", w);
+    (void)ap_send_wait_word(100, w, sizeof(w));
+    TEST_ASSERT_EQUAL_STRING("ATST19", w); /* the setup's own */
+    (void)ap_send_wait_word(301, w, sizeof(w));
+    TEST_ASSERT_EQUAL_STRING("ATST4C", w);
+    (void)ap_send_wait_word(4, w, sizeof(w));
+    TEST_ASSERT_EQUAL_STRING("ATST01", w);
+    (void)ap_send_wait_word(1020, w, sizeof(w));
+    TEST_ASSERT_EQUAL_STRING("ATSTFF", w);
+    TEST_ASSERT_EQUAL(0, ap_send_wait_word(300, w, 6)); /* no room */
+
+    /* a RAM word the restore undoes, as the setup's ATST19 */
+    TEST_ASSERT_EQUAL(ap_chain_sets("ATST19"), ap_chain_sets("ATST4B"));
+}
+
 void run_send_tests(void)
 {
     RUN_TEST(test_send_hex);
@@ -673,4 +740,5 @@ void run_send_tests(void)
     RUN_TEST(test_send_what_the_chip_said);
     RUN_TEST(test_send_reply_lines);
     RUN_TEST(test_send_listen_ms);
+    RUN_TEST(test_send_wait_ms);
 }

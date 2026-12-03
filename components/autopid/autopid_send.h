@@ -73,6 +73,7 @@ extern "C" {
 #define AP_SEND_GAP_MAX_MS    2000  /* from one frame to the next            */
 #define AP_SEND_TOTAL_MAX_MS  5000  /* all the gaps of a request together    */
 #define AP_SEND_LISTEN_MAX_MS 5000  /* listen_ms: after the last frame       */
+#define AP_SEND_WAIT_MAX_MS   1020  /* wait_ms: the chip's ATST, 4 ms steps  */
 #define AP_SEND_PRECAN_MAX    7     /* data bytes of a message before CAN    */
 
 typedef enum
@@ -104,6 +105,8 @@ typedef struct
                                header bytes (set once the car is known)     */
     uint16_t        listen_ms; /* the chip listens on the bus this long after
                                the last frame, for the filters (2026-11-28) */
+    uint16_t        wait_ms;   /* the chip waits this long for each frame's
+                               answer (ATST); 0 = 100 ms (2026-12-02)       */
     ap_send_frame_t f[AP_SEND_FRAMES_MAX];
 } ap_send_req_t;
 
@@ -132,7 +135,8 @@ bool ap_send_hex(const char *text, uint8_t *out, size_t cap, size_t *n);
  *   {"bus": "can"|"obd"|"ms"|"sw"|"ch", "bus_kbps"?: N,
  *    "id": "<hex>"|N, "ext"?: bool, "data": "<hex>", "wake"?: bool}
  *   or, for a sequence, "frames": [{"id","ext"?,"data","wake"?,"gap_ms"?}]
- *   in place of "id" and "data"; "listen_ms"?: 0..AP_SEND_LISTEN_MAX_MS
+ *   in place of "id" and "data"; "listen_ms"?: 0..AP_SEND_LISTEN_MAX_MS;
+ *   "wait_ms"?: 0 or 4..AP_SEND_WAIT_MAX_MS (not on "can")
  *   (2026-11-28: on ms, sw or ch, the buses the park listens on).
  *
  * Everything that can be said without knowing the car is checked here.
@@ -160,6 +164,18 @@ uint16_t ap_send_key(const ap_send_req_t *req, int i, char proto);
  *  for an answer nobody asked for. Every one of them is undone by the
  *  restore of autopid_chain.c. */
 const char *ap_send_setup(bool precan);
+
+/** `wait_ms` of a request (2026-12-02): how long the chip waits for each
+ *  frame's answer, 4 to AP_SEND_WAIT_MAX_MS in its 4 ms steps; absent or 0
+ *  = the setup's 100 ms. Not on `can` (the controller has no such wait).
+ *  @return NULL and @p out set, or the refusal's sentence. */
+const char *ap_send_wait_parse(const cJSON *body, ap_send_where_t where,
+                               uint16_t *out);
+
+/** The word that sets @p wait_ms (> 0) on the chip: `ATST` with the wait in
+ *  4 ms steps, rounded up (`ATST4B` for 300 ms). The restore undoes it as
+ *  it undoes the setup's `ATST19`. @return the length written. */
+size_t ap_send_wait_word(uint16_t wait_ms, char *out, size_t cap);
 
 /** The words that set a frame's id (`ATSH7DF`, `ATCP10;ATSH24E097`), or a
  *  message's three header bytes before CAN (`ATSH686AF1`). @return the

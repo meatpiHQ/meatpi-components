@@ -230,7 +230,7 @@ static const char *const FRAME_KEYS[] =
 
 static const char *const REQ_KEYS[] =
 {
-    "bus", "bus_kbps", "frames", "listen_ms",
+    "bus", "bus_kbps", "frames", "listen_ms", "wait_ms",
 };
 
 static bool key_in(const char *key, const char *const *keys, size_t n)
@@ -413,6 +413,13 @@ bool ap_send_parse(const cJSON *body, ap_send_req_t *out, char *err,
         out->listen_ms = (uint16_t)lis->valuedouble;
     }
 
+    const char *werr = ap_send_wait_parse(body, where, &out->wait_ms);
+
+    if (werr != NULL)
+    {
+        return fail(err, err_len, "%s", werr);
+    }
+
     if (frames != NULL && single)
     {
         return fail(err, err_len, "give id and data, or frames, not both");
@@ -431,9 +438,9 @@ bool ap_send_parse(const cJSON *body, ap_send_req_t *out, char *err,
     {
         return fail(err, err_len, "unknown key \"%s\" (%s)", bad,
                     (frames != NULL)
-                        ? "bus, bus_kbps, frames, listen_ms"
-                        : "bus, bus_kbps, listen_ms, id, ext, data, wake, "
-                          "gap_ms");
+                        ? "bus, bus_kbps, frames, listen_ms, wait_ms"
+                        : "bus, bus_kbps, listen_ms, wait_ms, id, ext, data, "
+                          "wake, gap_ms");
     }
 
     if (frames == NULL)
@@ -575,16 +582,6 @@ uint16_t ap_send_key(const ap_send_req_t *req, int i, char proto)
         default:
             return 0;
     }
-}
-
-const char *ap_send_setup(bool precan)
-{
-    /* ATCAF0: the bytes as given, no ISO 15765 length byte in front.
-       ATV1: the data length as given, not padded to eight. ATAT0 + ATST19:
-       100 ms for an answer nobody asked for (bench 2026-11-21: the chip
-       waits that long at least, and a frame nobody acknowledges reads CAN
-       ERROR after 60 ms). */
-    return precan ? "ATAT0;ATST19" : "ATCAF0;ATV1;ATAT0;ATST19";
 }
 
 size_t ap_send_header(const ap_send_frame_t *f, bool precan, char *out,

@@ -282,6 +282,13 @@ static void send_chip(const ap_send_req_t *req, char proto, send_out_t *out,
         if (key != at_key || after.changes != before.changes)
         {
             ap_base_send_init(ap_send_setup(precan), tr);
+
+            if (req->wait_ms > 0 &&
+                ap_send_wait_word(req->wait_ms, words, sizeof(words)) > 0)
+            {
+                ap_base_send_init(words, tr); /* wait_ms, 2026-12-02 */
+            }
+
             at_key = key;
             hdr_id = UINT32_MAX;
         }

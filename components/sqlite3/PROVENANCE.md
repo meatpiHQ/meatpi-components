@@ -118,7 +118,14 @@ own, so none was changed with the update.
    batch (`esp32_Sync`, always on: `SQLITE_NO_SYNC` is read by no code that
    is compiled here), the table scans at resume, and the set-aside and
    salvage of a file SQLite calls corrupt (`data_logger/ROBUSTNESS.md`,
-   cases 1 and 5). Not tested with power cuts.
+   cases 1 and 5). **Counted with 350 power cuts on 2026-12-04**
+   (`data_logger/ROBUSTNESS.md` "A power cut while the SQLite file is
+   written", the firmware repo's `testing/log_powercut_bench.md`): a cut
+   during writing left a damaged file in 164 of 250 cuts under a full-rate
+   burst (66 %) and in 10 of 100 with light traffic (10 %); the firmware
+   noticed 32 of those 174 files and went on writing in the other 142;
+   rows it had counted as written were gone after 59 cuts; 3 files were
+   lost whole. The port was not changed with the count.
 3. **The page cache holds no pages.** `SQLITE_DEFAULT_CACHE_SIZE -1` means
    1 KB, less than one 4096-byte page. Every page that is fetched pushes a
    changed page out to the card. This is the likely reason for the 263

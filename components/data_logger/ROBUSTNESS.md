@@ -28,7 +28,7 @@ on the card. The table below says what happens to each place per case.
 
 | # | Case | Before | Now | Still at risk |
 |---|---|---|---|---|
-| 1 | Power cut / EN reset **mid-commit, sqlite** | `journal_mode=MEMORY` and the port compiled with `SQLITE_NO_SYNC`: a torn commit left the file malformed; the logger reopened the same file forever and dropped every record | Meant since 2026-09-07: the port syncs, `journal_mode=PERSIST` + `synchronous=FULL`, a commit is atomic and the next open rolls a hot journal back. **Found 2026-12-03: not so** ("What the SQLite port does not do" below). The flush and `fsync` after each batch are real (`esp32_Sync`), but no PRAGMA runs and the port keeps the rollback journal in RAM, so a cut in the middle of a commit can leave a torn file. A torn file is caught when a table scan at resume or a later write meets the damage (case 5: set aside, salvaged), not before | the batch in flight (≤ `flush_ms` of samples); a file torn by the cut (case 5 for what SQLite can still read). Not tested with power cuts |
+| 1 | Power cut / EN reset **mid-commit, sqlite** | `journal_mode=MEMORY` and the port compiled with `SQLITE_NO_SYNC`: a torn commit left the file malformed; the logger reopened the same file forever and dropped every record | Meant since 2026-09-07: the port syncs, `journal_mode=PERSIST` + `synchronous=FULL`, a commit is atomic and the next open rolls a hot journal back. **Found 2026-12-03: not so** ("What the SQLite port does not do" below). The flush and `fsync` after each batch are real (`esp32_Sync`), but no PRAGMA runs and the port keeps the rollback journal in RAM, so a cut in the middle of a commit can leave a torn file. A torn file is caught when a table scan at resume or a later write meets the damage (case 5: set aside, salvaged), not before | the batch in flight (≤ `flush_ms` of samples); a file torn by the cut (case 5 for what SQLite can still read). **Counted with 350 power cuts on 2026-12-04** ("A power cut while the SQLite file is written" below): the file was damaged by 66 % of the cuts under a full-rate burst and by 10 % with light traffic, the firmware noticed one damaged file in five, and rows it had counted as written were gone after 23 % of the cuts under the burst |
 | 2 | Power cut mid-write, **text** files (csv / jsonl / candump / asc) | the torn last line stayed; the next boot appended after it | resume cuts the file back to its last newline (`dl_recover_text_keep`, `truncate()`) before appending | the torn line + the batch in flight |
 | 3 | Power cut mid-write, **binary .wdl** | a torn record made everything after it unreadable; the next boot appended after the garbage | resume walks the file and truncates to the last complete record (`dl_recover_wdl_scan`); files over 16 MB are not resumed (the walk is a full read): a new file starts. `wdl_dump.py` already stops at a torn tail | the torn record + the batch in flight |
 | 4 | Power cut, **mf4 / blf** | single-use files with in-place header patches per commit | unchanged: a cut leaves stale header counts, readers see fewer records | the batch in flight |
@@ -359,9 +359,57 @@ the measurements are in `sqlite3/PROVENANCE.md`.
    passes them on (a test build) the check of a 0.5 MB file took 0.8 s
    and the stream wrote 260 frames/s against 263 to 273.
 2. **The rollback journal is in RAM**, never on the card. A power cut in
-   the middle of a commit leaves nothing to roll back with (case 1).
+   the middle of a commit leaves nothing to roll back with (case 1). What
+   that costs was counted on 2026-12-04, next section.
 3. **The page cache holds no pages** (1 KB against pages of 4 KB). This is
    the likely reason the SQLite stream writes about 260 frames/s.
+
+## A power cut while the SQLite file is written: the count (2026-12-04)
+
+The bench `log_powercut_bench.py` (firmware repo, `testing/log_powercut_bench.md`)
+cuts the unit's supply while the writer commits and reads every file a cut
+left with SQLite on a PC: the integrity check, the rows from before the cut,
+the frames' numbers without a gap, and the rows the unit had counted as
+written. 350 cuts on the bench unit with its own card, SQLite 3.54.1, the
+port unchanged, `flush_ms` 5000, `batch_rows` 256:
+
+| | Under a burst (20000 frames, about 0.8 commits a second) | Light traffic (a commit every 5 s) |
+|---|---|---|
+| Cuts | 250 | 100 |
+| The file clean | 86 (34 %, 95 % range 29 to 40 %) | 90 (90 %, 83 to 94 %) |
+| The file damaged | 164 (66 %) | 10 (10 %, 6 to 17 %) |
+| ... and the firmware noticed (case 5: set aside, a fresh file) | 30 | 2 |
+| ... and the firmware went on writing in it | 134 (54 % of the cuts) | 8 (8 %) |
+| Rows counted as written that are not in the file | after 57 cuts (23 %): 2118 rows, median 42 | after 2 cuts: 81 rows |
+| A whole file lost (no row readable, on the unit or on a PC) | 2 | 1 |
+
+What follows for the cases above:
+
+- **Case 1 is real and frequent**, not a corner. The commit is not atomic:
+  rows of the batch in flight are in a clean file in part (86 of 86 clean
+  files under the burst), and a commit that had returned is not on the card
+  for certain.
+- **Case 5 catches one damaged file in five.** The firmware meets the
+  damage only when its table scan at the reopen or a later write runs into
+  it. `quick_check`, which it asks for at every reopen, is one of the
+  PRAGMAs the port does not run (`quick_check gave no answer (rc 101);
+  trusting the file` in every silent case).
+- **A damaged file that is not noticed is written on.** Of the 142 such
+  files, 96 are whole again after `REINDEX` (only the time index
+  `frames_ts` was wrong) and 46 have damage in the table or its tree. A
+  read by time fails with an error on 50 of them and gives another row
+  count than the table holds on 88.
+- **The rows are nearly always still readable on a PC**: `tools/db_recover.py`
+  (firmware repo) read every row a walk of the table reads from each of the
+  142 files and from 29 of the 32 the unit had set aside. In 3 cuts the unit
+  took the file for one that is not the logger's and set it aside whole,
+  and no row of it can be read.
+- Every boot behind a cut was a power-on, the unit was back in 8.1 s, and
+  it logged no E line of its own.
+
+Not covered: one unit and one card; a hard cut only (no slowly sagging
+supply); the SQLite format only. **The port was not changed with this
+count**: it is the base for that decision and for the repeat run behind it.
 
 ## Surfaces
 

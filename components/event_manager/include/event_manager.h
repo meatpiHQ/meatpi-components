@@ -168,6 +168,17 @@ typedef esp_err_t (*em_value_read_t)(const char *name, char *out,
 esp_err_t event_manager_register_value(const char *name,
                                        em_value_read_t read);
 
+/**
+ * The age of the values of @p name (2026-12-03), registered after the value
+ * itself with the same name (a prefix ending in '.' too): a while-rule's
+ * `fresh_s` asks it, and a value older than that does not hold. Without it
+ * a provider's values count as fresh. ESP_ERR_NOT_FOUND when @p name was
+ * never registered. Dispatcher context: no flash, no blocking.
+ */
+typedef esp_err_t (*em_value_age_t)(const char *name, uint32_t *age_ms);
+esp_err_t event_manager_register_value_age(const char *name,
+                                           em_value_age_t age);
+
 /** Copy @p ev into the queue (never blocks; drop-oldest when full).
  *  ts_us is stamped here when the caller left it 0. Any task, not ISRs. */
 esp_err_t event_manager_publish(const em_event_t *ev);

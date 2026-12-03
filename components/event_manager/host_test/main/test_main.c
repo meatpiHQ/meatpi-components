@@ -188,22 +188,22 @@ void test_while_rule_step(void)
     bool holds = em_rule_when_ex(&s_rules[0], &on, &st, stub_resolve);
 
     TEST_ASSERT_TRUE(holds);
-    TEST_ASSERT_EQUAL(EM_STEP_RUN, em_rule_step(&s_rules[0], &st, holds, &on));
+    TEST_ASSERT_EQUAL(EM_STEP_RUN, em_rule_step(&s_rules[0], &st, holds, &on, 0));
     TEST_ASSERT_EQUAL(1, st.last_ev.kv[1].v.f64);  /* kept for the re-check */
     st.active = true;                                   /* the caller armed it     */
-    TEST_ASSERT_EQUAL(EM_STEP_NONE, em_rule_step(&s_rules[0], &st, true, &on));
+    TEST_ASSERT_EQUAL(EM_STEP_NONE, em_rule_step(&s_rules[0], &st, true, &on, 0));
     TEST_ASSERT_TRUE(st.active);                        /* still holding: nothing  */
-    TEST_ASSERT_EQUAL(EM_STEP_UNDO, em_rule_step(&s_rules[0], &st, false, &off));
+    TEST_ASSERT_EQUAL(EM_STEP_UNDO, em_rule_step(&s_rules[0], &st, false, &off, 0));
     TEST_ASSERT_FALSE(st.active);
-    TEST_ASSERT_EQUAL(EM_STEP_NONE, em_rule_step(&s_rules[0], &st, false, &off));
+    TEST_ASSERT_EQUAL(EM_STEP_NONE, em_rule_step(&s_rules[0], &st, false, &off, 0));
     /* a plain rule runs on every holding event and never undoes */
     TEST_ASSERT_EQUAL(ESP_OK, parse(
         "[{\"name\":\"x\",\"on\":\"autopid.param\","
         "\"when\":[{\"key\":\"value\",\"op\":\">\",\"val\":0}],\"do\":\"log.note\"}]"));
     memset(&st, 0, sizeof(st));
-    TEST_ASSERT_EQUAL(EM_STEP_RUN, em_rule_step(&s_rules[0], &st, true, &on));
-    TEST_ASSERT_EQUAL(EM_STEP_RUN, em_rule_step(&s_rules[0], &st, true, &on));
-    TEST_ASSERT_EQUAL(EM_STEP_NONE, em_rule_step(&s_rules[0], &st, false, &off));
+    TEST_ASSERT_EQUAL(EM_STEP_RUN, em_rule_step(&s_rules[0], &st, true, &on, 0));
+    TEST_ASSERT_EQUAL(EM_STEP_RUN, em_rule_step(&s_rules[0], &st, true, &on, 0));
+    TEST_ASSERT_EQUAL(EM_STEP_NONE, em_rule_step(&s_rules[0], &st, false, &off, 0));
     TEST_ASSERT_FALSE(st.active);
 }
 
@@ -215,18 +215,18 @@ void test_while_rule_recheck(void)
     TEST_ASSERT_EQUAL(ESP_OK, parse(CHARGE_RULE));
     st.last_ev = ev_param("CHARGING", 1);
     s_soc = "25";
-    TEST_ASSERT_FALSE(em_rule_recheck(&s_rules[0], &st, stub_resolve)); /* not active */
+    TEST_ASSERT_FALSE(em_rule_recheck(&s_rules[0], &st, 0, stub_resolve)); /* not active */
     st.active = true;
-    TEST_ASSERT_FALSE(em_rule_recheck(&s_rules[0], &st, stub_resolve)); /* still holds */
+    TEST_ASSERT_FALSE(em_rule_recheck(&s_rules[0], &st, 0, stub_resolve)); /* still holds */
     TEST_ASSERT_TRUE(st.active);
     s_soc = "10";
-    TEST_ASSERT_TRUE(em_rule_recheck(&s_rules[0], &st, stub_resolve));  /* undo due */
+    TEST_ASSERT_TRUE(em_rule_recheck(&s_rules[0], &st, 0, stub_resolve));  /* undo due */
     TEST_ASSERT_FALSE(st.active);
-    TEST_ASSERT_FALSE(em_rule_recheck(&s_rules[0], &st, stub_resolve)); /* only once */
+    TEST_ASSERT_FALSE(em_rule_recheck(&s_rules[0], &st, 0, stub_resolve)); /* only once */
     /* a disabled rule never re-checks even while armed */
     st.active = true;
     s_rules[0].enabled = false;
-    TEST_ASSERT_FALSE(em_rule_recheck(&s_rules[0], &st, stub_resolve));
+    TEST_ASSERT_FALSE(em_rule_recheck(&s_rules[0], &st, 0, stub_resolve));
     TEST_ASSERT_TRUE(st.active);
     /* no live conditions: nothing to re-check between events */
     TEST_ASSERT_EQUAL(ESP_OK, parse(
@@ -235,7 +235,7 @@ void test_while_rule_recheck(void)
         "\"do\":\"autopid.group\",\"with\":{\"group\":\"default\",\"enabled\":true},"
         "\"undo\":true}]"));
     st.active = true;
-    TEST_ASSERT_FALSE(em_rule_recheck(&s_rules[0], &st, stub_resolve));
+    TEST_ASSERT_FALSE(em_rule_recheck(&s_rules[0], &st, 0, stub_resolve));
     TEST_ASSERT_TRUE(st.active);
 }
 
@@ -386,7 +386,7 @@ static void tick(void)
 {
     for (int r = 0; r < s_count; r++)
     {
-        if (em_rule_recheck(&s_rules[r], &s_scn_st[r], scn_resolve))
+        if (em_rule_recheck(&s_rules[r], &s_scn_st[r], 0, scn_resolve))
         {
             s_undos[r]++;
         }
@@ -967,6 +967,9 @@ void test_template_types(void)
     TEST_ASSERT_EQUAL_STRING("true/-42/s.n", out);
 }
 
+/* test_hold.c: a while-rule's hold_s and fresh_s (2026-12-03) */
+void run_hold_tests(void);
+
 void app_main(void)
 {
     UNITY_BEGIN();
@@ -999,6 +1002,7 @@ void app_main(void)
     RUN_TEST(test_scn_changed_with_cooldown);
     RUN_TEST(test_scn_mixed_conditions);
     RUN_TEST(test_scn_action_template_reads_live_values);
+    run_hold_tests();
 
     UNITY_END();
 }

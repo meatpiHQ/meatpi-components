@@ -432,7 +432,8 @@ static void recheck_active(void)
     {
         em_rule_state_t *st = &s_rule_state[r];
 
-        if (em_rule_recheck(&rules[r], st, em_value_resolve))
+        if (em_rule_recheck(&rules[r], st, esp_timer_get_time(),
+                            em_value_resolve))
         {
             (void)run_action(&rules[r], r, &st->last_ev, true);
         }
@@ -454,6 +455,12 @@ cJSON *em_core_rules_json(void)
         cJSON_AddBoolToObject(o, "enabled", rules[r].enabled);
         cJSON_AddBoolToObject(o, "undo", rules[r].undo);
         cJSON_AddBoolToObject(o, "active", st->active);
+        /* a hold running (2026-12-03): seconds until the undo, else -1 */
+        cJSON_AddNumberToObject(o, "undo_in_s",
+                                (st->active && st->release_us != 0)
+                                    ? (double)(((int64_t)rules[r].hold_ms * 1000 -
+                                                (now - st->release_us)) / 1000000)
+                                    : -1);
         cJSON_AddNumberToObject(o, "fired", st->fired);
         cJSON_AddNumberToObject(o, "last_fired_age_s",
                                 st->last_fired_us
@@ -523,6 +530,7 @@ esp_err_t event_manager_init(void)
         { "event_manager", ESP_LOG_INFO };
 
     log_manager_register(&LOG_DESC);
+    em_eval_set_age_reader(em_value_age); /* a rule's fresh_s (2026-12-03) */
 
     if (s_q == NULL)
     {

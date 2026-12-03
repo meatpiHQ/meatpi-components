@@ -96,6 +96,15 @@ typedef struct
        true and reversed (run with "undo":true) when they stop holding,
        on the next trigger event, or on the 1 s live re-check */
     bool         undo;
+    /* 2026-12-03 (GitHub issue #1048: a group polled only while the car
+       says so is a while-rule): the undo waits this long after the
+       conditions stop holding, and does not come when they hold again
+       meanwhile (a blip; the time a car's modules stay awake) */
+    uint32_t     hold_ms;
+    /* a live value older than this does not hold (a bus gone quiet leaves
+       its last "on" behind); 0 = any age. Needs a provider that knows the
+       age (event_manager_register_value_age), else every value is fresh */
+    uint32_t     fresh_ms;
 } em_rule_t;
 
 /** Per-rule runtime state (RAM only; `changed` is per-boot by design). */
@@ -114,6 +123,9 @@ typedef struct
     int64_t    last_fired_us;   /* 0 = never                              */
     em_event_t last_ev;         /* undo rules: the event that (re)armed
                                    them, re-checked against live values */
+    bool       ev_failed;       /* the last event's conditions failed    */
+    int64_t    release_us;      /* hold_ms: the conditions stopped holding
+                                   at, the undo waits; 0 = not waiting    */
 } em_rule_state_t;
 
 /** Settings-applied timer config (the engine owns the esp_timer handles). */
@@ -196,7 +208,7 @@ typedef enum
 } em_step_t;
 
 em_step_t em_rule_step(const em_rule_t *r, em_rule_state_t *st, bool holds,
-                       const em_event_t *ev);
+                       const em_event_t *ev, int64_t now_us);
 
 /** The engine's whole per-event decision for one rule: selector + `match`
  *  filter, `when` (live values through @p resolver), the while-rule step,
@@ -214,7 +226,13 @@ void em_rule_applied(const em_rule_t *r, em_rule_state_t *st);
  *  conditions: true (and st->active cleared) when the undo is due, the
  *  caller runs the action with undo against st->last_ev. */
 bool em_rule_recheck(const em_rule_t *r, em_rule_state_t *st,
-                     em_tpl_resolver_t resolver);
+                     int64_t now_us, em_tpl_resolver_t resolver);
+
+/** The age of a live value (2026-12-03, a rule's fresh_ms): ESP_OK and
+ *  @p age_ms, or an error when its provider does not say (then it counts
+ *  as fresh). The engine sets the registry's; the host tests their own. */
+typedef esp_err_t (*em_age_reader_t)(const char *name, uint32_t *age_ms);
+void em_eval_set_age_reader(em_age_reader_t reader);
 
 /** `undo` is only valid on actions that can reverse themselves; the
  *  settings validator supplies the registry lookup. Error names the rule. */
@@ -229,6 +247,8 @@ esp_err_t em_rules_validate_undo(const em_rule_t *rules, int count,
 
 const em_action_t *em_find_action(const char *name);
 esp_err_t em_value_resolve(const char *name, char *out, size_t out_len);
+/** A live value's age (its provider's age reader), for a rule's fresh_ms */
+esp_err_t em_value_age(const char *name, uint32_t *age_ms);
 void em_ring_append(const em_event_t *ev, uint16_t fired);
 int em_source_count(void);
 int em_action_count(void);

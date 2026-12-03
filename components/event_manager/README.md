@@ -21,6 +21,8 @@ SOURCES ──publish──▶ queue ──dispatcher──▶ match/when/cooldo
 - `event_manager_declare_source(decl)` / `_register_action(action)` /
   `_register_value(name, read)`: the three registries (static writes, any
   time after the component's own init; a name ending in `.` is a prefix).
+- `event_manager_register_value_age(name, age)` (2026-12-03): the age of a
+  registered value's values, for a while-rule's `fresh_s`; optional.
 - `event_manager_publish(ev)`: copy into the queue, never blocks
   (drop-oldest when full).
 - `event_manager_rule_match_values(selector, key, out, max)`: a hot source's
@@ -97,6 +99,19 @@ actions declared `undoable` accept it (validation rejects the rest):
 `autopid.group` restores the group's configured enable + rate,
 `led.indicate` clears. Two while-rules on the same group: the last
 undo restores the CONFIGURED state, not the other rule's override.
+**`hold_s` and `fresh_s`** (2026-12-03, GitHub issue #1048: a group
+polled only while the car says so is a while-rule on `autopid.group`,
+the single place for such triggers). `hold_s` (0 to 86400, while rules
+only): the undo waits this long after the conditions stop holding, and
+does not come when they hold again meanwhile; the 1 s re-check ends a
+hold that runs out between events. `fresh_s` (0 to 86400, with a live
+value only): a live value older than this does not hold (a bus gone
+quiet leaves its last "on" behind). Its age comes from the provider's
+age reader (`event_manager_register_value_age()`: AutoPID's values have
+one); a provider without one counts as fresh. Both whole seconds, 0 =
+none; a plain rule with `hold_s`, or `fresh_s` without a live value, is
+refused (`rules[0]: hold_s needs undo (a while rule)`). `GET
+/api/events/rules` gives `undo_in_s` while a hold runs (else -1).
 For an undo rule put the trigger's state (`connected`, `edge`) in
 `when`, not `match`: a `match` mismatch is silently skipped, so the
 opposite event would never reach the undo. Per-rule counters (`fired`,
@@ -192,7 +207,12 @@ vocabulary (zero hardcoded dropdowns; actions carry `undoable`).
   match trap, cooldown gating the arming but never the undo, two while-rules
   arming/undoing independently, a disabled rule, a timer with a live epoch
   deadline, `changed` + cooldown, mixed key/live/string conditions, and the
-  action template reading live values: 28 tests.
+  action template reading live values; and a while-rule's `hold_s` and
+  `fresh_s` (`test_hold.c`, 2026-12-03: the parse and its refusals, a hold
+  on a trigger field started, cancelled by a holding event, ended by the
+  re-check and by a later event, `hold_s` 0 as before; on a live value
+  between events, a value older than `fresh_s`, the limit itself, a value
+  ageing out while active, a provider without an age): 31 tests.
 - Bench (`tools/testbench/rules_bench.py`, composed firmware): the registry
   surfaces, a `wifi.sta` while-rule firing at boot and overriding a group's
   rate, a timer rule with a live `${time.epoch}` condition undone by the 1 s

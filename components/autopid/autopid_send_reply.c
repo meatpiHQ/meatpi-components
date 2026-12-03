@@ -140,10 +140,11 @@ const char *ap_send_wait_parse(const cJSON *body, ap_send_where_t where,
     }
 
     if (where == AP_SEND_CAN || !cJSON_IsNumber(w) || w->valuedouble < 4 ||
-        w->valuedouble > AP_SEND_WAIT_MAX_MS)
+        w->valuedouble > AP_SEND_WAIT_MAX_MS ||
+        w->valuedouble != (double)(int)w->valuedouble)
     {
-        return "wait_ms needs bus obd, ms, sw or ch, and 4 to 1020 (the "
-               "chip waits in 4 ms steps)";
+        return "wait_ms needs bus obd, ms, sw or ch, and whole ms 4 to 1020 "
+               "(the chip waits in 4 ms steps)";
     }
 
     *out = (uint16_t)w->valuedouble;

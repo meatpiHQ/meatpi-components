@@ -404,10 +404,11 @@ bool ap_send_parse(const cJSON *body, ap_send_req_t *out, char *err,
     if (lis != NULL && !(cJSON_IsNumber(lis) && lis->valuedouble == 0))
     {
         if (ROW_BUS[where] == AP_BUS_OBD || !cJSON_IsNumber(lis) ||
-            lis->valuedouble < 0 || lis->valuedouble > AP_SEND_LISTEN_MAX_MS)
+            lis->valuedouble < 0 || lis->valuedouble > AP_SEND_LISTEN_MAX_MS ||
+            lis->valuedouble != (double)(int)lis->valuedouble)
         {
             return fail(err, err_len, "listen_ms needs bus ms, sw or ch, and "
-                        "0 to %d", AP_SEND_LISTEN_MAX_MS);
+                        "whole ms 0 to %d", AP_SEND_LISTEN_MAX_MS);
         }
 
         out->listen_ms = (uint16_t)lis->valuedouble;

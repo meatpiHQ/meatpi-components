@@ -93,7 +93,7 @@ static void test_gate_parse(void)
     load(TABLES(SLOW ",{\"name\":\"drive\",\"when\":{"
                 "\"any\":[{\"param\":\"PWR\",\"op\":\">=\",\"val\":1},"
                 "{\"param\":\"RPM\",\"op\":\">\",\"val\":400}],"
-                "\"all\":[{\"param\":\"SOC\",\"op\":\"!=\",\"val\":0}],"
+                "\"all\":[{\"param\":\"RPM\",\"op\":\"!=\",\"val\":0}],"
                 "\"hold_s\":60,\"fresh_s\":120}}"));
 
     int slow = group_of("slow");
@@ -111,7 +111,7 @@ static void test_gate_parse(void)
     TEST_ASSERT_EQUAL_UINT8(AP_GATE_NE, w->all[0].op);
     TEST_ASSERT_EQUAL_STRING("PWR", s_cfg.params[w->any[0].param].name);
     TEST_ASSERT_EQUAL_STRING("RPM", s_cfg.params[w->any[1].param].name);
-    TEST_ASSERT_EQUAL_STRING("SOC", s_cfg.params[w->all[0].param].name);
+    TEST_ASSERT_EQUAL_STRING("RPM", s_cfg.params[w->all[0].param].name);
     TEST_ASSERT_TRUE(w->any[1].val == 400.0);
     TEST_ASSERT_EQUAL_UINT32(60000, w->hold_ms);
     TEST_ASSERT_EQUAL_UINT32(120000, w->fresh_ms);
@@ -152,6 +152,13 @@ static void test_gate_refused(void)
         TABLES(SLOW ",{\"name\":\"drive\",\"when\":{\"any\":"
                "[{\"param\":\"PWR\",\"op\":\"==\",\"val\":1}],"
                "\"fresh_s\":\"60\"}}"),
+        /* a parameter of its own group: read only while the gate is open,
+           so it would never open (2026-12-02) */
+        TABLES(SLOW ",{\"name\":\"drive\",\"when\":{\"any\":"
+               "[{\"param\":\"SOC\",\"op\":\">\",\"val\":0}]}}"),
+        TABLES(SLOW ",{\"name\":\"drive\",\"when\":{\"any\":"
+               "[{\"param\":\"PWR\",\"op\":\"==\",\"val\":1}],"
+               "\"all\":[{\"param\":\"SOC\",\"op\":\"!=\",\"val\":0}]}}"),
         /* not an object; any not an array */
         TABLES(SLOW ",{\"name\":\"drive\",\"when\":true}"),
         TABLES(SLOW ",{\"name\":\"drive\",\"when\":{\"any\":"
@@ -171,6 +178,11 @@ static void test_gate_refused(void)
     /* the unknown name is in the sentence */
     (void)parse(bad[0], err, sizeof(err));
     TEST_ASSERT_NOT_NULL(strstr(err, "NOPE"));
+
+    /* and so is the own group's parameter, with why */
+    (void)parse(bad[8], err, sizeof(err));
+    TEST_ASSERT_EQUAL_STRING("group drive: when: SOC is read by this group, so "
+                             "the gate would never open", err);
 
     /* nine groups with a when: one more than the tables hold */
     char json[2048] = "{\"groups\":[";

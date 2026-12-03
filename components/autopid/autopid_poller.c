@@ -126,17 +126,6 @@ static void poller_base_back(bool now)
 /* This pass has the chip's turn (ap_transport_t.turn_begin, 2026-11-25) */
 static bool s_turn;
 
-/** The turn back, before the poller waits for anything and when a pass is
- *  over: an app must never wait for a poller that is not on the chip. */
-static void turn_off(void)
-{
-    if (s_turn)
-    {
-        ap_be()->turn_end();
-        s_turn = false;
-    }
-}
-
 /* nothing to do for @p ticks (autopid_park.h: ap_park_idle) */
 static void poller_idle(TickType_t ticks)
 {
@@ -200,7 +189,15 @@ static void poller_task(void *arg)
          * AP_CLIENT_YIELD_MS. */
         bool client;
 
-        turn_off(); /* the pass before this one is over */
+        /* the pass before this one is over: the turn back (an app must
+           never wait for a poller that is not on the chip). Parked, it is
+           kept (2026-12-02): an app's write let go now would land in the
+           monitor; ap_park_listen() hands over to an app that waits */
+        if (!s_parked && s_turn)
+        {
+            ap_be()->turn_end();
+            s_turn = false;
+        }
 
         if (ap_be()->turn_begin != NULL)
         {
@@ -209,7 +206,7 @@ static void poller_task(void *arg)
                for the end of this pass, and one that wrote before is seen.
                Until then its first command landed in the row on the wire:
                STOPPED, and the command was lost */
-            s_turn = ap_be()->turn_begin(AP_CLIENT_YIELD_MS);
+            s_turn = s_turn || ap_be()->turn_begin(AP_CLIENT_YIELD_MS);
             client = !s_turn;
         }
         else
@@ -475,11 +472,12 @@ static void poller_task(void *arg)
             ap_hs_tables_new();
         }
 
-        if (chip_i < 0 && !gated_off)
+        if (chip_i < 0 && !gated_off && !s_parked)
         {
             /* the chip has no row to poll (empty tables, or a table of
                passive rows only): first contact's probe stands in for the
-               poll, paced by itself */
+               poll, paced by itself; not while the chip is parked in its
+               monitor (2026-12-02) */
             ap_runner_idle();
         }
 

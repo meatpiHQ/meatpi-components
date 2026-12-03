@@ -29,6 +29,7 @@ idf_component_register(
          "test_precan.c"
          "test_filter_type.c"
          "test_send.c"
+         "test_send_opts.c"
          "test_group_default.c"
          "test_test_hold.c"
          "test_cut.c"

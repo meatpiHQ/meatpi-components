@@ -57,6 +57,7 @@
 #include "freertos/task.h"
 
 #include "battery_monitor.h"
+#include "dev_status_manager.h"
 #include "obd_chip.h"
 
 #include "autopid_bus.h"
@@ -229,6 +230,30 @@ static void park_end(bool client, const char *why)
 }
 
 /* the chip on @p key's bus in one ATMA, its lines on s_q */
+/* a park that did not start (2026-12-02): the chip may be on that bus
+   with its formatting off. ATCAF1 and the runner's baseline as park_close
+   does, and the poller is told to take it home (ap_park_left_bus) */
+static bool s_left_bus;
+
+static bool open_failed(void)
+{
+    char resp[64];
+
+    (void)ap_base_request_tr("ATCAF1", resp, sizeof(resp), AP_PARK_SETUP,
+                             NULL);
+    ap_runner_reset();
+    s_left_bus = true;
+    return false;
+}
+
+bool ap_park_left_bus(void)
+{
+    bool left = s_left_bus;
+
+    s_left_bus = false;
+    return left;
+}
+
 static bool park_open(uint16_t key)
 {
     char resp[64];
@@ -251,7 +276,7 @@ static bool park_open(uint16_t key)
         ap_base_request_tr("ATCRA", resp, sizeof(resp), AP_PARK_SETUP,
                            NULL) != ESP_OK)
     {
-        return false;
+        return open_failed();
     }
 
     (void)ap_base_request_tr("ATCAF0", resp, sizeof(resp), AP_PARK_SETUP,
@@ -267,10 +292,7 @@ static bool park_open(uint16_t key)
 
     if (ap_be()->claim_monitor(AP_PARK_CLAIM) != ESP_OK)
     {
-        (void)ap_base_request_tr("ATCAF1", resp, sizeof(resp), AP_PARK_SETUP,
-                                 NULL);
-        ap_runner_reset();
-        return false;
+        return open_failed();
     }
 
     xQueueReset(s_q);
@@ -278,16 +300,14 @@ static bool park_open(uint16_t key)
     if (ap_be()->subscribe(s_q, "autopid_park") != ESP_OK)
     {
         ap_be()->release();
-        ap_runner_reset();
-        return false;
+        return open_failed();
     }
 
     if (ap_be()->send((const uint8_t *)"ATMA\r", 5) != ESP_OK)
     {
         ap_be()->unsubscribe(s_q);
         ap_be()->release();
-        ap_runner_reset();
-        return false;
+        return open_failed();
     }
 
     ap_park_lines_init(&s_lines);
@@ -298,6 +318,11 @@ static bool park_open(uint16_t key)
 
 static bool park_start(uint16_t key)
 {
+    /* busy from here on (2026-12-02): a job that waits for the idle bit
+       (ap_core_scan_pause) must not take the chip while the park sets it
+       up; the poller's next idle wait sets the bit again */
+    dev_status_manager_clear(DEV_STATUS_BIT_AUTOPID_IDLE);
+
     if (!park_open(key))
     {
         return false;
@@ -331,6 +356,9 @@ bool ap_park_update(ap_park_in_t *in)
         /* an app ends the monitor with its byte: named as the app, not
            as the monitor it ended (car 2026-11-24, A9) */
         const char *why = !in->on ? "switched off"
+                        : !in->enabled ? "Automate switched off"
+                        : in->paused_voltage && in->pause_all
+                            ? "pause mode: everything"
                         : !in->paused_voltage && !in->quiet
                             ? "the pause lifted, or a group opened"
                         : in->client ? "an app"

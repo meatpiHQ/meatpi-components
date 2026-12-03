@@ -193,6 +193,10 @@ bool ap_park_job_listen(uint8_t bus, uint32_t ms, ap_park_heard_t *out);
 /** Parked right now? */
 bool ap_park_active(void);
 
+/** A park that did not start may have left the chip on its bus (2026-12-02):
+ *  true once after such a start (then the poller owes the way home). */
+bool ap_park_left_bus(void);
+
 /** The tables were replaced (poller task): what was seen per filter index
  *  is forgotten. The park itself goes on unless where it parks moved; a
  *  frame is matched against the tables of the moment. */

@@ -171,6 +171,51 @@ static int param_find(const void *ctx, const char *name)
     return -1;
 }
 
+/* the group of the row a pool parameter belongs to, -1 = none */
+static int param_group(const ap_config_t *cfg, uint16_t slot)
+{
+    for (int i = 0; i < cfg->n_pids; i++)
+    {
+        const ap_pid_t *p = &cfg->pids[i];
+
+        if (slot >= p->param_start && slot < p->param_start + p->param_count)
+        {
+            return p->group;
+        }
+    }
+
+    for (int i = 0; i < cfg->n_filters; i++)
+    {
+        const ap_filter_t *f = &cfg->filters[i];
+
+        if (slot >= f->param_start && slot < f->param_start + f->param_count)
+        {
+            return f->group;
+        }
+    }
+
+    return -1;
+}
+
+/* a `when` that tests a parameter of its own group could never open: the
+   group's rows read it only while the gate is open (2026-12-02) */
+static const char *gate_own_param(const ap_config_t *cfg, const ap_gate_t *g,
+                                  int group)
+{
+    for (int k = 0; k < g->n_any + g->n_all; k++)
+    {
+        uint16_t slot = (k < g->n_any) ? g->any[k].param
+                                       : g->all[k - g->n_any].param;
+
+        if (param_group(cfg, slot) == group)
+        {
+            return cfg->params[slot].name;
+        }
+    }
+
+    return NULL;
+}
+
 static int find_group(const ap_config_t *cfg, const char *name)
 {
     for (int g = 0; g < cfg->n_groups; g++)
@@ -611,6 +656,20 @@ esp_err_t ap_config_parse(const char *json, ap_config_t *cfg, char *err,
                 {
                     snprintf(err, err_len, "group %s: %s",
                              cfg->groups[gi].name, gerr);
+                }
+
+                goto out;
+            }
+
+            const char *own = gate_own_param(cfg, &cfg->gates[n_gates], gi);
+
+            if (own != NULL)
+            {
+                if (err != NULL && err_len > 0)
+                {
+                    snprintf(err, err_len, "group %s: when: %s is read by "
+                             "this group, so the gate would never open",
+                             cfg->groups[gi].name, own);
                 }
 
                 goto out;

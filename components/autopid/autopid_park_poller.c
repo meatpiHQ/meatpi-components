@@ -65,6 +65,10 @@ bool ap_park_step(ap_park_in_t *in, bool was_parked, bool base_owed,
         /* left on that bus (not after a hand-over): home as after a row */
         *bus_out = (ap_bus_now() != AP_BUS_OBD);
     }
+    else if (!parked && ap_park_left_bus())
+    {
+        *bus_out = true; /* a start that failed half way (2026-12-02) */
+    }
 
     return parked;
 }

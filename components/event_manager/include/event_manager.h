@@ -176,6 +176,16 @@ esp_err_t event_manager_register_value(const char *name,
  * never registered. Dispatcher context: no flash, no blocking.
  */
 typedef esp_err_t (*em_value_age_t)(const char *name, uint32_t *age_ms);
+
+/**
+ * The state the active while rules of @p action set was reset by its owner
+ * (2026-12-03: new AutoPID tables put every group back to its configured
+ * state): the dispatcher runs those rules' action again on its next 1 s
+ * pass, as when they became true (with their last event). Any task; never
+ * blocks. One action pending at a time: a second call before the pass
+ * replaces the first.
+ */
+void event_manager_reapply(const char *action);
 esp_err_t event_manager_register_value_age(const char *name,
                                            em_value_age_t age);
 

@@ -203,6 +203,7 @@ typedef struct
     ap_sched_slot_t slots[AP_MAX_PIDS + AP_MAX_FILTERS];
     bool    group_enabled[AP_MAX_GROUPS];  /* EPHEMERAL: autopid_group_set() */
     int32_t group_period_override[AP_MAX_GROUPS]; /* <0 = none             */
+    uint8_t group_holds[AP_MAX_GROUPS]; /* while rules holding it (2026-12-03) */
     bool    type_enabled[3];          /* per-type enables from settings */
     /* the type's init carries a word the OBD chip stores (autopid_bus.h):
        its rows on the car's protocol are not asked while it does */
@@ -273,6 +274,17 @@ ap_row_class_t ap_sched_entry_class(const ap_config_t *cfg, int i);
 void ap_sched_group_set(ap_sched_t *st, int g, bool enabled,
                         int32_t period_override_ms);
 void ap_sched_group_restore(ap_sched_t *st, const ap_config_t *cfg, int g);
+
+/** A while rule's hold on group @p g (2026-12-03): @p take true = one more
+ *  rule holds it (its action applied), false = one let go. @return the
+ *  holds left; on letting go, 0 = the last one: the caller restores the
+ *  configured state, else the group stays as the rules that still hold it
+ *  set it. New tables (ap_sched_reset) forget every hold. */
+int ap_sched_group_hold(ap_sched_t *st, int g, bool take);
+
+/** autopid_group.c: ap_sched_group_hold() on a group by name, under the
+ *  core lock. @p last: no rule holds it any more. */
+esp_err_t ap_group_hold(const char *group, bool take, bool *last);
 
 void ap_sched_ran(ap_sched_t *st, const ap_config_t *cfg, int i,
                   int64_t now_us, bool ok);

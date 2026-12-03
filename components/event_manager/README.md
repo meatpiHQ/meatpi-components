@@ -97,8 +97,15 @@ trigger event, or on the dispatcher's 1 s re-check of the live-value
 conditions (the trigger may stay silent while SOC drifts). Only
 actions declared `undoable` accept it (validation rejects the rest):
 `autopid.group` restores the group's configured enable + rate,
-`led.indicate` clears. Two while-rules on the same group: the last
-undo restores the CONFIGURED state, not the other rule's override.
+`led.indicate` clears. A while rule's action carries `"hold": true`
+when it is applied (2026-12-03), so an action can count the rules that
+hold it: `autopid.group` restores a group's configured state only when
+the LAST while rule holding it lets go. Two while rules on one group are
+an OR (until then the first undo switched the group back while the other
+still held). `event_manager_reapply(action)` (2026-12-03): an owner that
+reset what its active while rules set (new AutoPID tables put every group
+back to its configured state) has the dispatcher run their action again
+on its next 1 s pass.
 **`hold_s` and `fresh_s`** (2026-12-03, GitHub issue #1048: a group
 polled only while the car says so is a while-rule on `autopid.group`,
 the single place for such triggers). `hold_s` (0 to 86400, while rules

@@ -249,6 +249,10 @@ const em_action_t *em_find_action(const char *name);
 esp_err_t em_value_resolve(const char *name, char *out, size_t out_len);
 /** A live value's age (its provider's age reader), for a rule's fresh_ms */
 esp_err_t em_value_age(const char *name, uint32_t *age_ms);
+
+/** The action event_manager_reapply() asked for, once: true and its name in
+ *  @p out (dispatcher). */
+bool em_reapply_take(char *out, size_t out_len);
 void em_ring_append(const em_event_t *ev, uint16_t fired);
 int em_source_count(void);
 int em_action_count(void);

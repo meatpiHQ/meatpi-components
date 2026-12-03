@@ -332,6 +332,14 @@ static bool run_action(const em_rule_t *rule, int r, const em_event_t *ev,
 
     render_with(with, ev, s_render, sizeof(s_render));
 
+    if (!undo && rule->undo)
+    {
+        /* a while rule applies its action: "hold" lets an action that can
+           undo count the rules that hold it (2026-12-03: two while rules on
+           one group, OR, keep it on until the last lets go) */
+        cJSON_AddBoolToObject(with, "hold", true);
+    }
+
     if (undo)
     {
         cJSON_AddBoolToObject(with, "undo", true);
@@ -427,6 +435,21 @@ static void dispatch_one(const em_event_t *ev)
 static void recheck_active(void)
 {
     const em_rule_t *rules = em_settings_rules();
+    char again[EM_NAME_LEN];
+
+    /* an owner reset what its active while rules set (new AutoPID tables):
+       their action again, as when they became true (2026-12-03) */
+    if (em_reapply_take(again, sizeof(again)))
+    {
+        for (int r = 0; r < em_rule_count(); r++)
+        {
+            if (rules[r].enabled && rules[r].undo && s_rule_state[r].active &&
+                strcmp(rules[r].action, again) == 0)
+            {
+                (void)run_action(&rules[r], r, &s_rule_state[r].last_ev, false);
+            }
+        }
+    }
 
     for (int r = 0; r < em_rule_count(); r++)
     {

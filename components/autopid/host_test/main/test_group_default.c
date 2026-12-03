@@ -94,8 +94,41 @@ static void test_group_default_through_the_scheduler(void)
     TEST_ASSERT_FALSE(ap_sched_entry_enabled(&s_st, &s_cfg, 0));
 }
 
+/* two while rules on one group (2026-12-03: either condition is enough):
+   the group stays as they set it until the LAST one lets go */
+static void test_group_holds(void)
+{
+    parse_group(",\"enabled_default\":false");
+    memset(&s_st, 0, sizeof(s_st));
+    ap_sched_reset(&s_st, &s_cfg, 0);
+
+    /* rule A then rule B hold it on */
+    TEST_ASSERT_EQUAL(1, ap_sched_group_hold(&s_st, 0, true));
+    ap_sched_group_set(&s_st, 0, true, -1);
+    TEST_ASSERT_EQUAL(2, ap_sched_group_hold(&s_st, 0, true));
+    ap_sched_group_set(&s_st, 0, true, -1);
+
+    /* A lets go: B still holds, nothing is restored */
+    TEST_ASSERT_EQUAL(1, ap_sched_group_hold(&s_st, 0, false));
+    TEST_ASSERT_TRUE(s_st.group_enabled[0]);
+
+    /* B lets go: the last one, the caller restores */
+    TEST_ASSERT_EQUAL(0, ap_sched_group_hold(&s_st, 0, false));
+
+    /* a let go with none left stays at 0 (a hold the tables forgot) */
+    TEST_ASSERT_EQUAL(0, ap_sched_group_hold(&s_st, 0, false));
+
+    /* new tables forget every hold */
+    (void)ap_sched_group_hold(&s_st, 0, true);
+    (void)ap_sched_group_hold(&s_st, 0, true);
+    ap_sched_reset(&s_st, &s_cfg, 0);
+    TEST_ASSERT_EQUAL(0, s_st.group_holds[0]);
+    TEST_ASSERT_FALSE(s_st.group_enabled[0]);
+}
+
 void run_group_default_tests(void)
 {
     RUN_TEST(test_group_default_words);
     RUN_TEST(test_group_default_through_the_scheduler);
+    RUN_TEST(test_group_holds);
 }

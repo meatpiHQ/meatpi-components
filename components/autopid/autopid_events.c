@@ -210,10 +210,28 @@ static esp_err_t act_group(const cJSON *with, const em_event_t *trigger)
         return ESP_ERR_INVALID_ARG;
     }
 
-    /* the engine's undo of a "while" rule: back to the configured state */
+    /* the engine's undo of a "while" rule: back to the configured state
+       when it was the last rule holding the group (2026-12-03: two while
+       rules on one group are an OR; the first to let go used to switch
+       the group back while the other still held) */
     if (cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(with, "undo")))
     {
+        bool last = true;
+        esp_err_t e = ap_group_hold(group->valuestring, false, &last);
+
+        if (e != ESP_OK || !last)
+        {
+            return e;
+        }
+
         return autopid_group_restore(group->valuestring);
+    }
+
+    if (cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(with, "hold")))
+    {
+        bool last = false;
+
+        (void)ap_group_hold(group->valuestring, true, &last);
     }
 
     if (!cJSON_IsBool(enabled))

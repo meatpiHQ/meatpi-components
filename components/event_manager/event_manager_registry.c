@@ -162,6 +162,39 @@ static int value_entry(const char *name)
     return -1;
 }
 
+/* event_manager_reapply(): one action pending, taken by the dispatcher */
+static portMUX_TYPE s_reapply_mux = portMUX_INITIALIZER_UNLOCKED; /* internal */
+static char s_reapply[EM_NAME_LEN];
+
+void event_manager_reapply(const char *action)
+{
+    if (action == NULL || strlen(action) >= sizeof(s_reapply))
+    {
+        return;
+    }
+
+    portENTER_CRITICAL(&s_reapply_mux);
+    strcpy(s_reapply, action);
+    portEXIT_CRITICAL(&s_reapply_mux);
+}
+
+bool em_reapply_take(char *out, size_t out_len)
+{
+    bool due;
+
+    portENTER_CRITICAL(&s_reapply_mux);
+    due = s_reapply[0] != '\0' && strlen(s_reapply) < out_len;
+
+    if (due)
+    {
+        strcpy(out, s_reapply);
+    }
+
+    s_reapply[0] = '\0';
+    portEXIT_CRITICAL(&s_reapply_mux);
+    return due;
+}
+
 esp_err_t em_value_age(const char *name, uint32_t *age_ms)
 {
     int i = value_entry(name);

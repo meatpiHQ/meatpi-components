@@ -21,6 +21,9 @@ void test_api_hidden_folders(void);
 void test_fdset_knows_only_what_it_was_told(void);
 void test_fdset_forgets_a_closed_descriptor_and_takes_its_next_owner(void);
 void test_fdset_out_of_range_is_never_a_card_stream(void);
+void test_tree_remove_takes_files_and_folders(void);
+void test_tree_remove_of_nothing_a_file_and_a_bad_path(void);
+void test_tree_remove_leaves_what_lies_too_deep(void);
 
 void app_main(void)
 {
@@ -42,5 +45,8 @@ void app_main(void)
     RUN_TEST(test_fdset_knows_only_what_it_was_told);
     RUN_TEST(test_fdset_forgets_a_closed_descriptor_and_takes_its_next_owner);
     RUN_TEST(test_fdset_out_of_range_is_never_a_card_stream);
+    RUN_TEST(test_tree_remove_takes_files_and_folders);
+    RUN_TEST(test_tree_remove_of_nothing_a_file_and_a_bad_path);
+    RUN_TEST(test_tree_remove_leaves_what_lies_too_deep);
     UNITY_END();
 }

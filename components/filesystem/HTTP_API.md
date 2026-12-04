@@ -96,6 +96,10 @@ for a path that does not exist, and a listing of the parent leaves them
 out (`filesystem_api_hidden()`). Certificates go through `/api/certs`, the
 copies through the backup routes.
 
+`/data/seclog` is treated the same way since 2026-12-04: it holds the
+security log's two files, which no route may read, replace or delete
+(`GET /api/security/log` reads the log; nothing erases it).
+
 Until 2026-12-03 the upload route did not ask: `POST
 /api/fs/upload?path=/data/certs/<set>/client.crt` stored the file, and the
 set had a certificate part nobody gave it through the certificate routes

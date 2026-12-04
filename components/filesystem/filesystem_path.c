@@ -197,6 +197,7 @@ static const struct
 {
     { "/data/certs",   false },
     { "/data/backups", false },
+    { "/data/seclog",  false }, /* the security log: no route writes or erases it */
     { "/sd/backups",   true  },
 };
 

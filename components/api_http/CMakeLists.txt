@@ -17,5 +17,5 @@ idf_component_register(
                   restart_tracker log_manager filesystem ota_manager
                   multipart_upload esp_http_server cmdline_manager
                   esp_app_format config_backup partition_migrate
-                  flash_jobs
+                  flash_jobs security_log
 )

@@ -243,6 +243,9 @@ void test_api_hidden_folders(void)
     TEST_ASSERT_TRUE(filesystem_api_hidden("/data/backups"));
     TEST_ASSERT_TRUE(filesystem_api_hidden("/data/backups/latest/settings.enc"));
     TEST_ASSERT_TRUE(filesystem_api_hidden("/sd/backups/wican-68ee8f5a653d/latest"));
+    TEST_ASSERT_TRUE(filesystem_api_hidden("/data/seclog"));
+    TEST_ASSERT_TRUE(filesystem_api_hidden("/data/seclog/change.bin"));
+    TEST_ASSERT_FALSE(filesystem_api_hidden("/data/seclogs"));
     TEST_ASSERT_TRUE(filesystem_api_hidden("/SD/Backups/x"));   /* FAT folds case */
     TEST_ASSERT_FALSE(filesystem_api_hidden("/data/certsx"));
     TEST_ASSERT_FALSE(filesystem_api_hidden("/data/Certs"));     /* LittleFS does not */

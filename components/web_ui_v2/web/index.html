@@ -1082,6 +1082,30 @@ function promptModal(label,def=""){return new Promise(res=>{
   const inp=h("input",{value:def});
   modal({title:label,body:h("div",{},inp),actions:[{label:"Cancel",fn:()=>res(null)},{label:"OK",kind:"pri",fn:()=>res(inp.value)}]});
   setTimeout(()=>inp.focus(),30);});}
+/* The factory reset's dialog (2026-12-04): what goes, one option for a
+   WiCAN that changes hands (the full reset: the device's backup key, and at
+   the restart what it wrote to the SD card), and the word typed as before.
+   `sd` is GET /api/sdcard (null when it did not answer). Resolves to null
+   (cancelled) or {full}. */
+function factoryResetDialog(sd){return new Promise(res=>{
+  const cb=h("input",{type:"checkbox","data-frfull":""});
+  const inp=h("input",{placeholder:"factory-reset","data-frword":"",autocomplete:"off",spellcheck:"false"});
+  const nocard=h("div",{class:"help","data-frnocard":"",style:"display:none;margin:-6px 0 12px 22px"},"No SD card that WiCAN reads is in the slot: only the backup key is erased, and a card put in later is not touched.");
+  const kept=h("span",{"data-frkept":""}," The SD card is kept.");
+  const body=h("div",{},
+    h("p",{},"Erases all settings and everything stored on WiCAN: vehicles, databases, scripts, the dashboard, certificates and the backup copy on the flash.",kept),
+    h("div",{class:"rowflex",style:"gap:2px;margin:0 0 12px;align-items:flex-start"},
+      h("label",{style:"display:flex;gap:9px;align-items:flex-start;cursor:pointer;font-size:13px;line-height:1.4"},cb,
+        h("span",{},"Also erase what WiCAN wrote to the SD card, and its backup key")),
+      infoBtn("About the full reset","For a WiCAN that changes hands","At the restart WiCAN deletes its logs, GPX tracks, recorded CAN frames, device logs and backup copies from the SD card; your own files on the card stay. The key of its encrypted backups is erased too: a backup you kept opens only with its key file afterwards. Files are deleted, not overwritten: erase the card in a computer if it leaves with the device.")),
+    nocard,
+    h("div",{class:"help",style:"margin-bottom:6px"},'Type "factory-reset" to confirm.'),inp);
+  cb.onchange=()=>{kept.textContent=cb.checked?"":" The SD card is kept.";nocard.style.display=cb.checked&&!(sd&&sd.state==="mounted")?"block":"none";};
+  modal({title:"Factory reset",body,actions:[{label:"Cancel",fn:()=>res(null)},{label:"Factory Reset",kind:"danger",fn:()=>res({full:cb.checked})}]});
+  const ok=$("#modal-root .acts button.danger");
+  if(ok){ok.disabled=true;inp.oninput=()=>{ok.disabled=inp.value.trim()!=="factory-reset";};}
+  setTimeout(()=>inp.focus(),30);
+});}
 /* the ECU a row addresses by itself (its init sets the request header):
    "ECU 58" for 18DA58F1, "ECU 7E0" on 11-bit ids; "" for a row asked of
    every ECU */
@@ -6092,9 +6116,9 @@ PAGES.system=async(view,sub)=>{
       histBtn,
       h("button",{class:"btn sm",title:"Start over with the first-run wizard: nothing is deleted by itself",onclick:()=>{location.hash="#/setup";}},ic("sparkles"),"Run Quick Setup again"),
       h("button",{class:"btn sm danger",onclick:async()=>{
-        const c=await promptModal('Type "factory-reset" to confirm: erases all settings and everything stored on WiCAN (vehicles, databases, scripts, the dashboard, certificates, the backup copy on the flash). The SD card is kept.');
-        if(c!=="factory-reset")return;
-        try{await api("/api/settings/factory_reset",{method:"POST",body:{confirm:"factory-reset"}});expectReboot("Factory reset");}
+        const c=await factoryResetDialog(await tryGet("/api/sdcard"));
+        if(!c)return;
+        try{await api("/api/settings/factory_reset",{method:"POST",body:c.full?{confirm:"factory-reset",full:true}:{confirm:"factory-reset"}});expectReboot("Factory reset");}
         catch(e2){toast(e2.message,"err");}}},"Factory Reset")),histEl));
   /* the OBD chip and the CAN self-test cards (issue #1023, 2026-10-28): from
      the on-demand chunk web/diag.js, right after the Maintenance card, which

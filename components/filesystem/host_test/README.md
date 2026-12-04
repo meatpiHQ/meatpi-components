@@ -26,5 +26,13 @@ Pure path-logic suite (`filesystem_path.c` only: no VFS/LittleFS), IDF
 OK
 ```
 
-Last verified green: 2026-07-02 on rpi001. The on-target behaviours (real
+The suite has grown since this table was written: the blank-flash
+predicate, the superblock probe, the hidden folders, the card streams'
+descriptor set, and (2026-12-04, `test_tree.c`) the tree removal
+`fs_tree_remove` on the host's own filesystem: a tree with files and
+folders goes whole and the count is right; nothing, a file and a bad path
+are told apart; what lies below the depth limit stays and the answer says
+so. 20 tests in all (`.\test.ps1 host filesystem`, green 2026-12-04).
+
+Last verified green: 2026-07-02 on rpi001 (the 13 tests of that day). The on-target behaviours (real
 mount, atomic replace, persistence) are covered by `../test_apps` instead.

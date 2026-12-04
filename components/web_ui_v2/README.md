@@ -1196,6 +1196,38 @@ Probe: the firmware checkout's `tools/webui_preview/probe_security_log.mjs`
 the button's place and the list's scrolling on a phone are part of the
 claim; the mock's `securityLog` and `securityLogReads`).
 
+## The factory reset's dialog (2026-12-04)
+
+System > Maintenance > Factory Reset asked for the word in a browser
+prompt. It is a dialog of the page now (`factoryResetDialog(sd)`), because
+the reset has an option:
+
+- the first paragraph says what goes (all settings and everything stored
+  on WiCAN) and, while the option is not ticked, "The SD card is kept."
+- one tick box, off: "Also erase what WiCAN wrote to the SD card, and its
+  backup key". That is the full reset, for a WiCAN that changes hands. The
+  detail is in the info bubble beside it: what goes from the card (logs,
+  GPX tracks, recorded CAN frames, device logs, backup copies), that the
+  owner's own files stay, what losing the key means for a backup that was
+  kept, and that files are deleted, not overwritten
+- with the box ticked and no card that WiCAN reads in the slot
+  (`GET /api/sdcard`, `state` other than `mounted`), one more line says
+  that only the key is erased and that a card put in later is not touched
+- the word `factory-reset` is typed into a field; the `Factory Reset`
+  button (right-aligned, red) is off until the field holds exactly that
+  word, spaces around it aside
+- the request carries `"full": true` only when the box is ticked; an
+  unticked box sends no `full` at all, so the page in front of an older
+  firmware still resets
+- `Cancel`, Escape and a click beside the dialog send nothing; the dialog
+  opens fresh every time (not ticked, the field empty)
+
+Probe: the firmware checkout's `tools/webui_preview/probe_factory_reset.mjs`
+(`FACTORY RESET PROBE PASS`, 29 checks, in Chrome through playwright: the
+dialog's fit on a phone with its extra line is part of the claim; the
+mock's `factoryResets` and the preset `sd`). On a unit the request is the
+firmware's stage `fullreset`; the dialog itself was not driven on a unit.
+
 ## The admin password: the login form and the password dialog (2026-12-04)
 
 The device keeps a salted hash of the admin password and hands a browser

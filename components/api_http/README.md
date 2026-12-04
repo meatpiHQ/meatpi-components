@@ -62,6 +62,39 @@ what an end held back on purpose (`bridge_manager_held()`; the CAN bus end
 of a row with a list reports `not_listed`). Reference:
 `components/HTTP_API.md` §6e3 in the firmware repo.
 
+## The factory reset route and its `full` (2026-12-04)
+
+`POST /api/settings/factory_reset` with `{"confirm":"factory-reset"}` calls
+the reset the composition root supplied (`api_http_set_factory_reset()`,
+an `esp_err_t (*)(bool full)`), or wipes the settings partition when none
+was supplied. The body's optional `full` is handed through as it is:
+
+- absent or `false`: the plain reset, the answer `{"reboot":true,"full":false}`
+- `true`: the full reset (the firmware's `main_factory_reset_full()`: the
+  backup key goes too, and the next start removes the SD card's logs and
+  backup copies), the answer `{"reboot":true,"full":true}`
+- anything else (a number, a text, `null`): 400 `full is true or false`,
+  nothing wiped. A wrong type is not read as "no": the owner who asked for
+  the card to be erased must not get a reset that kept it
+- `true` with no supplied reset: 400 `this firmware has no full reset`,
+  nothing wiped (the component alone knows nothing of a card or a key)
+
+What the full reset removes and when is the supplier's business, not this
+component's; the route's row in the firmware's `components/HTTP_API.md`
+says it for the WiCAN PRO. Proof: the firmware's stage `fullreset`.
+
+## What goes to the security log (2026-12-04)
+
+- `PUT /api/settings/<name>` that changed something: `settings` with the
+  document's name and the sender's address. Never a value.
+- `GET /api/settings/backup`: `backup_export` with `settings` (every stored
+  secret leaves the device with that document). `POST /api/settings/backup`
+  that was applied: `backup_restore` with `settings`.
+- An upload (`/api/ota/upload`, `/upload/ota.bin`) hands the sender's
+  address to the update session (`ota_manager_begin_from()`); the
+  composition root files `firmware_installed` or `firmware_refused` with it
+  when the session ends.
+
 ## Reboot semantics
 
 One shared deferred-reboot path (`api_schedule_reboot`): respond → ~1 s

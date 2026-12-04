@@ -679,6 +679,11 @@ const wm_config_t *wm_settings_config(void)
     return &s_config;
 }
 
+wm_config_t *wm_settings_config_mut(void)
+{
+    return &s_config;
+}
+
 bool wm_settings_is_configured(void)
 {
     return s_configured;

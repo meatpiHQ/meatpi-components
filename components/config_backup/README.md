@@ -142,6 +142,22 @@ NVS erase, for safe mode where this boot never read it, and
 `config_backup_key_rewrite()` after `nvs_flash_init()`), so that copy
 still opens.
 
+**A reset whose next boot does not run the copies (2026-12-04).** The hold
+is set by the worker, which asks whether its own boot follows the reset. A
+firmware with the factory default mode (the component `first_setup`) does
+not start the worker in that boot: the device starts no service until its
+passwords are set, which takes one boot or several (a setup window that ran
+out, a power cycle in between), and the boot that finally starts the worker
+follows a settings restart. Its first sweep would have written the fresh
+defaults over the card's copy, and the undo would have been gone before the
+user saw the page that offers it. So the boot after the reset notes it
+(`config_backup_note_factory_reset()`, called by the composition root in
+place of the start: the NVS key `reset_seen` beside the backup key), and
+the worker holds the copy when its own boot follows the reset or the note
+is there, and erases the note. The reset erases NVS before that boot, so a
+note found there is never an older reset's. The worker reads the note
+through `flash_jobs_run()`: its stack is in PSRAM.
+
 ## The key
 
 32 bytes from `esp_fill_random()` the first time the component starts, kept
@@ -173,6 +189,14 @@ files of a part are wiped, then written atomically), with `keep_identity`
 then restarts through `restart_tracker` (CONFIG_APPLY, WEB_UI). Nothing is
 reloaded live: the restart loads the new files like any boot.
 
+## What goes to the security log (2026-12-04)
+
+A download files `backup_export` with the sender's address and `plain` or
+`encrypted`, the key's download `backup_export` with `the key`, a restore
+that was applied `backup_restore`. Never what the file held. The automatic
+copies on the flash and on the card are not filed: nothing leaves the
+device with them.
+
 ## API (`include/config_backup.h`)
 
 | Call | Behavior |
@@ -185,6 +209,7 @@ reloaded live: the restart loads the new files like any boot.
 | `config_backup_refresh_copies(wait_ms, &internal, &sd)` | 2026-10-18: refresh the copies now and wait for the sweep (fw_update's pre-wipe step: a release whose partition layout formats the data partitions refreshes the copies before the download); reports whether each copy exists afterwards; `ESP_ERR_INVALID_STATE` without the worker, `ESP_ERR_TIMEOUT` when the sweep is still going |
 | `config_backup_key_load()` | 2026-10-26, the factory reset (main): the key from NVS into RAM when this boot never read it (safe mode); `ESP_OK` at once when it has, `ESP_ERR_NOT_FOUND` when the device has none yet |
 | `config_backup_key_rewrite()` | 2026-10-26: the key and its record (`created`, `dl`, `dl_at`) from RAM back into NVS after main's `nvs_flash_erase()` + `nvs_flash_init()`; `ESP_ERR_INVALID_STATE` without a key in RAM |
+| `config_backup_note_factory_reset()` | 2026-12-04: for a boot that follows a factory reset and does not start the copies (the firmware's factory default mode): notes the reset in NVS, and the worker of the boot that does start the copies holds the card's copy from before it. Does nothing in any other boot; one NVS write per reset |
 
 ## Dependencies
 
@@ -238,6 +263,7 @@ nothing to internal RAM)
 | `config_backup_doc.c` | the six part builders, the whole document with its `left_out` member, the counts and left-out lists of the status route |
 | `config_backup_copies.c` | the copies worker and its sweep, the manifests (with the CRC of each sealed file, verified at the first sweep of a boot), the folders, the hold after a factory reset and its release |
 | `config_backup_copies_read.c` | the status route's view of the copies, the folder a restore reads from, a copy loaded for a restore (each part checked against the manifest's CRC) |
+| `config_backup_reset.c` | the factory reset as the copies see it: does this boot follow one, and the note in NVS for a boot that does not run the copies |
 | `config_backup_restore.c` | the staged slot, the header, the unseal, the index, the dry run, the manifest, the apply |
 | `config_backup_apply.c` | one part at a time: the dry run and the apply with the keep rules |
 | `config_backup_http.c` | the `/api/backup` routes |

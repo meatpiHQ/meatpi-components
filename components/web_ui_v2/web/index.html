@@ -602,6 +602,12 @@ input[type="range"]:focus-visible::-webkit-slider-thumb{box-shadow:0 0 0 4px var
 #login .modal p{margin-bottom:12px}
 #login input[type=password],.pwdlg input[type=password]{width:100%}
 #login[data-first] input[type=password]+input[type=password]{margin-top:8px}
+/* the setup form of a device that is not set up (2026-12-04) */
+#login[data-setup] input[type=password]+input[type=password]{margin-top:8px}
+#login[data-setup] label{display:flex;align-items:center;gap:2px;font-size:12.5px;font-weight:600;color:var(--text-2);margin:10px 0 2px}
+#login[data-setup] .modal[hidden],#login[data-setup] [data-admin][hidden]{display:none}
+.setupleft{min-height:18px;margin-top:6px;font-size:12.5px;color:var(--text-3)}
+#login~.ibubble{z-index:210}
 .pwnote{min-height:18px;margin-top:8px;font-size:12.5px;color:var(--danger)}
 .pwdlg label{display:block;font-size:12.5px;font-weight:600;color:var(--text-2);margin:10px 0 4px}
 /* vehicle profile picker (Automate > Parameters > Vehicle Specific, 2026-09-17) */
@@ -832,6 +838,7 @@ async function tryGet(p){try{return await api(p);}catch{return null;}}
    shows nothing until the first one is set: the page then puts the form for
    it over everything, in the login form's place. */
 const auth={known:false,required:false,set:false,in:true,how:"open",mandatory:false,setup:false};
+const authFirst=()=>auth.known&&auth.mandatory&&!auth.set;
 const _fetch=window.fetch.bind(window);
 const ownUrl=u=>typeof u==="string"&&(u.startsWith("/")||(API!==""&&u.startsWith(API)));
 window.fetch=async(u,o)=>{
@@ -881,6 +888,101 @@ function loginShow(){
     user,pw,note,h("div",{class:"acts"},btn));
   document.body.append(h("div",{id:"login"},form));
   setTimeout(()=>pw.focus(),30);
+}
+/* the first admin password of a device that makes it mandatory: nothing is
+   asked behind this form, and the device answers nothing else anyway */
+function firstShow(){
+  if($("#login"))return;
+  const user=h("input",{type:"text",name:"username",autocomplete:"username",value:"admin",style:"display:none",tabindex:"-1","aria-hidden":"true"});
+  const fld=label=>h("input",{type:"password",autocomplete:"new-password","aria-label":label,placeholder:label,required:true});
+  const nw=fld("New password"),rep=fld("New password again");
+  const note=h("div",{class:"pwnote",role:"alert"});
+  const btn=h("button",{class:"btn pri",type:"submit"},"Set password");
+  const form=h("form",{class:"modal",onsubmit:async e=>{
+      e.preventDefault();if(btn.disabled)return;
+      if(nw.value.length<8){note.textContent="The password needs 8 characters at least.";nw.focus();return;}
+      if(nw.value!==rep.value){note.textContent="The two passwords are not the same.";rep.focus();return;}
+      btn.disabled=true;note.textContent="";
+      let a;try{a=await authPost("/api/auth/password",{new:nw.value});}
+      catch{note.textContent="WiCAN did not answer. Check the connection and try again.";btn.disabled=false;return;}
+      if(a.ok){try{await authPost("/api/auth/login",{password:nw.value});}catch{}location.reload();return;}
+      /* 403: somebody set a password in the meantime, the login form is next */
+      if(a.status===403){location.reload();return;}
+      btn.disabled=false;note.textContent=a.d.error||("HTTP "+a.status);
+    }},
+    h("h3",{},"Set the admin password"),
+    h("p",{},"This WiCAN shows nothing until it has an admin password. This page and every app ask for it. 8 characters at least."),
+    user,nw,rep,note,h("div",{class:"acts"},btn));
+  document.body.append(h("div",{id:"login","data-first":""},form));
+  setTimeout(()=>nw.focus(),30);
+}
+/* a device that is not set up (the factory default mode, 2026-12-04): its
+   setup window answers this page and /api/setup/* and nothing else (`setup`
+   in the state). The page asks for the two passwords and sends them; the
+   device stores them when its button is pressed, and restarts into normal
+   use. An admin password that is stored already is not asked for again. */
+function setupShow(){
+  if($("#login"))return;
+  const s={admin:true,lim:{ap_min:8,ap_max:63,admin_min:8,admin_max:64},view:"",miss:0,timer:null};
+  const mmss=n=>(n/60|0)+":"+String(n%60).padStart(2,"0");
+  const fld=(label,ac)=>h("input",{type:"password",autocomplete:ac,"aria-label":label,placeholder:label,required:true});
+  const ap=fld("New Wi-Fi password","off"),ap2=fld("New Wi-Fi password again","off");
+  const ad=fld("Admin password","new-password"),ad2=fld("Admin password again","new-password");
+  const note=h("div",{class:"pwnote",role:"alert"});
+  const btn=h("button",{class:"btn pri",type:"submit"},"Continue");
+  const adminPart=h("div",{"data-admin":""},
+    h("label",{},"Admin password",infoBtn("About the admin password","Admin password","This page and every app ask for it before they show or change anything. 8 to 64 characters.")),
+    h("input",{type:"text",name:"username",autocomplete:"username",value:"admin",style:"display:none",tabindex:"-1","aria-hidden":"true"}),ad,ad2);
+  const form=h("form",{class:"modal",onsubmit:async e=>{
+      e.preventDefault();if(btn.disabled)return;
+      const L=s.lim;
+      if(ap.value.length<L.ap_min||ap.value.length>L.ap_max){note.textContent="The Wi-Fi password needs "+L.ap_min+" to "+L.ap_max+" characters.";ap.focus();return;}
+      if(ap.value!==ap2.value){note.textContent="The two Wi-Fi passwords are not the same.";ap2.focus();return;}
+      if(s.admin){
+        if(ad.value.length<L.admin_min||ad.value.length>L.admin_max){note.textContent="The admin password needs "+L.admin_min+" to "+L.admin_max+" characters.";ad.focus();return;}
+        if(ad.value!==ad2.value){note.textContent="The two admin passwords are not the same.";ad2.focus();return;}
+      }
+      btn.disabled=true;note.textContent="";
+      let a;try{a=await authPost("/api/setup/passwords",s.admin?{ap_password:ap.value,admin_password:ad.value}:{ap_password:ap.value});}
+      catch{note.textContent="WiCAN did not answer. Check the connection and try again.";btn.disabled=false;return;}
+      btn.disabled=false;
+      if(!a.ok){note.textContent=a.d.error||("HTTP "+a.status);return;}
+      show("press");paint(a.d);
+    }},
+    h("h3",{},"Set up this WiCAN"),
+    h("p",{},"WiCAN starts no Wi-Fi and no service until its passwords are set. Nothing is stored before you press its button."),
+    h("label",{},"Wi-Fi password",infoBtn("About the Wi-Fi password","Wi-Fi password","The password of WiCAN's own Wi-Fi network. It replaces the factory password, which is the same on every WiCAN. 8 to 63 characters.")),
+    ap,ap2,adminPart,note,h("div",{class:"setupleft","data-left":""}),h("div",{class:"acts"},btn));
+  const press=h("div",{class:"modal","data-press":""},
+    h("h3",{},"Press the button on WiCAN"),
+    h("p",{},"Press it once, briefly. The LED blinks white while WiCAN waits. The passwords are stored then, and WiCAN restarts."),
+    h("div",{class:"setupleft","data-left":""}),
+    h("div",{class:"acts"},h("button",{class:"btn",type:"button",onclick:()=>show("form")},"Change the passwords")));
+  const done=h("div",{class:"modal","data-done":""},h("h3",{}),h("p",{}));
+  const box=h("div",{id:"login","data-setup":""},form,press,done);
+  function show(v){s.view=v;form.hidden=v!=="form";press.hidden=v!=="press";done.hidden=v!=="done";closeBubble();if(v==="form")setTimeout(()=>ap.focus(),30);}
+  function end(title,text){clearInterval(s.timer);done.querySelector("h3").textContent=title;done.querySelector("p").textContent=text;show("done");}
+  function paint(d){
+    if(!d||typeof d.phase!=="string")return;
+    s.miss=0;
+    for(const k of Object.keys(s.lim))if(d[k]>0)s.lim[k]=d[k];
+    s.admin=!d.admin_set;adminPart.hidden=!s.admin;ad.required=ad2.required=s.admin;
+    box.querySelectorAll("[data-left]").forEach(el=>{el.textContent=d.left_s>0?"The setup closes in "+mmss(d.left_s)+" unless it is used.":"";});
+    if(d.phase==="stored"){end("Stored","WiCAN restarts now. Join its Wi-Fi network again with your new Wi-Fi password, then open this page and log in with the admin password.");return;}
+    if(d.phase==="open"&&s.view==="press"){show("form");note.textContent=d.error||"WiCAN no longer waits for the button. Send the passwords again.";}
+    /* a page that was reloaded while the device waits for the button */
+    if(d.phase==="pending"&&s.view==="form"&&!ap.value)show("press");
+  }
+  async function poll(){
+    if(s.view==="done")return;
+    const d=await tryGet("/api/setup/state");
+    if(d){paint(d);return;}
+    if(++s.miss<3)return;
+    if(s.view==="press")end("WiCAN does not answer","If you pressed its button, the passwords are stored and WiCAN restarted: join its Wi-Fi network again with your new Wi-Fi password. If you did not, the setup time ran out: hold the button for 5 seconds to start again.");
+    else end("The setup has closed","WiCAN does not answer any more: the setup time ran out. Hold its button for 5 seconds to start again, then reload this page.");
+  }
+  document.body.append(box);show("form");
+  poll();s.timer=setInterval(poll,3000);
 }
 async function logout(){try{await authPost("/api/auth/logout");}catch{}location.reload();}
 function toast(msg,kind=""){const t=h("div",{class:"toast "+kind},
@@ -7140,9 +7242,13 @@ PAGES.allsettings=async(view)=>{
     const head=h("button",{class:"legend",style:"width:100%;border:none;background:transparent;cursor:pointer;text-align:left;padding:14px 22px",onclick:async()=>{const open=body.style.display!=="none";body.style.display=open?"none":"block";head.querySelector(".chev").textContent=open?"▾":"▴";if(!open&&!loaded){loaded=true;body.replaceChildren(loading());try{
         let foot=null;const opts={};
         if(c.name==="socket_manager"){opts.values=await api("/api/settings/socket_manager");foot=await socketServersFoot(opts.values);opts.onDirty=()=>foot.paint();}
-        if(c.name==="http_server_manager")foot=await appTokensFoot(); /* the apps that hold an app token, under the password */
-        const rows=await settingsForm(c.name,null,opts);body.replaceChildren(...(rows.length?rows:[h("div",{class:"empty"},"no configurable fields")]));
-        if(foot)body.append(foot);}catch(e){body.replaceChildren(banner("crit","alert",e.message));}}}},
+        let foot2=null;
+        if(c.name==="http_server_manager"){foot=await adminPasswordFoot();foot2=await appTokensFoot();} /* the password itself, and the apps that hold an app token under it */
+        if(c.name==="security_log")foot=await securityLogFoot(); /* what the log holds: a count and a list to read */
+        /* where the password is mandatory its switch has no say: not shown */
+        if(c.name==="http_server_manager"&&auth.mandatory)opts.hide=["auth_enabled"];
+        const rows=await settingsForm(c.name,null,opts);body.replaceChildren(...(rows.length||foot?rows:[h("div",{class:"empty"},"no configurable fields")]));
+        if(foot)body.append(foot);if(foot2)body.append(foot2);}catch(e){body.replaceChildren(banner("crit","alert",e.message));}}}},
       h("h3",{},niceName(c.name)),c.degraded?chip("check settings","crit"):null,c.pending_reboot?chip("restart pending","warn"):null,
       h("span",{class:"grow"}),h("code",{style:"color:var(--text-3);font-size:11px"},c.name),h("span",{class:"chev",style:"color:var(--text-3)"},"▾"));
     acc.append(h("div",{class:"section"},head,body));
@@ -7154,6 +7260,14 @@ const NICE={fw_update:"Firmware updates",wifi_manager:"Wi-Fi",ble_manager:"Bluet
 const HIDE=new Set(["main_bench"]);
 function niceName(n){return NICE[n]||n.replace(/_manager$/,"").replaceAll("_"," ").replace(/\b\w/g,c=>c.toUpperCase());}
 async function boot(){
+  /* before anything else: does the device ask for a password, and has this
+     browser logged in? Not logged in: the login form and nothing behind it */
+  await authState();
+  $("#logoutbtn").onclick=logout;
+  /* a device that is not set up answers its setup form and nothing else */
+  if(auth.known&&auth.setup){setupShow();return;}
+  if(authFirst()){firstShow();return;}
+  if(auth.known&&auth.required&&!auth.in){loginShow();return;}
   const[list,info]=await Promise.all([tryGet("/api/settings"),tryGet("/api/info")]);
   conn.settings=(list&&list.components)||[];
   conn.info=info||{}; /* device_id / model / fw: /api/status has no id */

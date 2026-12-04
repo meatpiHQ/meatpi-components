@@ -1264,6 +1264,81 @@ same, because the header buttons' `display` beats the `hidden` attribute
 (`#logoutbtn[hidden]{display:none}`; the probe asks what is on the screen,
 not the attribute).
 
+**A firmware that makes the password mandatory: the first password.** `GET
+/api/auth/state` says `mandatory` on a firmware built with the first-use
+rules (`http_server_manager/README.md` "A mandatory password"; off in a
+plain build). The page then differs in three places:
+
+- **no password stored yet** (`authFirst()`: `mandatory` and not
+  `password_set`): `boot()` shows the form "Set the admin password"
+  (`firstShow()`) where the login form would be, over everything, and asks
+  nothing else, because the device answers 401 to every other route. One
+  sentence says why ("This WiCAN shows nothing until it has an admin
+  password. This page and every app ask for it. 8 characters at least."),
+  the password twice (`autocomplete="new-password"`, the hidden user name
+  `admin` as in the login form), `Set password` at the right edge. The
+  length and that the two are the same are checked before anything is
+  sent. `POST /api/auth/password` with `new` alone; on 200 the page logs
+  in with the new password and reloads into the device's page. A 403
+  (somebody set a password meanwhile) reloads, which shows the login form;
+  any other answer is told under the fields. A 401 on a route while the
+  page is open brings this form, not the login form, while the state is
+  the first-password one
+- **All Settings > Web server** has no "Require a password" switch
+  (`opts.hide` of `settingsForm`): the device ignores it. The row "Admin
+  password" says "A password is set. It can be changed, not removed."
+- **the password dialog** asks for the current password whenever one is
+  stored, whatever the stored switch says
+
+Probe: `tools/webui_preview/probe_first_password.mjs` (`FIRST PASSWORD
+PROBE PASS`, 20 checks, on a desktop and on a phone: the form covers the
+page and nothing is asked behind it, the two checks before sending, the
+one request with the new password alone and the login across the reload,
+the row without the switch, the dialog with the current password, a stored
+password without a login gives the login form and not this one, and a
+plain firmware shows none of it; the mock's `auth` preset `mandatory`).
+
+**A device that is not set up: the setup form.** In a firmware with the
+factory default mode (`first_setup/README.md`; the same build option) a
+device whose access point still has the factory password starts its page
+for one purpose. `GET /api/auth/state` says `"setup":true`, and `boot()`
+shows `setupShow()` before anything else, in the login form's place
+(`#login[data-setup]`), in three views:
+
+- **the form** "Set up this WiCAN": one sentence ("WiCAN starts no Wi-Fi
+  and no service until its passwords are set. Nothing is stored before you
+  press its button."), the Wi-Fi password twice and the admin password
+  twice (each label with an info bubble that says what the password is
+  for), the line "The setup closes in m:ss unless it is used." and
+  `Continue` at the right edge. The lengths (`ap_min` to `admin_max` of
+  `GET /api/setup/state`) and that each pair is the same are checked before
+  anything is sent; every other rule is the device's, and its refusal (400)
+  is told under the fields. With `admin_set` the admin part is not shown
+  and not sent
+- **the step** "Press the button on WiCAN", after `POST
+  /api/setup/passwords` answered 200: the page waits. `Change the
+  passwords` goes back to the form (what was sent stays in the device
+  until other passwords replace it or the window closes)
+- **the end**: "Stored" (the device said `stored`: it restarts, its Wi-Fi
+  has the new password, and the text says to join again and log in), "The
+  setup has closed" (the form was open and the device is gone) or "WiCAN
+  does not answer" (the same while the page waited for the button: the text
+  covers both ways it can have ended)
+
+The page reads `GET /api/setup/state` every 3 s, and that is also what
+keeps the window open while somebody is at the form: the device's clock
+counts requests to the setup routes. Three reads without an answer end the
+form. No other route is asked: the device answers 403 to all of them.
+
+Probe: `tools/webui_preview/probe_factory_setup.mjs` (`FACTORY SETUP PROBE
+PASS`, 35 checks, on a desktop and on a phone: the form and its checks, the
+device's refusal, the bubble above the form, the press step, change and
+send again, stored, a device that has an admin password, a page loaded
+while the device waits for the button, a store that failed, a device that
+is gone in either step, one missed read, and that a device in normal use
+and one that waits for its first password show none of it; the mock's
+preset `setup`).
+
 ## Secrets the device does not return (2026-12-03)
 
 The settings route hides four keys besides the passwords since 2026-12-03

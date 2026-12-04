@@ -1675,7 +1675,7 @@ const LABELS={
   /* autopid */
   std_enabled:"Poll standard PIDs",custom_enabled:"Poll custom PIDs",specific_enabled:"Poll vehicle-specific PIDs",
   std_init:"Standard PID init commands",custom_init:"Custom PID init commands",specific_init:"Vehicle init commands",std_protocol:"OBD protocol",
-  vehicle:"Vehicle profile",pause_below_mv:"Pause below (V)",pause_follow_sleep:"Pause at the sleep voltage",pause_mode:"Pause mode",park_listen:"Listen on a second bus while idle",park_bus:"Second bus",park_hs_filters:"Read the car's own CAN filters with WiCAN's CAN controller",
+  vehicle:"Vehicle profile",pause_below_mv:"Pause below (V)",pause_follow_sleep:"Pause at the sleep voltage",pause_mode:"Pause mode",park_listen:"Listen on another bus when not polling",park_bus:"Bus to listen on",park_hs_filters:"Read main-bus filters with the CAN interface",
   min_event_interval_ms:"Min event interval (ms)",
   dtc_enabled:"DTC scanning",dtc_allow_clear:"Allow clearing codes",dtc_scan_period_min:"Scan every (min)",
   dtc_pending:"Include pending codes",dtc_permanent:"Include permanent codes",dtc_freeze:"Read freeze frame",
@@ -1772,9 +1772,9 @@ const HELP={
   pause_below_mv:"Polling stops below this battery voltage and resumes 0.3 V above it. 0 = no fixed threshold.",
   pause_follow_sleep:"With no fixed threshold, pause PID requests whenever the battery is below the Power Saving sleep voltage; they resume above its wake-up voltage. While an app or Home Assistant keeps WiCAN awake the requests go on, unless it asked for awake only.",
   pause_follow_sleep:"With no fixed threshold, pause PID requests whenever the battery is below the Power Saving sleep voltage; they resume above its wake-up voltage.",
-  park_listen:"While polling is paused, or every group of the car's bus is switched off (an automation, or at start), the OBD chip stays on a second bus in one continuous monitor, and every frame feeds the CAN filters of that bus. Frames a car sends once per change (a lock, a key fob press) are caught; the filters' own short windows miss most of them. The chip gives way at once to an app, a test, a scan or sleep. Off: as before.",
-  park_hs_filters:"The CAN filters of the car's own bus (no bus, or obd) are fed by WiCAN's own CAN controller, which hears that bus all the time and sends nothing: no monitor window on the OBD chip for them, and no frame missed between windows. Needs the CAN interface switched on (Settings > CAN). While it is not running, the filters use the chip as before.",
-  park_bus:"The bus the chip listens on while paused. The enabled CAN filters of this bus are fed; with none, the chip does not park.",
+  park_listen:"Some messages are sent only once, when something changes (a door lock, a key fob button). The OBD chip normally listens for CAN filters only in short gaps between requests, so it misses most of them. With this on, whenever nothing is polled on the car's main bus (polling paused, or all its groups switched off), the chip listens full time on the bus chosen below and catches them. It stops at once when an app, a test, a scan or sleep needs the chip. Off: filters are read in the short gaps, as before.",
+  park_hs_filters:"WiCAN has a second CAN receiver, the CAN interface (Settings > CAN), on the car's main bus. With this on, CAN filters on that bus (bus OBD, or not set) are read by it instead of the OBD chip: it hears every message, even while the chip is polling, and never sends anything. Useful for a message the car sends only once, such as a wake-up announcement. Needs the CAN interface switched on (listen-only is enough). While it isn't running, the filters use the OBD chip as before.",
+  park_bus:"The bus the chip listens on when it isn't polling. Only CAN filters set to this bus are read; if there are none, the chip doesn't listen.",
   pause_mode:"What a voltage pause stops. Pause requests only: what transmits nothing keeps running (the J1939 rows, read from WiCAN's own CAN listener, and the CAN filters on MS, single-wire or CH CAN). Pause everything: those stop too.",
   std_init:"AT command chain sent once before standard-PID polling starts: optional, ';'-separated. No protocol preset or link word (STP, VTP, ATLNK): the OBD chip stores those every time they are sent.",
   custom_init:"AT command chain sent once before custom-PID polling starts: optional, ';'-separated. No protocol preset or link word (STP, VTP, ATLNK): the OBD chip stores those every time they are sent. For a PID on MS, single-wire or CH CAN choose its Bus.",
@@ -4409,11 +4409,11 @@ PAGES.automate=async(view,sub)=>{
             h("input",{type:"checkbox",checked:!offAtStart(g),onchange:e=>{g.enabled_default=e.target.checked;delete g.enabled;markDirty();draw();}}),
             "Switched on at start and after Apply"),"Off: the group stays off until an automation switches it on."),
           fld("Automations",h("div",{},
-            ...(rs.length?rs.map(r=>h("div",{class:"help"},h("b",{},r.name),": "+ruleTxt(r))):[h("div",{class:"help"},"None: the group polls by its own switch.")]),
+            ...(rs.length?rs.map(r=>h("div",{class:"help"},h("b",{},r.name),": "+ruleTxt(r))):[h("div",{class:"help"},"No rules: the group follows its own on/off switch.")]),
             h("div",{class:"rowflex",style:"gap:8px;margin-top:6px;flex-wrap:wrap"},
               h("button",{class:"btn sm",type:"button",onclick:()=>pollWhile(g)},ic("plus"),"Poll only while\u2026"),
               h("a",{class:"btn sm gh",href:"#/events"},"Open Rules"))),
-            "When a group polls is set by automations (Rules): one place for every trigger. A while rule switches the group on while a value of the car says so (power mode, charging), and back a while after it stops."));}
+            "Automations (Rules) decide when a group polls. A 'while' rule switches a group on while the car reports something (for example the car is on, or charging), and switches it back a set time after that stops."));}
       function grpCard(g){
         const n=rowsIn(g.name).length,isOpen=open===g.name,rs=rulesOf(g.name);
         return h("div",{style:"border:1px solid var(--line);border-radius:8px;padding:10px 12px;margin-bottom:8px"},
@@ -4433,7 +4433,7 @@ PAGES.automate=async(view,sub)=>{
             h("button",{class:"btn sm",type:"button",onclick:async()=>{const n=await newGroupName();if(n){open=n;markDirty();draw();}}},ic("plus"),"Add group"),
             h("span",{class:"grow"}),
             h("button",{class:"btn pri sm",onclick:saveCfg},"Apply Configuration")),
-          note("",["A group is a set of PIDs and CAN filters polled together at one rate (each row picks its group). An automation can switch a group on and off: for example to poll it only while the car is on or charging, so that with the car off nothing is asked and its modules can sleep. A group switched off at start polls only when an automation switches it on."]));}
+          note("",["A group is a set of PIDs and CAN filters polled together at one rate; each row picks its group. An automation can switch a group on and off, for example to poll only while the car is on or charging, so the car's modules can sleep when it's off. A group that starts switched off polls only when an automation switches it on."]));}
       Promise.all([tryGet("/api/autopid"),tryGet("/api/settings/event_manager"),tryGet("/api/events/rules")]).then(([a,e,rt])=>{
         ((a&&a.groups)||[]).forEach(g=>{live[g.name]=g;});rules=(e&&e.rules)||[];
         (Array.isArray(rt)?rt:[]).forEach(x=>{rrt[x.name]=x;});if(box.isConnected)draw();});
@@ -6520,12 +6520,12 @@ PAGES.events=async(view,sub)=>{
         const secIn=(key,max)=>h("input",{type:"number",min:0,max,step:1,value:rule[key]||0,style:"width:110px",
           onchange:e=>{const v=Math.min(max,Math.max(0,Math.round(Number(e.target.value)||0)));if(v)rule[key]=v;else delete rule[key];paint();}});
         const hasLive=(rule.when||[]).some(c=>c.value);
-        const holdRow=rule.undo&&actUndoable(rule.do)?h("div",{class:"rb-grid"},h("label",{},"Keep it for (s)"),
+        const holdRow=rule.undo&&actUndoable(rule.do)?h("div",{class:"rb-grid"},h("label",{},"Wait before undoing (s)"),
           h("div",{class:"rb-in"},secIn("hold_s",86400),h("span",{class:"unit"},"after the conditions stop")),
-          h("div",{class:"help"},"Waits before undoing, and does not undo when the conditions hold again meanwhile: a blip, the time a car's modules stay awake. 0 = undo at once.")):null;
+          h("div",{class:"help"},"How long to wait after the conditions stop before undoing. If they come back during the wait, nothing is undone. This rides out short blips, or keeps polling while the car's modules stay awake. 0 = undo at once.")):null;
         const freshRow=hasLive?h("div",{class:"rb-grid"},h("label",{},"Ignore values older than (s)"),
           h("div",{class:"rb-in"},secIn("fresh_s",86400)),
-          h("div",{class:"help"},"A live value the car stopped sending does not count once it is this old (a quiet bus leaves its last value behind). 0 = any age.")):null;
+          h("div",{class:"help"},"The car may stop sending a value, but WiCAN keeps the last one it received. A value older than this doesn't count. 0 = any age.")):null;
         const nameIn=h("input",{value:rule.name||"",placeholder:"short_name",maxlength:15,style:"flex:0 1 260px",disabled:!isNew,onchange:e=>{rule.name=e.target.value.trim();paint();}});
         const preview=h("div",{class:"preview"},ic("info"),h("span",{}));
         const paint=()=>{preview.lastChild.replaceChildren(...sentence(rule,ev.timers.filter(t=>!(rule.match&&t.name===rule.match.timer)).concat(rule.on==="timer.tick"?[{name:rule.match&&rule.match.timer||rule.name,period_s:timerPeriod}]:[])),".");};
@@ -6583,7 +6583,7 @@ PAGES.events=async(view,sub)=>{
     /* ---- templates ---- */
     const TEMPLATES=[
       {label:"Slow down polling at home",small:"WiFi connects to a network: poll a group every 10 s",make:()=>({name:"home_slow",on:"wifi.sta",when:[{key:"connected",op:"==",val:true},...(ssids[0]?[{key:"ssid",op:"==",val:ssids[0]}]:[])],do:"autopid.group",with:{group:groups[0],enabled:true,period_ms:10000},undo:true})},
-      {label:"Poll a group only while the car is on",small:"A value of the car switches a group on, and off a minute after",make:()=>{const p=params.find(x=>/pwr|power|mode|ign|run/i.test(x))||params[0]||"POWER_MODE";
+      {label:"Poll a group only while the car is on",small:"Polls while a car value says the car is on, and stops a minute after",make:()=>{const p=params.find(x=>/pwr|power|mode|ign|run/i.test(x))||params[0]||"POWER_MODE";
         return{name:"poll_while_on",on:"autopid.param",match:{param:p},when:[{value:"${autopid."+p+"}",op:">=",val:1}],do:"autopid.group",with:{group:groups[0],enabled:true},undo:true,hold_s:60,fresh_s:120};}},
       {label:"Poll extra PIDs only while charging",small:"A parameter condition enables a group, undone after",make:()=>({name:"charge_poll",on:"autopid.param",match:{param:params.find(p=>/charg/i.test(p))||params[0]||"CHARGING"},when:[{key:"value",op:"==",val:1}],do:"autopid.group",with:{group:groups[1]||groups[0],enabled:true},undo:true})},
       {label:"Alert on a value",small:"Parameter above a limit: publish to MQTT",make:()=>({name:"alert_high",on:"autopid.param",match:{param:params[0]||"RPM"},when:[{key:"value",op:">",val:100}],do:"mqtt.publish",with:{topic:"~/alerts",payload:"{\"${param}\":${value}}"},cooldown_ms:60000})},

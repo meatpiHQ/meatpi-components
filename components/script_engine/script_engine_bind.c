@@ -353,8 +353,8 @@ static int b_dtc_clear(bvm *vm)
     be_return(vm);
 }
 
-/** dtc_desc(code) -> database description string, or nil. PSRAM-cache
- *  lookup only: no flash, no budget concern. */
+/** dtc_desc(code) -> database description string, or nil. Reads the
+ *  database files on demand (a flash job; a few small reads per file). */
 static int b_dtc_desc(bvm *vm)
 {
     if (be_top(vm) < 1 || !be_isstring(vm, 1))

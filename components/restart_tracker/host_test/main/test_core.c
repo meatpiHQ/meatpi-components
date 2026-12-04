@@ -290,16 +290,40 @@ void test_hooks_run_in_registration_order_once_each(void)
     TEST_ASSERT_EQUAL(0x55, s_hook_flags);
 }
 
-void test_hooks_full_table_refuses_the_fifth(void)
+static void hook_f(restart_tracker_planned_reason_t reason,
+                   restart_tracker_source_t source, uint32_t flags)
 {
+    (void)reason;
+    (void)source;
+    (void)flags;
+}
+
+static void hook_g(restart_tracker_planned_reason_t reason,
+                   restart_tracker_source_t source, uint32_t flags)
+{
+    (void)reason;
+    (void)source;
+    (void)flags;
+}
+
+void test_hooks_full_table_refuses_one_more(void)
+{
+    static const restart_tracker_pre_restart_fn ALL[] =
+        { hook_a, hook_b, hook_c, hook_d, hook_e, hook_f, hook_g };
     rt_hooks_t h;
 
+    /* one function more than the table holds */
+    TEST_ASSERT_TRUE(sizeof(ALL) / sizeof(ALL[0]) >
+                     RESTART_TRACKER_PRE_RESTART_HOOKS);
     memset(&h, 0, sizeof(h));
-    TEST_ASSERT_EQUAL(ESP_OK, rt_hooks_add(&h, hook_a));
-    TEST_ASSERT_EQUAL(ESP_OK, rt_hooks_add(&h, hook_b));
-    TEST_ASSERT_EQUAL(ESP_OK, rt_hooks_add(&h, hook_c));
-    TEST_ASSERT_EQUAL(ESP_OK, rt_hooks_add(&h, hook_d));
-    TEST_ASSERT_EQUAL(ESP_ERR_NO_MEM, rt_hooks_add(&h, hook_e));
+
+    for (size_t i = 0; i < RESTART_TRACKER_PRE_RESTART_HOOKS; i++)
+    {
+        TEST_ASSERT_EQUAL(ESP_OK, rt_hooks_add(&h, ALL[i]));
+    }
+
+    TEST_ASSERT_EQUAL(ESP_ERR_NO_MEM,
+                      rt_hooks_add(&h, ALL[RESTART_TRACKER_PRE_RESTART_HOOKS]));
     TEST_ASSERT_EQUAL(RESTART_TRACKER_PRE_RESTART_HOOKS, h.count);
     TEST_ASSERT_EQUAL(ESP_OK, rt_hooks_add(&h, hook_c)); /* already in: fine */
     TEST_ASSERT_EQUAL(RESTART_TRACKER_PRE_RESTART_HOOKS, h.count);

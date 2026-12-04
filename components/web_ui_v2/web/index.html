@@ -6875,6 +6875,55 @@ async function appTokensFoot(){
       infoBtn("About app tokens","App tokens","An app token is a key of its own that WiCAN hands to an app, such as the Home Assistant integration, so the app does not have to keep your admin password. The app asks you for the password once and exchanges it for its token; WiCAN keeps up to "+(first.cap||8)+". Revoke signs one app out, and changing the admin password signs every app out."))),
     h("div",{class:"ctl"},list));
 }
+/* ---- the security log (2026-12-04): who signed in, what was refused and what
+   was changed, as the device filed it. Read only: nothing here empties it, and
+   the device has no route that would. Every text of a record is put on the page
+   as text (a refused site's Origin is whatever that site sent). ---- */
+const SECLOG_WORDS={login:"Signed in",login_failed:"Wrong password",logout:"Signed out",token_refused:"App token refused",cross_site_refused:"Request from another site refused",ble_paired:"Bluetooth device paired",ble_pair_failed:"Bluetooth pairing failed",password:"Admin password",token_created:"App token made",token_revoked:"App token revoked",settings:"Settings changed",firmware_installed:"Firmware installed",firmware_refused:"Firmware refused",firmware_rollback:"Firmware went back to the one before",factory_reset:"Factory reset",backup_export:"Backup downloaded",backup_restore:"Backup restored",ble_passkey:"Bluetooth passkey changed",developer_mode:"Developer mode",setup:"First setup"};
+const SECLOG_WAYS={http:"over the network",ble:"over Bluetooth",console:"at the console",button:"with the button",device:"by the device itself"};
+function seclogWhat(e){
+  const w=SECLOG_WORDS[e.event];if(!w)return "Event of a newer firmware";
+  const d=e.detail||"";
+  const s=!d?w:e.event==="settings"?w+": "+niceName(d):e.event==="password"?w+" "+d:w+": "+d;
+  return e.count>1?s+", "+e.count+" times":s;
+}
+/* a record filed before the clock was set carries no time: the start it was in, and how far into it */
+function seclogWhen(e){return e.time>=1577836800?new Date(e.time*1000).toLocaleString():"before the clock was set (start "+e.boot+", "+e.uptime_s+" s in)";}
+function seclogFrom(e){return e.who?"from "+e.who:(SECLOG_WAYS[e.via]||"");}
+async function securityLogView(){
+  const r=await tryGet("/api/security/log");
+  if(!r||!Array.isArray(r.events)){toast("Could not read the security log","err");return;}
+  let cls="";
+  const list=h("div",{"data-seclist":"",style:"max-height:min(60vh,520px);overflow:auto"});
+  const seg=h("div",{class:"seg",style:"margin-bottom:10px;flex-wrap:wrap"});
+  const tabs=[["","All"],["access","Sign-ins and refusals"],["change","Changes"]].map(([k,t])=>{
+    const b=h("button",{type:"button","data-seccls":k,onclick:()=>{cls=k;paint();}},t);seg.append(b);return b;});
+  function paint(){
+    tabs.forEach(b=>b.classList.toggle("on",b.getAttribute("data-seccls")===cls));
+    const ev=r.events.filter(e=>!cls||e.class===cls);
+    list.replaceChildren(...(ev.length?ev.map((e,i)=>h("div",{"data-secrec":String(e.seq),style:"display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 12px;align-items:baseline;padding:8px 0"+(i?";border-top:1px solid var(--border)":"")},
+        h("b",{style:"font-size:13.5px;overflow-wrap:anywhere"},seclogWhat(e)),
+        h("span",{class:"help",style:"text-align:right"},seclogWhen(e)),
+        h("span",{class:"help",style:"grid-column:1/-1;overflow-wrap:anywhere"},seclogFrom(e))))
+      :[h("div",{class:"help",style:"padding:9px 0"},cls?"No record of this kind.":"No record yet.")]));
+    list.scrollTop=0;
+  }
+  paint();
+  modal({title:"Security log",body:h("div",{},seg,list),actions:[{label:"Close",kind:"pri"}]});
+  const m=$("#modal-root .modal");if(m)m.classList.add("wide");
+}
+async function securityLogFoot(){
+  const first=await tryGet("/api/security/log?limit=1");
+  if(!first||!first.counts)return null;
+  const n=(v,one,many)=>v+" "+(v===1?one:many);
+  const line=h("div",{class:"help",style:"grid-column:auto","data-secstate":""},
+    n(first.counts.access||0,"sign-in or refusal","sign-ins and refusals")+", "+n(first.counts.change||0,"change","changes"));
+  const btn=h("button",{class:"btn sm",type:"button","data-secview":"",onclick:securityLogView},"View");
+  return h("div",{class:"frow"},
+    h("label",{},h("span",{class:"rowflex",style:"gap:2px;margin-top:-4px"},"Records", /* the button is taller than the text: the label stays on the line of the others */
+      infoBtn("About the security log","Security log","WiCAN keeps a record of who signed in, what was refused and what was changed: the newest "+(first.capacity||128)+" of each kind, kept across restarts and power cuts. A record never holds a password or a token. Nothing on this page erases it; a factory reset starts it over. A request that came in over Bluetooth shows the address 127.0.0.1."))),
+    h("div",{class:"ctl",style:"display:grid;grid-template-columns:minmax(0,1fr) auto;gap:12px;align-items:center"},line,btn));
+}
 /* ---- All Settings ---- */
 PAGES.allsettings=async(view)=>{
   const p=page(view,null,"All Settings","Every component: forms generated from the device schema");
@@ -6897,7 +6946,7 @@ PAGES.allsettings=async(view)=>{
   return null;
 };
 /* ============================================================ BOOT */
-const NICE={fw_update:"Firmware updates",wifi_manager:"Wi-Fi",ble_manager:"Bluetooth",mqtt_manager:"MQTT",autopid:"AutoPID",vpn_manager:"VPN",data_logger:"Logger",sleep_manager:"Power saving",event_manager:"Automation rules",can_manager:"CAN bus",j2534_server:"J2534",usb_host_manager:"USB",led_manager:"LED",socket_manager:"Socket servers",bridge_manager:"Bridges",websocket_manager:"WebSocket channels",script_engine:"Scripts",obd_chip:"OBD chip",battery_monitor:"Battery",imu_manager:"Motion (IMU)",rtc_manager:"Clock",mdns_manager:"mDNS",cert_manager:"Certificates",usb_acm_cli:"USB serial (GPS receiver, ESPNetLink console)",espnetlink:"ESPNetLink",uds_manager:"UDS",interface_manager:"Radio arbitration",dev_status_manager:"Status flags",external_storage:"SD card",filesystem:"Filesystem",restart_tracker:"Restart tracking",log_manager:"Logging",cmdline_manager:"Console",ha_webhooks:"Home Assistant",data_destinations:"Data destinations",mqtt_can:"CAN over MQTT",http_server_manager:"Web server",obd_gate:"OBD gate",iperf_manager:"iPerf (throughput test)",log_sinks:"Log sinks",button_manager:"Button"};
+const NICE={fw_update:"Firmware updates",wifi_manager:"Wi-Fi",ble_manager:"Bluetooth",mqtt_manager:"MQTT",autopid:"AutoPID",vpn_manager:"VPN",data_logger:"Logger",sleep_manager:"Power saving",event_manager:"Automation rules",can_manager:"CAN bus",j2534_server:"J2534",usb_host_manager:"USB",led_manager:"LED",socket_manager:"Socket servers",bridge_manager:"Bridges",websocket_manager:"WebSocket channels",script_engine:"Scripts",obd_chip:"OBD chip",battery_monitor:"Battery",imu_manager:"Motion (IMU)",rtc_manager:"Clock",mdns_manager:"mDNS",cert_manager:"Certificates",usb_acm_cli:"USB serial (GPS receiver, ESPNetLink console)",espnetlink:"ESPNetLink",uds_manager:"UDS",interface_manager:"Radio arbitration",dev_status_manager:"Status flags",external_storage:"SD card",filesystem:"Filesystem",restart_tracker:"Restart tracking",log_manager:"Logging",cmdline_manager:"Console",ha_webhooks:"Home Assistant",data_destinations:"Data destinations",mqtt_can:"CAN over MQTT",http_server_manager:"Web server",obd_gate:"OBD gate",iperf_manager:"iPerf (throughput test)",log_sinks:"Log sinks",button_manager:"Button",security_log:"Security log"};
 const HIDE=new Set(["main_bench"]);
 function niceName(n){return NICE[n]||n.replace(/_manager$/,"").replaceAll("_"," ").replace(/\b\w/g,c=>c.toUpperCase());}
 async function boot(){

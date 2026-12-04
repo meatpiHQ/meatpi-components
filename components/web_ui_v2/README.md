@@ -1153,6 +1153,49 @@ Probe: the firmware checkout's `tools/webui_preview/probe_app_tokens.mjs`
 the button's place is part of the claim; the mock's `appTokens`,
 `appTokenDeletes` and `appTokenRefuse`).
 
+## The security log, to read (2026-12-04)
+
+The device files who signed in, what was refused and what was changed
+(`security_log/README.md`). The page shows it and does nothing else with
+it: All Settings > Security log has one row, "Records"
+(`securityLogFoot()`, appended to the group the way the App tokens row is).
+
+- the row says how many records of each kind the device holds ("4 sign-ins
+  and refusals, 8 changes", the singular for one) and has one button,
+  `View`, at the right edge. For the counts it asks for one record
+  (`GET /api/security/log?limit=1`), not for the log
+- what is kept, how much (the answer's `capacity`), that a record never
+  holds a password or a token, that a factory reset starts the log over and
+  why a request over Bluetooth reads 127.0.0.1 is in the info bubble beside
+  the label
+- `View` reads the whole log once (`securityLogView()`) and opens a wide
+  window: a filter (All, Sign-ins and refusals, Changes: the device's two
+  classes) and the records, newest first, in a list that scrolls inside the
+  window. The filter works on what was read and asks the device nothing
+- a record is one row: what happened in words (`SECLOG_WORDS`, with the
+  record's detail behind it; a settings change names the group as the page
+  names it; a repeat says ", N times"), when, and from where (`from` and
+  the sender's address, or the way in words when the record has none: over
+  Bluetooth, at the console, with the button, by the device itself)
+- a record filed before the clock was set carries no time: the row says
+  "before the clock was set" with the start's number and the seconds into
+  it, never a date of 1970
+- an event name the page does not know (a newer firmware) is shown as
+  "Event of a newer firmware"
+- every text of a record goes onto the page as text. The detail of a
+  refused cross-site request is the `Origin` that a stranger's page sent
+- nothing in the window erases, edits or links: the three filter buttons
+  and `Close`. The device has no route that would erase
+- a read that fails when `View` is pressed is a toast, and no window opens
+- a device that does not answer `GET /api/security/log` (the page in front
+  of a firmware without the route) gets no row at all
+- the group's own setting (`cli`, the console command) is an advanced one
+
+Probe: the firmware checkout's `tools/webui_preview/probe_security_log.mjs`
+(`SECURITY LOG PROBE PASS`, 41 checks, in Chrome through playwright because
+the button's place and the list's scrolling on a phone are part of the
+claim; the mock's `securityLog` and `securityLogReads`).
+
 ## Secrets the device does not return (2026-12-03)
 
 The settings route hides four keys besides the passwords since 2026-12-03

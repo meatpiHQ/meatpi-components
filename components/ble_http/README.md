@@ -22,6 +22,37 @@ document and one behaviour (incl. the network-trust gate, which lets
 loopback through). The handlers run on the httpd task's INTERNAL stack,
 so the `/api/fs/*` flash work never runs on this component's PSRAM task.
 
+## Who a request is (2026-12-04)
+
+The channel is served only on a paired link, and pairing takes the
+passkey. With an admin password set, the web server asks every request
+for a login, and a request replayed over loopback carried none: each one
+was answered 401, and an app could not log in over this channel either
+(the request head carries the method, the path, the content type and the
+length, no header of the app's own). Item A7 of the EU cybersecurity list
+settles it: **a request over a paired link counts as logged in.**
+
+- `http_open()` adds `Authorization: Bearer <link credential>` to the
+  replayed request. The credential is the web server's own
+  (`http_server_manager_link_credential()`: 128 random bits made at every
+  boot, RAM only, accepted only on a connection whose two ends are the
+  loopback address; `http_server_manager/README.md`, "The link
+  credential"). It is copied into the request and wiped from the stack; it
+  is never logged and never sent over the air.
+- **Not while the passkey is the factory one**:
+  `bleh_link_is_owners(secured, passkey_factory)` (pure) is
+  `secured && !passkey_factory`. A unit that ran Bluetooth with 123456
+  before the passkey rule (`ble_manager/README.md`, "A passkey of the
+  owner's and the pairing guard") keeps its channel, but with an admin
+  password set its requests are answered 401 until the owner has chosen a
+  passkey: everybody knows 123456, so that link proves nothing.
+- What the link may do is what the credential may do: everything a login
+  may, except creating or revoking app tokens; a change of the admin
+  password still needs the current one. `GET /api/auth/state` over the
+  channel says `"how":"link"`.
+- Without an admin password nothing changes: every request is let through
+  as before.
+
 ## API
 
 | Function | Purpose |
@@ -39,8 +70,9 @@ callback.
 
 ## Dependencies
 
-`ble_manager` (stream channel), `http_server_manager` (the loopback
-port), `esp_http_client`, `settings_manager`, `log_manager`,
+`ble_manager` (stream channel, whether the passkey is the factory one),
+`http_server_manager` (the loopback port, the link credential),
+`esp_http_client`, `settings_manager`, `log_manager`,
 `cmdline_manager`, cJSON.
 
 ## Settings (`ble_http`, version 1, reboot-to-apply)
@@ -93,7 +125,9 @@ stack can still drop, so the counter stays.
 
 ## Testing
 
-- Host: `host_test/` (25 Unity cases: frame codec, request/response
+- Host: `host_test/` (26 Unity cases; the 26th, 2026-12-04: a link counts
+  as the owner's only when it is paired and the passkey is not the
+  factory one; frame codec, request/response
   heads, the FSM against a fake HTTP side: credits, short/overrun,
   busy, abort, idle timeout, link down, chunked, upstream failures;
   v2: notify-mode PDU-aligned frames, the 16 KB OUT window waiting for

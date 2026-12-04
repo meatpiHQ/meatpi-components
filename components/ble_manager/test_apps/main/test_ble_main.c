@@ -202,7 +202,7 @@ void app_main(void)
        conn_profile: "ios" default here (the suite tests the default); the
        BENCHMARKS android_fast run flips this one string. */
     cJSON *cfg = cJSON_Parse(
-        "{\"enabled\":true,\"passkey\":123456,\"tx_power_dbm\":9,"
+        "{\"enabled\":true,\"passkey\":421337,\"tx_power_dbm\":9,"
         "\"pairing_at_boot\":true,\"conn_profile\":\"ios\"}");
 
     ESP_ERROR_CHECK(settings_manager_set("ble_manager", cfg, NULL, 0, NULL));

@@ -7,8 +7,10 @@ idf_component_register(
          "test_pack.c"
          "test_ram.c"
          "test_diag.c"
+         "test_pairguard.c"
          "${comp_dir}/ble_manager_pack.c"
          "${comp_dir}/ble_manager_diag.c"
+         "${comp_dir}/ble_manager_pairguard.c"
     INCLUDE_DIRS "${comp_dir}/include" "${comp_dir}"
     REQUIRES unity
 )

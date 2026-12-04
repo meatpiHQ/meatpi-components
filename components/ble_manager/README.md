@@ -5,6 +5,149 @@
 > and J2534 ride on stream channels: `ble_http/BLE_HTTP_PROTOCOL.md`,
 > `j2534_server/J2534_WIRE_PROTOCOL.md` (2026-09-21).
 
+## A passkey of the owner's and the pairing guard (2026-12-04)
+
+Item A7 of the EU cybersecurity list (EN 18031): every unit left the
+factory with the same passkey, 123456, and a pairing could be tried as
+often as somebody liked. Two rules since, and one credential for the HTTP
+API over Bluetooth (`ble_http/README.md`, "Who a request is").
+
+**The passkey rule.** Bluetooth is not switched on, and no setting of it is
+saved while it is on, with the factory passkey:
+`blm_ident_passkey_check(enabled, passkey)` (pure) refuses `enabled` with
+123456 in `on_validate`, and a PUT answers 400 with its words ("Bluetooth
+needs a passkey of your own: 123456 is the factory passkey, choose another
+6-digit number"). The web page offers a random one (100000 to 999999).
+The settings shape did not change (no new version): the default passkey
+is still 123456, which a unit with Bluetooth off holds and never uses.
+
+- The rule is not applied at the boot pass of the settings (`s_configured`,
+  the way `wifi_manager` treats its factory AP password): the stored object
+  is validated at boot, and a refusal there would put the whole object back
+  to its defaults. **A unit that ran Bluetooth with 123456 before the update
+  therefore keeps running with it**, logs one W line at every boot
+  ("Bluetooth runs with the factory passkey: choose your own..."), says
+  `passkey_factory: true` on `GET /api/ble`, the page shows the note, and
+  its next save of the Bluetooth settings needs a passkey of its owner's.
+  Its requests on the HTTP API channel do not count as the owner's while
+  the passkey is the factory one.
+- `ble_manager_passkey_is_factory()` (public) is what `ble_http` asks.
+
+**A new passkey ends the stored pairings.** A pairing proves that its
+phone knew the passkey of that day, and a bond outlives it: without this
+rule a phone that was paired while the passkey was 123456 stayed a paired
+phone after the owner had chosen a passkey, and its requests on the HTTP
+API channel would have counted as the owner's. The unit keeps a tag of the
+passkey its bonds belong to (one u32 in NVS, namespace `blm_bonds`, key
+`key_tag`; `blm_bond_key_tag()`, one tag per passkey) and compares it at
+the stack bring-up (`blm_bonds_boot()`). When the passkey of a boot is
+another one, the backend forgets every bond once its store is loaded, in
+`on_sync` before the first advertisement: the keys of both sides, the
+stored subscriptions and the address records of every peer, not the
+unit's own identity key. One W line says how many went. Then the new tag
+is written; a power cut in between finds the old tag again and nothing
+left to forget.
+
+- Every phone pairs again with the new passkey. A phone that still holds
+  its old bond has to forget the device first: its key no longer fits, as
+  after a factory reset of the unit (`BLE_API.md` 2, "Bond loss
+  recovery"). Its failed reconnects are no pairings with the passkey in
+  play, so the pairing guard does not count them.
+- **A unit that holds no tag yet keeps its bonds** (`blm_bonds_stale()`:
+  the first start with this firmware writes the tag of the passkey it
+  finds). So the update unpairs nobody. The price: on a unit whose owner
+  had changed the passkey before the update, a bond made earlier under
+  123456 is not known as one and stays. The strict rule (forget once at
+  the update whenever the passkey is not the factory one) is one line, and
+  would make every owner pair again once.
+- A tag that cannot be read keeps the bonds and writes nothing; a tag that
+  cannot be written is tried again at the next start (the bonds of that
+  boot are then forgotten once more). Both say so in a W line.
+- NimBLE backend only; the Bluedroid backend, which is not built, does not
+  call it.
+
+**The pairing guard.** The passkey is a fixed number, and with passkey
+entry of LE Secure Connections the two sides commit to it one bit per
+round. A stranger who guesses a bit wrong ends the pairing with a failure
+and knows that bit from then on: a 6-digit passkey (20 bits) is found with
+20 failed pairings at most, 10 on average. A failed pairing is therefore
+worth far more than a wrong password, and the wait behind it is steep:
+
+| Failed pairings in a row | 1, 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 and more |
+|---|---|---|---|---|---|---|---|---|
+| Wait before the next pairing is heard | none | 60 s | 4 min | 16 min | 64 min | 4.3 h | 17.1 h | 24 h |
+
+(`BLM_PG_FREE` 2, `BLM_PG_BASE_S` 60, `BLM_PG_FACTOR` 4, `BLM_PG_CAP_S`
+86400.) Ten failures take more than 46 hours and twenty more than 11 days;
+before, nothing but the seconds a pairing takes stood between two tries.
+
+- **What a failure is**: a pairing in which the passkey was put into play
+  (`BLE_GAP_EVENT_PASSKEY_ACTION`, the inject) that did not end in a secured
+  link, whatever ended it: a wrong passkey, a peer that gave up, the 30 s
+  timeout, the link dropped. A phone that reconnects with its bond does not
+  pair, so it is never counted and **never kept out**.
+- **While the unit waits**: it sends no security request at the connect, a
+  pairing that reaches the passkey step is turned away (the link is ended
+  with `BLE_ERR_AUTH_FAIL` right there: NimBLE ignores the return value of
+  the passkey event, so a refusal without the disconnect would run into the
+  30 s timeout with the passkey never in play), and a peer that asks to
+  pair again over a bond it holds is ignored
+  (`BLE_GAP_REPEAT_PAIRING_IGNORE`: the stored bond is kept).
+- **What ends the row**: a pairing that succeeds, a new passkey, the
+  owner's `POST /api/ble/pairing/reset` ("Allow pairing now" on the page),
+  7 days without a failure (`BLM_PG_FORGET_S`), or the unit losing its
+  supply.
+- **The count outlives a restart and a sleep**: the record (`magic`,
+  `fails`, a tag of the passkey it belongs to, a check word) is in RTC
+  memory (`RTC_NOINIT_ATTR`), random after a power-on and then taken as
+  empty. A restart never shortens a wait: the wait the kept count stands
+  for starts again in full with every boot. The tag is a fold of the
+  passkey, not the passkey.
+- `GET /api/ble` carries `passkey_factory`, `pair_failed` and
+  `pair_wait_s`; the log has a W line for a failure, for a kept count at
+  boot and, paced (the 1st to 5th, then every power of two), for a pairing
+  turned away. No line carries the passkey.
+
+Files: `ble_manager_pairguard.c` (pure: the rule, the wait, the record,
+the tag of a passkey; `host_test/main/test_pairguard.c`, 8 tests),
+`ble_manager_pairing.c` (the record in RTC memory, a spinlock, the log
+lines), `ble_manager_bonds.c` (the tag in NVS through `flash_jobs_run()`,
+its log lines), the hooks in `ble_manager_gatt_nimble.c` (the bonds at the
+host's sync, connect, disconnect, encryption change, the passkey event,
+repeat pairing) and `ble_manager_gatt.c` (the Bluedroid backend, which is
+not built: the guard's two calls only), the route in
+`ble_manager_http.c`.
+
+**What this does not do.**
+
+- A fixed passkey stays the weak part: the guard slows the search, it does
+  not end it. The stronger answer is a pairing window the owner opens (a
+  button, or the page) for a minute: `pairing_at_boot` and
+  `ble_manager_pairing_enable/disable()` exist, and nothing calls them at
+  run time yet. Open, with the lab's question on passkey entry.
+- The wait counts the running time of one boot. A unit that sleeps most of
+  the day may not reach the end of a long wait by itself: the owner lifts
+  it on the page, or unplugs the unit once.
+- Eight failed pairings by a stranger in radio range keep a NEW phone from
+  pairing for a day (the owner's paired phones go on working, and the
+  owner can lift the wait). That is the price of the steep wait.
+- `BLE_GAP_EVENT_REPEAT_PAIRING` outside a wait still deletes the stored
+  bond of an address before the new pairing has succeeded (the handler as
+  it was, "the phone re-pairs, the device drops its stale entry"): a
+  stranger who uses a bonded phone's address can make the unit drop that
+  bond, and the owner's phone then has to pair again. Read from the code,
+  not reproduced; not changed here.
+
+### What goes to the security log (2026-12-04)
+
+`ble_paired` for a pairing that succeeded, `ble_pair_failed` for one that
+did not (detail `did not succeed`, `ended with the link` when the link went
+away during it, `turned away` when the pairing guard refused the try), and
+`ble_passkey` when the settings bring a passkey that is a new one (detail:
+`N pairing(s) forgotten`). No address is in these records: a phone's
+address is random and changes. Not run on a unit yet: they need a phone on
+the air.
+
 ## The advertised address and the pairing request (settings v6, 2026-11-02)
 
 Three field reports of 2026-11-02 (a Home Assistant user whose presence

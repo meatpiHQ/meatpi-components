@@ -1847,7 +1847,7 @@ const HELP={
   sta_max_retry:"-1 = keep retrying forever.",
   ap_channel:"Only used while no station is connected: in Access point + Station the AP follows the station's channel.",
   wifi_ram_profile:"Lean frees ~14 KB of internal RAM at no measured throughput cost: recommended when WiFi and Bluetooth run together.",
-  passkey:"The 6-digit code a phone must enter when pairing. Not shown once stored: leave it blank to keep it, type a new one to replace it.",
+  passkey:"The 6-digit code a phone must enter when pairing. Not shown once stored: leave it blank to keep it, type a new one to replace it. A new code unpairs every phone: each one pairs again with it. 123456, the factory code, is not accepted while Bluetooth is on.",
   sleep_mv:"The device sleeps once the battery stays below this voltage for the sleep delay.",
   wake_mv:"The device wakes once the battery has stayed above this voltage for the wake-up delay. Keep it above the sleep voltage; a wider gap stops a battery that only rests high from waking it. Quick Setup measures both on your car.",
   wake_delay_ms:"How long the battery must stay above the wake-up voltage before the device wakes: 0.1 to 5 s. Longer ignores short spikes such as a door light or a remote unlock; shorter wakes faster.",
@@ -2107,8 +2107,12 @@ async function settingsForm(component,keys,opts={}){
     const v=vis?vis(values):null;
     const show=k=>(!v||v.includes(k));
     let anyAdv=false;
+    /* a row a card spliced in between the fields is judged here like a field (the logger card names its
+       filter rows in opts.visible), unless its card shows and hides it by itself and says so with
+       data-own (the Bluetooth card's notes): judged here, such a note vanished when Show advanced was
+       toggled, or showed without a reason while every key is visible (2026-12-04, probe_blekey.mjs) */
     rows.forEach(r=>{const k=r.dataset.key;
-      if(k==="__advtoggle")return;
+      if(k==="__advtoggle"||r.dataset.own)return;
       const isAdv=adv.has(k);
       if(isAdv&&show(k))anyAdv=true;
       r.style.display=(show(k)&&(!isAdv||advOn))?"":"none";});
@@ -3256,7 +3260,7 @@ PAGES.settings=async(view,sub)=>{
         visible:st=>!st.enabled?["enabled"]:(st.ble_ram_profile==="custom"?null:keys.filter(k=>!BLE_KNOBS.includes(k))),
         onDirty:()=>leanSync()});
       const leanNote=note("","Lean runs legacy advertising on the 1M PHY, one phone at a time. Choose Full for 2M, coded PHY or extended advertising.");
-      leanNote.dataset.key="ble_lean_note";
+      leanNote.dataset.key="ble_lean_note";leanNote.dataset.own="1";
       const rowOf=k=>rows.find(r=>r.dataset&&r.dataset.key===k);
       const advRow=rowOf("advertising");
       if(advRow)rows.splice(rows.indexOf(advRow)+1,0,leanNote);
@@ -3266,13 +3270,40 @@ PAGES.settings=async(view,sub)=>{
       const bmv=await api("/api/settings/bridge_manager").catch(()=>null);
       const bleBridged=()=>!!(bmv&&(bmv.bridges||[]).some(b=>b.enabled&&(b.a==="ble"||b.b==="ble")));
       const bridgeNote=note("warn",["No connection carries the Bluetooth data pipe, so an OBD app that pairs gets no answer. Add one on the ",h("a",{href:"#/settings/connections"},"Connections page")," (OBD chip to Bluetooth (BLE))."]);
-      bridgeNote.dataset.key="ble_bridge_note";
+      bridgeNote.dataset.key="ble_bridge_note";bridgeNote.dataset.own="1";
       const enRow=rowOf("enabled");
       if(enRow)rows.splice(rows.indexOf(enRow)+1,0,bridgeNote);
+      /* the passkey rule and the pairing guard (2026-12-04, the EU cybersecurity list's item A7; GET /api/ble).
+         The settings serve the passkey as null, so the device says whether the stored one is the factory one. A
+         save with Bluetooth on and that passkey is refused by the device: the note says so before the Submit and
+         offers a random one (100000 to 999999, so no leading zero is lost on the way to the phone) */
+      let bst=await tryGet("/api/ble");
+      const keyRow=rowOf("passkey");
+      const newKey=()=>{const a=new Uint32Array(1);let n;
+        do{crypto.getRandomValues(a);n=100000+a[0]%900000;}while(a[0]>=4294800000||n===123456);return n;};
+      const keyNote=note("warn",["Bluetooth needs a passkey of your own. 123456 is the factory passkey, and WiCAN does not accept it: type another 6-digit number, or take a random one. The phone asks for it when it pairs.",
+        h("div",{class:"rowflex",style:"justify-content:flex-end;margin-top:6px"},
+          h("button",{class:"btn sm",type:"button","data-act":"ble-suggest",onclick:()=>{bv.passkey=newKey();rows.load();store.stage("ble_manager",bv);leanSync();}},"Suggest a passkey"))]);
+      keyNote.dataset.key="ble_key_note";keyNote.dataset.own="1";
+      /* failed pairings in a row cost a growing wait (ble_manager/README.md "The pairing guard"); a phone that is
+         paired already is not kept out, and the owner lifts the wait here */
+      const guardNote=note("warn","");
+      guardNote.dataset.key="ble_guard_note";guardNote.dataset.own="1";
+      if(keyRow)rows.splice(rows.indexOf(keyRow)+1,0,keyNote,guardNote);
+      const waitTxt=s=>s<90?s+" s":s<5400?Math.round(s/60)+" min":Math.round(s/3600)+" h";
+      const paintGuard=()=>{const n=(bst&&bst.pair_failed)||0,wt=(bst&&bst.pair_wait_s)||0;
+        guardNote.replaceChildren(ic("alert"),h("span",{},n+" pairing attempts in a row have failed: a wrong passkey, or a pairing that was not finished. "+(wt>0?"WiCAN listens to a new pairing again in "+waitTxt(wt)+". ":"")+"A phone that is already paired connects as before.",
+          wt>0?h("div",{class:"rowflex",style:"justify-content:flex-end;margin-top:6px"},
+            h("button",{class:"btn sm",type:"button","data-act":"ble-pair-reset",onclick:async()=>{
+              try{await api("/api/ble/pairing/reset",{method:"POST"});toast("A new phone can pair now");}catch(e){toast("Not lifted: "+e.message,"err");}
+              bst=await tryGet("/api/ble");paintGuard();leanSync();}},"Allow pairing now")):null));};
+      paintGuard();
       leanSync=()=>{const lean=String(bv.ble_ram_profile||"lean")==="lean";
         if(lean&&(bv.advertising!=="legacy"||bv.phy!=="1m")){bv.advertising="legacy";bv.phy="1m";rows.load();store.stage("ble_manager",bv);}
         for(const k of["advertising","phy"]){const r=rowOf(k);const s=r&&r.querySelector("select");if(s)s.disabled=lean;}
         leanNote.style.display=(lean&&bv.enabled)?"":"none";
+        keyNote.style.display=(bv.enabled&&(Number(bv.passkey)===123456||(bv.passkey==null&&bst&&bst.passkey_factory)))?"":"none";
+        guardNote.style.display=(bv.enabled&&bst&&(bst.pair_failed||0)>=3)?"":"none";
         bridgeNote.style.display=(bv.enabled&&bmv&&!bleBridged())?"":"none";};
       leanSync();
       return rows;};

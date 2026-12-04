@@ -71,6 +71,19 @@ static esp_err_t status_handler(httpd_req_t *req)
     cJSON_AddBoolToObject(o, "connected", ble_manager_is_connected());
     cJSON_AddBoolToObject(o, "secured", ble_manager_is_secured());
     cJSON_AddBoolToObject(o, "pairing_enabled", ble_manager_pairing_is_enabled());
+
+    /* item A7 (2026-12-04): the stored passkey is the factory one (the
+       settings serve the passkey as null, so the page cannot tell), and
+       the pairing guard: failed pairings in a row and the wait that is on */
+    {
+        uint16_t fails = 0;
+        uint32_t left = 0;
+
+        blm_pair_status(&fails, &left);
+        cJSON_AddBoolToObject(o, "passkey_factory", ble_manager_passkey_is_factory());
+        cJSON_AddNumberToObject(o, "pair_failed", fails);
+        cJSON_AddNumberToObject(o, "pair_wait_s", left);
+    }
     cJSON_AddNumberToObject(o, "max_payload", blm_gatt_max_data());
 
     /* v6 (2026-11-02): the address the device advertises with and its kind.
@@ -311,11 +324,27 @@ static esp_err_t blast_handler(httpd_req_t *req)
     return httpd_resp_sendstr(req, "{\"started\":true}");
 }
 
+/* POST /api/ble/pairing/reset: the owner lifts the wait of the pairing
+   guard and ends the row of failed pairings (the page's button). */
+static esp_err_t pair_reset_handler(httpd_req_t *req)
+{
+    char body[48];
+    uint16_t fails = 0;
+
+    blm_pair_status(&fails, NULL);
+    blm_pair_reset();
+    snprintf(body, sizeof(body), "{\"ok\":true,\"forgotten\":%u}", (unsigned)fails);
+    httpd_resp_set_type(req, "application/json");
+    return httpd_resp_sendstr(req, body);
+}
+
 esp_err_t ble_manager_register_http(void)
 {
     static const httpd_uri_t URIS[] =
     {
         { .uri = "/api/ble", .method = HTTP_GET, .handler = status_handler },
+        { .uri = "/api/ble/pairing/reset", .method = HTTP_POST,
+          .handler = pair_reset_handler },
         { .uri = "/api/ble/blast", .method = HTTP_POST, .handler = blast_handler },
     };
 

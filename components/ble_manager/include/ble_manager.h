@@ -114,6 +114,13 @@ void ble_manager_pairing_enable(void);
 void ble_manager_pairing_disable(void);
 bool ble_manager_pairing_is_enabled(void);
 
+/** The passkey of this boot is the factory one (123456), or the settings
+ *  were not applied. Bluetooth cannot be switched on with it since
+ *  2026-12-04; a device set up before that keeps running with it, and a
+ *  link paired with it is not the owner's for certain: ble_http does not
+ *  let its requests count as a login. */
+bool ble_manager_passkey_is_factory(void);
+
 /* ---- command line characteristics (future cmdline_manager registers) -------- */
 
 /** Handler for complete CLI lines written to CLI IN (secured links only).

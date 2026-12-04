@@ -424,6 +424,11 @@ static void gap_event_handler(esp_gap_ble_cb_event_t event,
         case ESP_GAP_BLE_AUTH_CMPL_EVT:
             s_secured = param->ble_security.auth_cmpl.success;
             ESP_LOGI(TAG, "pairing %s", s_secured ? "success" : "failed");
+            /* the pairing guard (item A7): this backend has no moment at
+               which the passkey goes into play, so every completed
+               authentication is one */
+            blm_pair_on_started();
+            blm_pair_on_result(s_secured);
             break;
 
         case ESP_GAP_BLE_SET_LOCAL_PRIVACY_COMPLETE_EVT:

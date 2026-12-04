@@ -1295,6 +1295,67 @@ the page, an untouched save sends back what was served and the mock keeps
 its own, a typed value replaces it, a passkey typed and blanked again is
 `null` and never 0, Remove leaves the key out of the PUT.
 
+## The Bluetooth passkey note and the pairing note (2026-12-04)
+
+Item A7 of the EU cybersecurity list: the device refuses Bluetooth on with
+the factory passkey 123456, and failed pairings cost a growing wait
+(`ble_manager/README.md`, "A passkey of the owner's and the pairing
+guard"). The Bluetooth card (`bleForm()`) says both where the person is,
+with two notes spliced in right under the passkey field:
+
+- **The passkey note** (`data-key="ble_key_note"`, a warning): shown while
+  Bluetooth is on in the form and the passkey would be 123456. The
+  settings serve the passkey as `null`, so the page cannot see the stored
+  one: it asks `GET /api/ble` (`passkey_factory`) and shows the note when
+  the field is untouched and the device says so, or when 123456 is typed.
+  The button "Suggest a passkey" (right-aligned) puts a random number into
+  the field and stages it: `crypto.getRandomValues`, 100000 to 999999 (no
+  leading zero that could get lost on the way to the phone), never 123456,
+  without the bias of a plain modulo. Nothing is applied by the button:
+  the person reads the number, and Submit stores it. The field's help text
+  says that the factory code is not accepted while Bluetooth is on, and
+  that a new code unpairs every phone.
+- A Submit that still carries 123456 is refused by the device, and its
+  words reach the person through the usual toast ("Apply failed:
+  Bluetooth: Bluetooth needs a passkey of your own: ..."). The change
+  stays staged.
+- **The pairing note** (`data-key="ble_guard_note"`, a warning): shown from
+  the third failed pairing in a row (`pair_failed` of `GET /api/ble`; the
+  first two cost nothing and a person who mistypes once is not told off).
+  It says how many failed, how long WiCAN waits before it listens to a new
+  pairing again (`pair_wait_s` as seconds, minutes or hours), and that a
+  phone that is already paired connects as before. While a wait runs, the
+  button "Allow pairing now" (right-aligned) posts
+  `/api/ble/pairing/reset` and repaints; it stages nothing.
+
+**A fault found on the way, fixed in `settingsForm`.** The form's own
+`sync()` judged every row of the card by the schema's keys and the
+`visible` list. The notes a card splices in between the fields are no key
+of the schema, so a click on Show advanced (which calls `sync()` and not
+the card's `onDirty`) hid the Lean note and the data-pipe note of the
+Bluetooth card until the next change of a field, and under the memory
+profile Custom (every key visible) it showed them without a reason.
+A card that shows and hides such a row by itself now says so on the row
+(`row.dataset.own = "1"`, the Bluetooth card's four notes), and `sync()`
+leaves that row alone. A spliced row without the mark is judged like a
+field, as before: the logger card names its filter rows in `visible` and
+relies on it. Red before the change in `probe_blekey.mjs` (6 checks),
+green after. The first form of the fix (leave every row alone that is no
+key of the schema) broke exactly that logger card, and
+`probe_logger.mjs` said so with 4 red checks: a change in `settingsForm`
+is checked against every probe, not against the card it was made for.
+
+Test: `tools/webui_preview/probe_blekey.mjs` (`BLE KEY PROBE PASS`, 50
+checks over the mock, which refuses a save the way the device does and
+takes `window.__mockBle = { pair_failed, pair_wait_s }` for the guard): a
+new device (no note while off, the note with the button when switched on,
+the device's refusal on the page, the suggestion 41 times in range and
+staged, 123456 typed, a passkey of the owner's stored), a device with its
+own passkey (no note, Show advanced under every memory profile), a device
+from before the rule (the note at load, a save of another field refused),
+the pairing note (none at two failures, the words and the three units of
+the wait, the reset, the wait that is over, Bluetooth off).
+
 ## The new-car bar (2026-10-26)
 
 Ali set a device up on the simulator (two standard PIDs chosen), took it to

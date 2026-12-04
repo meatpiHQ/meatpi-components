@@ -113,6 +113,20 @@ esp_err_t ble_manager_start(void)
     }
 
     s_pairing_allowed = cfg->pairing_at_boot;
+    /* the pairing guard: the failed pairings kept from before the restart,
+       against the passkey of this boot */
+    blm_pair_boot(cfg->passkey);
+    /* ... and the stored pairings: of this passkey, or to be forgotten */
+    blm_bonds_boot(cfg->passkey);
+
+    if (cfg->passkey == BLM_FACTORY_PASSKEY)
+    {
+        /* a device that was set up before the passkey rule (item A7): it
+           keeps running; the page asks for a passkey of the owner's own */
+        ESP_LOGW(TAG, "Bluetooth runs with the factory passkey: choose your "
+                 "own on the Bluetooth settings (the API over Bluetooth "
+                 "does not count as a login until then)");
+    }
 
     /* the on-air identity: "WiC_<device id>" (legacy ble_uid) */
     static char name[BLM_NAME_MAX]; /* GATT layer keeps a pointer */
@@ -261,6 +275,12 @@ bool ble_manager_pairing_is_enabled(void)
 bool blm_core_pairing_allowed(void)
 {
     return s_pairing_allowed;
+}
+
+bool ble_manager_passkey_is_factory(void)
+{
+    return !blm_settings_is_configured() ||
+           blm_core_config()->passkey == BLM_FACTORY_PASSKEY;
 }
 
 /* ---- CLI ------------------------------------------------------------------------------ */

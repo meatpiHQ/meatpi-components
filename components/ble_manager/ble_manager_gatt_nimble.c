@@ -148,6 +148,12 @@ static void secreq_fire(void *arg)
         return;
     }
 
+    if (blm_pair_waiting(NULL))
+    {
+        /* failed pairings in a row: no phone is asked to pair meanwhile */
+        return;
+    }
+
     int rc = ble_gap_security_initiate(s_conn_handle);
 
     if (rc == 0)
@@ -302,7 +308,7 @@ static int gap_event(struct ble_gap_event *event, void *arg)
                simulator's bench central) is secured first and gets no
                request at all (see BLM_SECREQ_DELAY_US). */
             if (!s_secured && blm_core_config()->security_request &&
-                blm_core_pairing_allowed())
+                blm_core_pairing_allowed() && !blm_pair_waiting(NULL))
             {
                 secreq_arm();
             }
@@ -325,6 +331,7 @@ static int gap_event(struct ble_gap_event *event, void *arg)
 
         case BLE_GAP_EVENT_DISCONNECT:
             secreq_disarm();
+            blm_pair_on_link_down(); /* a pairing left open is a failed one */
             s_connected = false;
             s_secured = false;
             s_conn_handle = BLE_HS_CONN_HANDLE_NONE;
@@ -430,6 +437,10 @@ static int gap_event(struct ble_gap_event *event, void *arg)
                 ESP_LOGW(TAG, "pairing failed (status 0x%03x)", event->enc_change.status);
             }
 
+            /* the guard counts it only when the passkey was in play: a
+               bonded phone that encrypts with its key started no pairing */
+            blm_pair_on_result(s_secured);
+
             if (s_secured)
             {
                 blm_channel_on_link(BLE_MANAGER_CH_SECURED);
@@ -445,8 +456,22 @@ static int gap_event(struct ble_gap_event *event, void *arg)
                 return BLE_HS_EREJECT;
             }
 
+            if (blm_pair_waiting(NULL))
+            {
+                /* failed pairings in a row (the pairing guard): the passkey
+                   does not go into play, so this attempt tells nothing
+                   about it. The link is ended rather than left to the
+                   30 s of the pairing's own timeout: the device serves
+                   one central, and the owner's paired phone is waiting
+                   for the advertising to come back. */
+                blm_pair_on_refused();
+                ble_gap_terminate(event->passkey.conn_handle, BLE_ERR_AUTH_FAIL);
+                return BLE_HS_EREJECT;
+            }
+
             if (event->passkey.params.action == BLE_SM_IOACT_DISP)
             {
+                blm_pair_on_started();
                 /* the static passkey is "displayed" (never logged) */
                 struct ble_sm_io io =
                 {
@@ -471,6 +496,14 @@ static int gap_event(struct ble_gap_event *event, void *arg)
                the stale-bond disconnect gotcha from the Pi bench) */
             struct ble_gap_conn_desc desc;
 
+            if (blm_pair_waiting(NULL))
+            {
+                /* the pairing guard: no new pairing is heard, so the bond
+                   this address holds stays where it is */
+                blm_pair_on_refused();
+                return BLE_GAP_REPEAT_PAIRING_IGNORE;
+            }
+
             if (ble_gap_conn_find(event->repeat_pairing.conn_handle,
                                   &desc) == 0)
             {
@@ -489,12 +522,62 @@ static int gap_event(struct ble_gap_event *event, void *arg)
 
 /* ---- host sync: address, PHY preference, advertising sets ------------------------------- */
 
+/** Every stored pairing goes: the keys of both sides, the subscriptions and
+ *  the address records of every peer (a new passkey, ble_manager_bonds.c).
+ *  The device's own identity key stays, which ble_store_clear() would take
+ *  too. @p gone = the peers that had a bond; false = the store refused. */
+static bool forget_all_bonds(int *gone)
+{
+    static const uint8_t TYPES[] =
+    {
+        BLE_STORE_OBJ_TYPE_OUR_SEC, BLE_STORE_OBJ_TYPE_PEER_SEC,
+        BLE_STORE_OBJ_TYPE_CCCD, BLE_STORE_OBJ_TYPE_CSFC,
+        BLE_STORE_OBJ_TYPE_PEER_ADDR,
+    };
+    bool clean = true;
+
+    *gone = 0;
+    (void)ble_store_util_count(BLE_STORE_OBJ_TYPE_OUR_SEC, gone);
+
+    for (size_t i = 0; i < sizeof(TYPES) / sizeof(TYPES[0]); i++)
+    {
+        union ble_store_key key;
+        int rc;
+
+        /* a zeroed key names the first entry of the type, whoever's it is */
+        memset(&key, 0, sizeof(key));
+
+        do
+        {
+            rc = ble_store_delete(TYPES[i], &key);
+        }
+        while (rc == 0);
+
+        if (rc != BLE_HS_ENOENT)
+        {
+            clean = false;
+        }
+    }
+
+    return clean;
+}
+
 static void on_sync(void)
 {
     const blm_config_t *cfg = blm_core_config();
 
     /* attribute handles are assigned by now (ble_gatts_start ran) */
     blm_svc_publish_handles();
+
+    /* a new passkey ends the pairings made under the old one, before the
+       first advertisement of this boot (the store is loaded by now) */
+    if (blm_bonds_due())
+    {
+        int gone = 0;
+        bool clean = blm_bonds_to_forget() ? forget_all_bonds(&gone) : true;
+
+        blm_bonds_settle(gone, clean);
+    }
 
     /* the `address` setting (v6, 2026-11-02): public = the fixed hardware
        address, what 4.x advertised (Bluedroid kept BLE_ADDR_TYPE_PUBLIC;

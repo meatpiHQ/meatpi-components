@@ -851,6 +851,18 @@ static void test_small_mtu_notify_frames(void)
     TEST_ASSERT_EQUAL(10, count_type(BLEH_T_RSP_BODY));
 }
 
+/* a request counts as the owner's only on a paired link whose passkey is
+   not the factory one (2026-12-04, item A7) */
+static void test_link_is_the_owners(void)
+{
+    TEST_ASSERT_TRUE(bleh_link_is_owners(true, false));
+    /* paired with 123456: anybody in radio range can be that phone */
+    TEST_ASSERT_FALSE(bleh_link_is_owners(true, true));
+    /* connected, not paired (the channel carries nothing then anyway) */
+    TEST_ASSERT_FALSE(bleh_link_is_owners(false, false));
+    TEST_ASSERT_FALSE(bleh_link_is_owners(false, true));
+}
+
 void app_main(void)
 {
     UNITY_BEGIN();
@@ -879,5 +891,6 @@ void app_main(void)
     RUN_TEST(test_credit_timeout_truncates);
     RUN_TEST(test_abort_and_busy_while_responding);
     RUN_TEST(test_small_mtu_notify_frames);
+    RUN_TEST(test_link_is_the_owners);
     UNITY_END();
 }

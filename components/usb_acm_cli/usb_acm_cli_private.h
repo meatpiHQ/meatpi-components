@@ -56,3 +56,6 @@ void usb_acm_cli_gps_cache_set(const usb_acm_gps_t *fix);
 
 /** Hand a fresh fix to the sink main wired (the autopid publisher), if any. */
 void usb_acm_cli_gps_publish(const usb_acm_gps_t *fix);
+
+/** The order of the GPS sources (the `gps_sources` setting, applied). */
+void usb_acm_cli_gps_set_order(const usb_acm_gps_src_t *order, int n);

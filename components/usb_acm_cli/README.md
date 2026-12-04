@@ -6,13 +6,16 @@ management console. Overrides the WEAK `usbh_cdc_acm_run/stop` hooks and runs
 one PSRAM-stacked RX task (its 2 KB StreamBuffer storage is PSRAM too since
 2026-09-22; the control block stays internal) for whatever device binds.
 
-Two switches, settings version 2 (2026-10-11, issue #978):
+Two switches and the order of the GPS sources, settings version 2
+(2026-10-11, issue #978; `gps_sources` 2026-12-02, a new key with its
+default: the version stays):
 
 | Key | Default | What it does |
 |---|---|---|
 | `gps` | `true` | **Listen.** A device streaming NMEA 0183 (a u-blox receiver) is read from the moment it is plugged in; its fix feeds `GET /api/gps`, the autopid `gps_*` parameters and so Home Assistant, the destinations, the dashboard and the logger. Off: a receiver on the connector is ignored. |
 | `console` | `false` | **Talk.** The ESPNetLink's own console over the cable: `POST /api/usb/acm/cmd`, the `acm` CLI, the bridge_manager endpoint `acm` (raw passthrough) and a `gps -p -j` poll every 5 s. Off: nothing is ever sent to the device, and the command route answers 409. Version 1 called this switch `enabled`; `on_migrate` carries the stored value over (`usb_acm_cli_migrate.c`, pure, host-tested). |
 | `cli` | `true` | Register the `acm` console command (standard section 6b). |
+| `gps_sources` | `"usb,link,car"` | **Which GPS, in order** (2026-12-02). `GET /api/gps` and the `gps_*` values take the first source of this list that has a live fix: `usb` (this component's cache: a receiver, or the dongle's console poll), `link` (the ESPNetLink over the network, `espnetlink_link`), `car` (the car's own, `car_gps`: a vehicle profile's `GPS_LAT` / `GPS_LON`). A source left out is never served. `"car,usb,link"` prefers the car; `"usb,link"` never uses it; `""` = no GPS at all. A list with another word, a word twice or an empty item is refused when saved (400 `gps_sources: unknown source "gnss" (usb, link, car)`). The web UI: the GPS card of the USB settings, a row a source with a checkbox and up / down. |
 
 The reader runs while either switch is on. Why two keys and not one named
 `enabled`: the web UI's generic settings form shows only a component's
@@ -45,11 +48,15 @@ spoken NMEA). Two surfaces read the cache (never any ACM I/O):
 
 - `GET /api/gps`.
 - `usb_acm_cli_gps_get()`: for C consumers (the Home Assistant push's `gps`
-  block). When the cache has no live fix it consults the **fallback
-  provider** (`usb_acm_cli_set_gps_fallback()`, main wires
-  `espnetlink_link_gps_get`): the WiFi-modem topology (dongle USB data cut,
-  reached over its AP) has no console at all, so `/api/gps` keeps working
-  from the HTTP poll. The parser also accepts the dongle's HTTP `/api/gps`
+  block). Since 2026-12-02 it walks the `gps_sources` order and serves the
+  first live fix: this cache for `usb`, and the getters main registers
+  with `usb_acm_cli_set_gps_source()` for `link` (`espnetlink_link_gps_get`:
+  the WiFi-modem topology, dongle USB data cut and reached over its AP, has
+  no console at all) and `car` (`car_gps`). `usb_acm_cli_gps_get_src()`
+  also says which one; `GET /api/gps` carries it as `"source"` (`usb`,
+  `link`, `car`) with a valid fix. `usb_acm_cli_set_gps_fallback()` is
+  kept: it registers the `link` getter. The order's parse is pure
+  (`usb_acm_gps_order.c`, host-tested). The parser also accepts the dongle's HTTP `/api/gps`
   spelling (`latitude`/`longitude`) next to the console's `lat`/`lon`.
 
 Each refresh also fires `usb_acm_cli_set_gps_sink()`: **main** wires it to
@@ -93,7 +100,8 @@ resets the chip (2026-08-24).
 (the fix cache and the dongle poll task), `usb_acm_cli_settings.c` (the field
 table, on_apply), `usb_acm_cli_migrate.c` (the pure v1 -> v2 migration),
 `usb_acm_cli_http.c`, `usb_acm_cli_cli.c`, `usb_acm_gps.c` (the dongle's JSON
-parser), `usb_acm_nmea.c` (the NMEA reader).
+parser), `usb_acm_nmea.c` (the NMEA reader), `usb_acm_gps_order.c` (the
+pure `gps_sources` parse).
 
 ## Memory footprint (estimated)
 
@@ -104,7 +112,7 @@ writes: none (settings are the manager's).
 
 ## Testing
 
-Host suite (`host_test/`, 14 tests): the pure `usb_acm_gps_parse`, the
+Host suite (`host_test/`, 15 tests): the pure `usb_acm_gps_parse`, the
 `gps -p -j` → fix mapping incl. the `"lat"` vs `"cached_lat"` quote
 disambiguation and the "valid:false → not a fix, cached position not
 adopted" rule; the NMEA reader (2026-10-07): GGA then RMC = a fix with
@@ -114,7 +122,11 @@ a GGA without a fix), a flipped byte rejected by the checksum, bytes fed
 seven at a time across sentence boundaries, an over-long line dropped
 whole; and the migration (2026-10-11): a stored `enabled` true and false
 carried into `console`, a document without the key, a v2 document left
-alone, bad input refused. The suite needs cJSON (`main/idf_component.yml`;
+alone, bad input refused; and the `gps_sources` parse (2026-12-02): the
+default, the car first with spaces around the words, a source left out,
+one alone, an empty list, and the refusals with their sentence (an unknown
+word, a word twice, an empty item, a trailing comma, capitals, a space for
+a comma). The suite needs cJSON (`main/idf_component.yml`;
 the bench Pi is offline from the registry: copy another suite's
 `managed_components` + `dependencies.lock` next to `host_test/`).
 

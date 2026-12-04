@@ -33,6 +33,8 @@
  * over USB, default off; v1's `enabled`). A receiver is read whether the
  * console is on or off.
  */
+#include "esp_log.h"
+
 #include "settings_manager.h"
 
 #include "usb_acm_cli_migrate.h"
@@ -43,6 +45,10 @@ static const settings_field_t FIELDS[] =
     SETTINGS_BOOL("gps", true),      /* read a USB GPS receiver (NMEA)         */
     SETTINGS_BOOL("console", false), /* the ESPNetLink's console over the cable */
     SETTINGS_BOOL("cli", true),
+    /* the order of the GPS sources GET /api/gps serves (2026-12-02): a new
+       key with its default, today's order; the version stays (an older
+       build ignores it) */
+    SETTINGS_STR("gps_sources", 24, USB_ACM_GPS_SOURCES_DEFAULT),
 };
 
 /* boot-applied settings */
@@ -75,6 +81,26 @@ static esp_err_t on_apply(const cJSON *settings)
     s_console = cJSON_IsTrue(
         cJSON_GetObjectItemCaseSensitive(settings, "console"));
 
+    /* gps_sources: a list this firmware cannot read keeps the default, so
+       a typo never leaves the device without its GPS */
+    const cJSON *srcs = cJSON_GetObjectItemCaseSensitive(settings,
+                                                         "gps_sources");
+    usb_acm_gps_src_t order[USB_ACM_GPS_SRC_COUNT];
+    int n = 0;
+    char err[80];
+
+    if (!usb_acm_gps_order_parse(cJSON_IsString(srcs) ? srcs->valuestring
+                                                      : USB_ACM_GPS_SOURCES_DEFAULT,
+                                 order, &n, err, sizeof(err)))
+    {
+        ESP_LOGW("usb_acm_cli", "%s: the default \"%s\" is used", err,
+                 USB_ACM_GPS_SOURCES_DEFAULT);
+        (void)usb_acm_gps_order_parse(USB_ACM_GPS_SOURCES_DEFAULT, order, &n,
+                                      NULL, 0);
+    }
+
+    usb_acm_cli_gps_set_order(order, n);
+
     if (!cJSON_IsFalse(cJSON_GetObjectItemCaseSensitive(settings, "cli")))
     {
         static bool reg;
@@ -89,6 +115,25 @@ static esp_err_t on_apply(const cJSON *settings)
     return ESP_OK;
 }
 
+/* gps_sources is a list of known words: a save with another is refused
+   (400) with the reason, before it is stored (2026-12-02) */
+static esp_err_t on_validate(const cJSON *settings, char *err, size_t err_len)
+{
+    const cJSON *srcs = cJSON_GetObjectItemCaseSensitive(settings,
+                                                         "gps_sources");
+    usb_acm_gps_src_t order[USB_ACM_GPS_SRC_COUNT];
+    int n;
+
+    if (cJSON_IsString(srcs) &&
+        !usb_acm_gps_order_parse(srcs->valuestring, order, &n, err,
+                                 (int)err_len))
+    {
+        return ESP_ERR_INVALID_ARG;
+    }
+
+    return ESP_OK;
+}
+
 esp_err_t usb_acm_cli_settings_register(void)
 {
     static const settings_descriptor_t DESC =
@@ -98,6 +143,7 @@ esp_err_t usb_acm_cli_settings_register(void)
         .fields      = FIELDS,
         .field_count = sizeof(FIELDS) / sizeof(FIELDS[0]),
         .on_apply    = on_apply,
+        .on_validate = on_validate,
         .on_migrate  = usb_acm_cli_settings_migrate,
     };
 

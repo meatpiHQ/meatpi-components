@@ -477,8 +477,8 @@ esp_err_t log_sinks_start(void)
 
     if (net_wanted || cfg->file_enabled)
     {
-        ESP_LOGI(TAG, "up (tcp=%d port=%u, udp=%d %s:%u, ws=%d, file=%d)",
-                 cfg->tcp_enabled, (unsigned)cfg->tcp_port,
+        ESP_LOGI(TAG, "up (tcp=%d port=%u lan=%d, udp=%d %s:%u, ws=%d, file=%d)",
+                 cfg->tcp_enabled, (unsigned)cfg->tcp_port, cfg->tcp_allow_lan,
                  cfg->udp_enabled, cfg->udp_host,
                  (unsigned)cfg->udp_port, cfg->ws_enabled,
                  cfg->file_enabled);
@@ -522,6 +522,7 @@ esp_err_t log_sinks_stats(log_sinks_id_t id, log_sinks_stats_t *out)
     out->out = s_cnt[id].out;
     out->dropped = s_cnt[id].dropped;
     out->buffered = ls_ring_count(&s_ring[id]);
+    out->refused = 0;
     portEXIT_CRITICAL(&s_lock);
 
     switch (id)
@@ -529,6 +530,7 @@ esp_err_t log_sinks_stats(log_sinks_id_t id, log_sinks_stats_t *out)
     case LOG_SINKS_TCP:
         out->enabled = cfg->tcp_enabled;
         out->detail = ls_tcp_clients();
+        out->refused = ls_tcp_refused_lan();
         break;
     case LOG_SINKS_UDP:
         out->enabled = cfg->udp_enabled;

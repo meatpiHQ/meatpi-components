@@ -34,6 +34,8 @@
 
 #include "log_sinks_core.h"
 
+struct cJSON;
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -63,6 +65,8 @@ typedef struct
 {
     bool     tcp_enabled;
     uint16_t tcp_port;
+    bool     tcp_allow_lan; /* the tail answers the home network and
+                               the VPN too (2026-12-04)             */
     bool     udp_enabled;
     char     udp_host[64];
     uint16_t udp_port;
@@ -76,6 +80,16 @@ typedef struct
 const log_sinks_config_t *ls_settings_config(void);
 bool ls_settings_is_configured(void);
 esp_err_t ls_settings_register(void);
+
+/**
+ * The settings document of @p from_version made the current one, in place
+ * (log_sinks_migrate.c, pure). Version 1 had no `tcp_allow_lan` and the
+ * tail server answered every network: a document whose server is switched
+ * on gets `tcp_allow_lan: true` (the unit keeps what it had), one whose
+ * server is off gets `false`, what a new unit has. A document that brings
+ * the key keeps its value. ESP_ERR_INVALID_ARG: no document.
+ */
+esp_err_t ls_settings_migrate(uint32_t from_version, struct cJSON *settings);
 
 /* engine internals shared with the CLI / file writer */
 esp_err_t log_sinks_register_cli(void);
@@ -95,6 +109,8 @@ bool      ls_tcp_waiting(void);          /* a client has lines waiting: poll
                                             again within milliseconds       */
 void      ls_tcp_close_all(void);        /* the listener and every client    */
 uint32_t  ls_tcp_clients(void);
+uint32_t  ls_tcp_refused_lan(void);     /* refused for where they came
+                                            from (tcp_allow_lan off)    */
 
 /* the tcp ring lives in log_sinks.c next to the others. A batch is popped
  * without a count, then counted once it is known where it went: `out` when

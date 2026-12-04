@@ -43,5 +43,15 @@ markers).** Inherits the main config via root `sdkconfig.defaults`
 (standard §7); the overlay pins the test console to 115200 (main runs
 2 Mbaud: sanctioned test-console override).
 
+**The servers of this app keep `allow_lan` off (2026-12-04).** Its
+clients are on 127.0.0.1, which the rule of "Who a server answers" counts
+as the unit itself: every test doubles as the check that a loopback client
+is answered with the switch off. For the two UDP tests that needs
+`CONFIG_LWIP_NETBUF_RECVINFO=y`, which comes with the main firmware's
+`sdkconfig.defaults`; without it a build cannot tell where a datagram
+arrived and the server takes none (a W line says so when the listener
+opens). Not run on a device since that change: the answer of a server to
+another network is the bench `.\test.ps1 reach`.
+
 Wi-Fi robustness (listener recovery across a Wi-Fi drop) and the RF
 benchmark baselines are bench scenarios, see `../BENCHMARKS.md`.

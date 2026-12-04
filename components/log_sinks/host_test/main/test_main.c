@@ -33,6 +33,9 @@
 
 #include "log_sinks_core.h"
 
+/* test_migrate.c: the settings migration (2026-12-04) */
+void run_migrate_tests(void);
+
 static ls_ring_t s_r;
 static uint8_t s_buf[64];
 static char s_out[128];
@@ -244,5 +247,6 @@ void app_main(void)
     RUN_TEST(test_retention_victims_are_the_oldest);
     RUN_TEST(test_retention_under_cap_keeps_all);
     RUN_TEST(test_retention_keep_clamps_to_one);
+    run_migrate_tests();
     UNITY_END();
 }

@@ -1708,6 +1708,26 @@ while the interface is switched to the OBD chip and back. The second line of eve
 label and its field are one group (`.brf`), so a wrapped line never parts them. Probe: `probe_can_ids.mjs`
 (`CAN IDS PROBE PASS`, 28 checks).
 
+**Who a row's port answers ("Reachable from", 2026-12-04, `socket_manager`'s `allow_lan`).** A TCP or UDP server asks for
+no password, so it answers WiCAN's own access point and the USB link, and other networks only when its `allow_lan` is on
+(`socket_manager/README.md` "Who a server answers"). A TCP or UDP row shows that beside its port: a select with "WiCAN's
+own WiFi and USB" and "Every network WiCAN is on" (`BR_REACH`), and an info bubble with the reason and the risk
+(`REACH_INFO`). The row's value is its own once it has one, else what the server on its port holds, else off (`lanOf()`);
+two rows on one port move together. `compile()` writes `allow_lan` only where the server says something else, so opening
+the page stages nothing, and a slot taken over from a server that was switched off does not keep that server's answer
+under a row that shows the default. Under the row: "N attempts to reach this port from another network were refused since
+the last restart" from `GET /api/sockets` (`stats.refused_lan`), only while the row is not opened. All Settings shows the
+same key per server as "Expose on LAN" (the label J2534 had) and the log tail's `tcp_allow_lan` as "TCP sink on every
+network" with a help text.
+
+**An edit that is taken back is taken out of the stage (2026-12-04).** `stage()` staged a list when it differed from what
+the page had read and did nothing when it was the same again, so the first edit stayed staged: a port set to "Every
+network" and back was still opened by the Submit while its row showed the opposite, and the same held for a port number
+or a WebSocket path changed and changed back, since the card exists. The card now keeps what the device holds (`held`,
+taken before the staged edits are laid over it) and unstages a component whose compiled list equals it. Probe:
+`probe_reach.mjs` (`REACH PROBE PASS`, 30 checks; the check "a choice that is taken back is not left staged" was red before
+the change).
+
 Pure settings composition, ZERO firmware surface: each row is
 [interface ▾] ⇄ [connection ▾] with contextual fields (TCP/UDP → port,
 WebSocket → path, CAN → protocol raw/slcan/gvret/realdash) + enabled +

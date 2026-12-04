@@ -214,7 +214,7 @@ static esp_err_t bridges_handler(httpd_req_t *req)
 static esp_err_t sockets_handler(httpd_req_t *req)
 {
     static const char *const KEYS[] =
-        { "name", "proto", "port", "enabled" };
+        { "name", "proto", "port", "enabled", "allow_lan" };
     const cJSON *cfg = NULL;
     const cJSON *bridges = NULL;
     cJSON *root = settings_array("socket_manager", "servers", &cfg);
@@ -239,6 +239,13 @@ static esp_err_t sockets_handler(httpd_req_t *req)
             continue;
         }
 
+        /* a stored entry that does not name the key reads as off: the
+           answer says so in every case (2026-12-04) */
+        if (cJSON_GetObjectItem(item, "allow_lan") == NULL)
+        {
+            cJSON_AddBoolToObject(item, "allow_lan", false);
+        }
+
         if (name != NULL && socket_manager_stats(name, &st) == ESP_OK)
         {
             cJSON *s = cJSON_AddObjectToObject(item, "stats");
@@ -251,6 +258,9 @@ static esp_err_t sockets_handler(httpd_req_t *req)
             cJSON_AddNumberToObject(s, "tx_drops", st.tx_drops);
             cJSON_AddNumberToObject(s, "reconnects", st.reconnects);
             cJSON_AddNumberToObject(s, "refused", st.refused);
+            /* not from the unit's own access point or USB link while the
+               server's allow_lan is off (2026-12-04) */
+            cJSON_AddNumberToObject(s, "refused_lan", st.refused_lan);
         }
         else
         {

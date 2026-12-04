@@ -1798,7 +1798,7 @@ const LABELS={
   tester_present_ms:"Tester-present interval (ms)","uds_manager.exclusive":"Exclusive bus at boot","j2534_server.exclusive":"Exclusive bus at boot","script_engine.exclusive":"Exclusive bus for scripts",
   /* log_manager / log_sinks */
   level:"Log level",console_enabled:"Console output",ring_enabled:"Keep log ring",
-  tcp_enabled:"TCP sink",tcp_port:"TCP port",udp_enabled:"UDP sink",udp_host:"UDP host",udp_port:"UDP port",ws_enabled:"WebSocket sink",
+  tcp_enabled:"TCP sink",tcp_port:"TCP port",tcp_allow_lan:"TCP sink on every network",udp_enabled:"UDP sink",udp_host:"UDP host",udp_port:"UDP port",ws_enabled:"WebSocket sink",
   file_enabled:"File sink (SD card)",file_max_kb:"File max size (KB)",file_keep:"Files kept",file_flush_s:"File flush interval (s)",
   /* mqtt_can */
   pub_topic:"Publish topic",sub_topic:"Subscribe topic",qos:"QoS",allow_rx:"Allow receiving frames",allow_tx:"Allow transmitting frames",
@@ -1875,6 +1875,7 @@ const HELP={
   routes:"Destination networks that go through the tunnel, comma separated in CIDR form, e.g. 10.66.0.0/24, 192.168.1.0/24. Include the tunnel's own network. Everything else uses the normal connection; Route all traffic (under Show advanced) sends everything through the tunnel instead.",
   default_route:"Send all internet traffic through the tunnel, not only the allowed IPs.",
   allow_lan:"Reachable from any network the WiCAN is on, not only its own AP / USB link.",
+  tcp_allow_lan:"The TCP sink sends the log to whoever connects and asks for no password. Off: it answers only a computer on the WiCAN's own WiFi or on its USB port. On: the devices of your home network and of your VPN can read the log too.",
   silent:"Receive only: the WiCAN never acknowledges frames on the bus.",
   "can_manager.baud":"The WiCAN always listens first and only talks once it has read frames at this bit rate. Automatic takes the bit rate from the traffic; on a bus that stays silent until asked, choose the bit rate yourself, or let the tool state it: a J2534 tester's connect and an slcan client's S command set the rate while nothing has been read.",
   "j1939.enabled":"Reads the SAE J1939 network of trucks, buses and machines on the CAN interface above (it must be on): the parameter groups the controllers broadcast, their trouble codes (DM1), the VIN.",
@@ -2814,7 +2815,14 @@ const BR_MAX=6; /* BRIDGE_MANAGER_MAX_BRIDGES */
    one-shot pre-filled row (BR_PREFILL). */
 let BR_PREFILL=null;
 const brProtoForPort=port=>Number(port)===3333?"slcan":Number(port)===23?"gvret":"raw";
-const brRowForServer=s=>({iface:"can",conn:s.proto==="udp"?"udp":"tcp",port:Number(s.port),translator:brProtoForPort(s.port),enabled:true});
+const brRowForServer=s=>({iface:"can",conn:s.proto==="udp"?"udp":"tcp",port:Number(s.port),translator:brProtoForPort(s.port),enabled:true,lan:!!s.allow_lan});
+/* Who a TCP or UDP port answers (2026-12-04, socket_manager's allow_lan): a
+   port asks for no password, so from the factory it answers WiCAN's own
+   access point and its USB link only; the row's "Reachable from" opens the
+   home network and the VPN. A row keeps what its server says; a row that
+   never had a server (a new one) leaves the choice to the device (off). */
+const BR_REACH=[["0","WiCAN's own WiFi and USB"],["1","Every network WiCAN is on"]];
+const REACH_INFO="A TCP or UDP port asks for no password, because an OBD app cannot send one. So a port answers only a phone or computer that is connected to WiCAN's own WiFi (its access point) or to its USB port. Choose \"Every network WiCAN is on\" to let the devices of your home network and of your VPN use the port too. Do that only on a network you trust: everyone on it can then send requests to the car through this port.";
 function brOpenForServer(s){BR_PREFILL=brRowForServer(s);location.hash="#/settings/connections";}
 const brOrphans=(servers,bridges)=>servers.filter(s=>s.enabled&&!bridges.some(b=>b.enabled!==false&&(b.a===s.name||b.b===s.name)));
 const brWhere=s=>s.name+" ("+String(s.proto||"tcp").toUpperCase()+" "+s.port+")";
@@ -2845,6 +2853,9 @@ const CANIDS_INFO="List the CAN IDs this connection should get; leave it empty t
 async function bridgesCard(){
   const[bm,sm,wm]=await Promise.all(["bridge_manager","socket_manager","websocket_manager"].map(c=>api("/api/settings/"+c)));
   [bm,sm,wm].forEach(o=>{delete o.degraded;delete o.pending_reboot;});
+  /* what the device holds, before the staged edits are laid over it: an edit
+     that is taken back is measured against this (2026-12-04) */
+  const held={bridge_manager:JSON.stringify(bm.bridges||[]),socket_manager:JSON.stringify(sm.servers||[]),websocket_manager:JSON.stringify(wm.channels||[])};
   /* edits staged but not yet submitted stay visible across a re-render
      (the shortcut from the Socket servers card relies on it, 2026-10-16) */
   [["bridge_manager",bm],["socket_manager",sm],["websocket_manager",wm]].forEach(([c,o])=>{const p=store.pending.get(c);if(p)Object.assign(o,p);});
@@ -2856,6 +2867,16 @@ async function bridgesCard(){
      (the endpoint its row names does not exist on this device) */
   const live=await tryGet("/api/bridges");
   const reasonOf=name=>{const x=live&&(live.bridges||[]).find(b=>b.name===name);return x&&x.up===false&&x.reason?x.reason:"";};
+  /* how often a row's port refused somebody who was not on WiCAN's own WiFi or
+     USB since the last restart (/api/sockets, stats.refused_lan, 2026-12-04):
+     the row says so, where its "Reachable from" is */
+  const sock=await tryGet("/api/sockets");
+  const refusedOf=r=>{const x=sock&&(sock.servers||[]).find(s=>s.proto===r.conn&&Number(s.port)===Number(r.port));return x&&x.stats&&x.stats.refused_lan||0;};
+  /* a row's "Reachable from": its own word once it has one, else what the
+     server on its port is set to (a row just added on a port that exists), else
+     the default of a new server: WiCAN's own WiFi and USB */
+  const samePort=(a,b)=>a.conn===b.conn&&Number(a.port)===Number(b.port);
+  const lanOf=r=>r.lan!==undefined?!!r.lan:!!(servers.find(s=>s.proto===r.conn&&Number(s.port)===Number(r.port))||{}).allow_lan;
   /* A row whose connection side is a jack the device does not have (a server
      or channel renamed or removed under it, a name typed under All Settings):
      the name the card itself gives a TCP/UDP server (tcp3300, udp3333) is read
@@ -2874,7 +2895,7 @@ async function bridgesCard(){
     /* can_ids (2026-11-30): the row's list of CAN IDs travels with the row: a row that is
        read here and written back by compile() must not lose it */
     const r={name:b.name,iface,translator:b.translator||"raw",enabled:b.enabled!==false,can_ids:b.can_ids||""};
-    if(sv){r.conn=sv.proto==="udp"?"udp":"tcp";r.port=sv.port;}
+    if(sv){r.conn=sv.proto==="udp"?"udp":"tcp";r.port=sv.port;r.lan=!!sv.allow_lan;}
     else if(ch){r.conn="ws";r.path=ch.path;}
     else if(conn==="ble")r.conn="ble";
     else if(conn==="usb_obd")r.conn="usb";
@@ -2916,6 +2937,12 @@ async function bridgesCard(){
             s.name=name;s.proto=r.conn;s.port=port;}
         }
         s.enabled=s.enabled||r.enabled;jack=s.name;
+        /* the row's "Reachable from", written only where the server says
+           something else: a slot taken over from a server that was switched
+           off must not keep that server's answer under a row that shows the
+           default */
+        const want=lanOf(r);
+        if(!!s.allow_lan!==want)s.allow_lan=want;
       }else if(r.conn==="ws"){
         const path=String(r.path||"");
         if(!/^\/ws\/[\w./-]{1,26}$/.test(path)){errs.push(label+": WebSocket path must start with /ws/ (max 31 chars).");return;}
@@ -2956,11 +2983,16 @@ async function bridgesCard(){
         h("button",{class:"btn sm","data-orphan":s.name,type:"button",style:"margin-left:6px",onclick:()=>{if(rows.length+passthru.length>=BR_MAX)return toast("Max "+BR_MAX+" connections","err");rows.push(brRowForServer(s));edit();}},
           ic("plus"),"Add a CAN bus connection on "+String(s.proto||"tcp").toUpperCase()+" "+s.port+" ("+brProtoForPort(s.port)+")"))));
     if(c.errs.length||!touched)return;
-    if(JSON.stringify(c.bridges)!==JSON.stringify(bm.bridges||[]))store.stage("bridge_manager",{bridges:c.bridges});
+    /* a list that is what the device holds again is taken out of the stage:
+       until 2026-12-04 an edit that was taken back stayed staged, so a port
+       switched to "Every network" and back was still opened by the Submit
+       while its row showed the opposite */
+    const put=(comp,now,val)=>{if(JSON.stringify(now)!==held[comp])store.stage(comp,val);else if(store.pending.has(comp))store.unstage(comp);};
+    put("bridge_manager",c.bridges,{bridges:c.bridges});
     /* the whole object: a PUT replaces it, and the servers alone would put
        every other key of the component back to its default (2026-11-18) */
-    if(JSON.stringify(c.srv)!==JSON.stringify(servers))store.stage("socket_manager",{...sm,servers:c.srv});
-    if(JSON.stringify(c.chn)!==JSON.stringify(channels))store.stage("websocket_manager",{channels:c.chn});
+    put("socket_manager",c.srv,{...sm,servers:c.srv});
+    put("websocket_manager",c.chn,{channels:c.chn});
   }
   function rowBox(r,i){
     const sel=(opts,cur,cb,key)=>h("select",{"data-sel":key,onchange:e=>{cb(e.target.value);edit();}},...opts.map(([v,l])=>h("option",{value:v,selected:v===cur},l)));
@@ -2978,6 +3010,10 @@ async function bridgesCard(){
     const detail=h("div",{class:"brdetail"});
     if(r.conn==="tcp"||r.conn==="udp")detail.append(fld("Port",
       h("input",{type:"number","data-port":"",min:1,max:65535,value:r.port??"",style:"max-width:110px",onchange:e=>{r.port=Number(e.target.value);edit();}})));
+    if(r.conn==="tcp"||r.conn==="udp")detail.append(fld("Reachable from",
+      h("span",{style:"display:inline-flex;align-items:center;gap:4px"},
+        /* one port has one answer: a second row on the same port follows */
+        sel(BR_REACH,lanOf(r)?"1":"0",v=>{rows.forEach(x=>{if(x===r||samePort(x,r))x.lan=v==="1";});},"lan"),infoBtn("About who can reach this port","Reachable from",REACH_INFO))));
     if(r.conn==="ws")detail.append(fld("Path",
       h("input",{class:"mono","data-path":"",value:r.path||"",placeholder:"/ws/mybridge",style:"max-width:200px",onchange:e=>{r.path=e.target.value;edit();}})));
     if(r.iface==="can")detail.append(fld("Protocol",
@@ -3005,11 +3041,13 @@ async function bridgesCard(){
       }
     }
     const why=r.missing?"":reasonOf(r.name);
+    const kept=(r.conn==="tcp"||r.conn==="udp")&&!lanOf(r)?refusedOf(r):0;
     return h("div",{"data-row":r.name||"new","data-missing":r.missing||"",style:"border:1px solid var(--border);border-radius:9px;padding:10px 12px;background:var(--surface-2)"},
       line1,detail.childNodes.length?detail:null,idsBox,
       r.missing?h("div",{style:"margin-top:8px"},banner("warn","alert",h("b",{},r.missing+" does not exist on this device. "),
         "The server this connection used was renamed or removed. Submit re-creates it as "+String(r.conn).toUpperCase()+" "+r.port+", or remove the connection.")):null,
-      why?h("div",{class:"help",style:"margin-top:6px"},"Not running since the last restart: "+why+"."):null);
+      why?h("div",{class:"help",style:"margin-top:6px"},"Not running since the last restart: "+why+"."):null,
+      kept?h("div",{class:"help","data-lan-refused":String(kept),style:"margin-top:6px"},kept+(kept===1?" attempt":" attempts")+" to reach this port from another network "+(kept===1?"was":"were")+" refused since the last restart. To let other networks use this port, set Reachable from to \"Every network WiCAN is on\"."):null);
   }
   function refresh(){
     listEl.replaceChildren(

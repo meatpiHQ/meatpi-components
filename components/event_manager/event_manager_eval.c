@@ -192,14 +192,61 @@ static bool kv_from_text(const char *txt, em_kv_t *out)
     return true;
 }
 
+static em_age_reader_t s_age; /* a live value's age (fresh_ms), or NULL */
+
+void em_eval_set_age_reader(em_age_reader_t reader)
+{
+    s_age = reader;
+}
+
+/* a live value of @p tpl older than @p fresh_ms (each "${name}" in it) */
+static bool stale(const char *tpl, uint32_t fresh_ms)
+{
+    if (fresh_ms == 0 || s_age == NULL)
+    {
+        return false;
+    }
+
+    for (const char *p = strstr(tpl, "${"); p != NULL; p = strstr(p, "${"))
+    {
+        const char *e = strchr(p + 2, '}');
+        char name[EM_VALUE_LEN];
+        uint32_t age = 0;
+
+        if (e == NULL || (size_t)(e - p - 2) >= sizeof(name))
+        {
+            return false;
+        }
+
+        memcpy(name, p + 2, (size_t)(e - p - 2));
+        name[e - p - 2] = '\0';
+
+        if (s_age(name, &age) == ESP_OK && age > fresh_ms)
+        {
+            return true;
+        }
+
+        p = e + 1;
+    }
+
+    return false;
+}
+
 /** The kv a condition looks at: the trigger's field, or the live value
- *  rendered into @p tmp. NULL = not available (the condition fails). */
+ *  rendered into @p tmp. NULL = not available (the condition fails): a
+ *  live value older than @p fresh_ms too (2026-12-03). */
 static const em_kv_t *cond_kv(const em_when_t *c, const em_event_t *ev,
-                              em_tpl_resolver_t resolver, em_kv_t *tmp)
+                              em_tpl_resolver_t resolver, em_kv_t *tmp,
+                              uint32_t fresh_ms)
 {
     if (c->value[0] == '\0')
     {
         return em_event_get(ev, c->key);
+    }
+
+    if (stale(c->value, fresh_ms))
+    {
+        return NULL;
     }
 
     char txt[EM_STR_MAX];
@@ -222,7 +269,8 @@ bool em_rule_when_ex(const em_rule_t *r, const em_event_t *ev,
     for (uint8_t i = 0; i < r->n_when; i++)
     {
         em_kv_t tmp;
-        const em_kv_t *kv = cond_kv(&r->when[i], ev, resolver, &tmp);
+        const em_kv_t *kv = cond_kv(&r->when[i], ev, resolver, &tmp,
+                                    r->fresh_ms);
 
         if (kv == NULL)
         {
@@ -271,7 +319,8 @@ bool em_rule_live_holds(const em_rule_t *r, const em_rule_state_t *st,
         }
 
         em_kv_t tmp;
-        const em_kv_t *kv = cond_kv(c, &st->last_ev, resolver, &tmp);
+        const em_kv_t *kv = cond_kv(c, &st->last_ev, resolver, &tmp,
+                                    r->fresh_ms);
 
         /* no slots needed: `changed` is skipped above */
         if (kv == NULL || !when_holds(c, kv, NULL, i))
@@ -298,23 +347,49 @@ bool em_rule_cooldown_ok(const em_rule_t *r, em_rule_state_t *st,
 
 /* ---- the while-rule transition + the between-events re-check (pure) ----- */
 
+/* an ACTIVE while-rule whose conditions do not hold: the undo now, or
+   once hold_ms has passed since they stopped (2026-12-03) */
+static bool release_due(const em_rule_t *r, em_rule_state_t *st,
+                        int64_t now_us)
+{
+    if (r->hold_ms > 0)
+    {
+        if (st->release_us == 0)
+        {
+            st->release_us = (now_us != 0) ? now_us : 1;
+            return false;
+        }
+
+        if (now_us - st->release_us < (int64_t)r->hold_ms * 1000)
+        {
+            return false;
+        }
+    }
+
+    st->active = false;
+    st->release_us = 0;
+    return true;
+}
+
 em_step_t em_rule_step(const em_rule_t *r, em_rule_state_t *st, bool holds,
-                       const em_event_t *ev)
+                       const em_event_t *ev, int64_t now_us)
 {
     if (!r->undo)
     {
         return holds ? EM_STEP_RUN : EM_STEP_NONE;
     }
 
+    st->ev_failed = !holds;
+
     if (holds)
     {
         st->last_ev = *ev;          /* what the live re-check reads      */
+        st->release_us = 0;         /* held again: no undo waits         */
         return st->active ? EM_STEP_NONE : EM_STEP_RUN;
     }
 
-    if (st->active)
+    if (st->active && release_due(r, st, now_us))
     {
-        st->active = false;
         return EM_STEP_UNDO;
     }
 
@@ -322,16 +397,26 @@ em_step_t em_rule_step(const em_rule_t *r, em_rule_state_t *st, bool holds,
 }
 
 bool em_rule_recheck(const em_rule_t *r, em_rule_state_t *st,
-                     em_tpl_resolver_t resolver)
+                     int64_t now_us, em_tpl_resolver_t resolver)
 {
-    if (!r->enabled || !r->undo || !st->active || !em_rule_has_live(r) ||
-        em_rule_live_holds(r, st, resolver))
+    if (!r->enabled || !r->undo || !st->active)
     {
         return false;
     }
 
-    st->active = false;
-    return true;
+    /* between events: what the last event said, and the live values now
+       (a trigger that stays silent while SOC drifts); a hold that runs
+       out between events ends here too */
+    bool holds = !st->ev_failed &&
+                 (!em_rule_has_live(r) || em_rule_live_holds(r, st, resolver));
+
+    if (holds)
+    {
+        st->release_us = 0;
+        return false;
+    }
+
+    return release_due(r, st, now_us);
 }
 
 /* ---- the engine's whole per-event decision for one rule (pure) ----------- */
@@ -349,7 +434,7 @@ em_step_t em_rule_decide(const em_rule_t *r, em_rule_state_t *st,
     /* when-eval also updates the `changed` slots: run it for every matched
        event even if the cooldown then suppresses the action */
     bool holds = em_rule_when_ex(r, ev, st, resolver);
-    em_step_t step = em_rule_step(r, st, holds, ev);
+    em_step_t step = em_rule_step(r, st, holds, ev, now_us);
 
     if (step == EM_STEP_RUN && !em_rule_cooldown_ok(r, st, now_us))
     {
@@ -367,5 +452,7 @@ em_step_t em_rule_decide(const em_rule_t *r, em_rule_state_t *st,
 void em_rule_applied(const em_rule_t *r, em_rule_state_t *st)
 {
     st->active = r->undo;
+    st->ev_failed = false; /* applied on a holding event */
+    st->release_us = 0;
 }
 

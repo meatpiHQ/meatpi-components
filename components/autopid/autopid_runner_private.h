@@ -144,6 +144,18 @@ char ap_base_chains_pin(const char *type_init, const char *init,
 void ap_base_pin_header(char before, const char *type_init, const char *init,
                         ap_tr_t *tr);
 
+/** A filter's parameter @p i (pool slot f->param_start + i) from one frame's
+ *  @p data: evaluated, clamped, cached and published (autopid_filter.c; the
+ *  window and the parked listener, autopid_park.c). @return published. */
+bool ap_flt_publish(const ap_filter_t *f, uint16_t i, const ap_param_t *prm,
+                    const uint8_t *data, size_t len, double volts,
+                    int64_t now_us);
+
+/** Does @p data carry the page of a multiplexed message that @p mux_expr
+ *  equal to @p mux_val names (no mux expression = every frame does)? */
+bool ap_flt_mux_fits(const char *mux_expr, float mux_val,
+                     const uint8_t *data, size_t len, double volts);
+
 #ifdef __cplusplus
 }
 #endif

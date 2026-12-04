@@ -146,16 +146,10 @@ static uint16_t flt_take(const ap_flt_want_t *want, uint16_t n,
             continue;
         }
 
-        if (want[i].mux_expr != NULL && want[i].mux_expr[0] != '\0')
+        if (!ap_flt_mux_fits(want[i].mux_expr, want[i].mux_val, payload, len,
+                             volts))
         {
-            double mv = 0;
-
-            if (expression_parser_eval(want[i].mux_expr, payload, len, volts,
-                                       &mv) != ESP_OK ||
-                fabs(mv - (double)want[i].mux_val) > 0.5)
-            {
-                continue;       /* different mux page                  */
-            }
+            continue;           /* different mux page                  */
         }
 
         memcpy(s_slot[i].data, payload, len);
@@ -464,36 +458,55 @@ bool ap_runner_run_filter(const ap_filter_t *f, const ap_param_t *params)
 
     for (uint16_t i = 0; i < n_prm; i++)
     {
-        const ap_param_t *prm = &params[i];
-
-        if (!prm->enabled || !s_slot[i].have)
+        if (params[i].enabled && s_slot[i].have &&
+            ap_flt_publish(f, i, &params[i], s_slot[i].data, s_slot[i].len,
+                           (double)volts, now))
         {
-            continue;
+            any = true;
         }
-
-        double value = 0;
-
-        if (expression_parser_eval(prm->expression, s_slot[i].data,
-                                   s_slot[i].len, (double)volts,
-                                   &value) != ESP_OK)
-        {
-            ESP_LOGD(TAG, "filter %lX/%s: expression failed",
-                     (unsigned long)f->frame_id, prm->name);
-            continue;
-        }
-
-        if ((!isnan(prm->min) && value < prm->min) ||
-            (!isnan(prm->max) && value > prm->max))
-        {
-            continue;           /* plausibility clamp, like the PID path */
-        }
-
-        ap_cache_put(f->param_start + i, value, now);
-        ap_events_param(prm, f->param_start + i, f->group, value);
-        any = true;
     }
 
     return any;
+}
+
+bool ap_flt_publish(const ap_filter_t *f, uint16_t i, const ap_param_t *prm,
+                    const uint8_t *data, size_t len, double volts,
+                    int64_t now_us)
+{
+    double value = 0;
+
+    if (expression_parser_eval(prm->expression, data, len, volts, &value) !=
+        ESP_OK)
+    {
+        ESP_LOGD(TAG, "filter %lX/%s: expression failed",
+                 (unsigned long)f->frame_id, prm->name);
+        return false;
+    }
+
+    if ((!isnan(prm->min) && value < prm->min) ||
+        (!isnan(prm->max) && value > prm->max))
+    {
+        return false;           /* plausibility clamp, like the PID path */
+    }
+
+    ap_cache_put(f->param_start + i, value, now_us);
+    ap_events_param(prm, f->param_start + i, f->group, value);
+    return true;
+}
+
+bool ap_flt_mux_fits(const char *mux_expr, float mux_val,
+                     const uint8_t *data, size_t len, double volts)
+{
+    if (mux_expr == NULL || mux_expr[0] == '\0')
+    {
+        return true;
+    }
+
+    double mv = 0;
+
+    return expression_parser_eval(mux_expr, data, len, volts, &mv) ==
+               ESP_OK &&
+           fabs(mv - (double)mux_val) <= 0.5;
 }
 
 esp_err_t ap_runner_test_filter(uint32_t frame_id, uint16_t bus,

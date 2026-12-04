@@ -58,6 +58,8 @@ void run_filter_type_tests(void);
 /* test_send.c: can.send (issue #1072): a request into frames, the refusals,
    the slot definitions with 29-bit ids and the wake mode, the chip's words */
 void run_send_tests(void);
+/* test_send_opts.c: can.send's listen_ms and wait_ms (2026-12-02) */
+void run_send_opts_tests(void);
 /* test_group_default.c: a group's state at boot and after a PUT, from
    "enabled" or "enabled_default" (issue #1058) */
 void run_group_default_tests(void);
@@ -67,6 +69,12 @@ void run_test_hold_tests(void);
 /* test_cut.c: a reply longer than a row reads (issue #1114): 70 frames
    whole, the cut said at each of the three sizes, a row named once */
 void run_cut_tests(void);
+/* test_park.c: the chip parked on a second bus (issue #1093): when, where,
+   which filter a monitor line feeds, the lines, when a frame is evaluated */
+void run_park_tests(void);
+/* test_park_hs.c: the car's own bus's filters from WiCAN's CAN controller
+   (issue #1093): which, the subscription per width, a frame's filter */
+void run_park_hs_tests(void);
 
 /* ---- helpers ----------------------------------------------------------------- */
 
@@ -2172,9 +2180,12 @@ void app_main(void)
     run_precan_tests();
     run_filter_type_tests();
     run_send_tests();
+    run_send_opts_tests();
     run_group_default_tests();
     run_test_hold_tests();
     run_cut_tests();
+    run_park_tests();
+    run_park_hs_tests();
 
     UNITY_END();
 }

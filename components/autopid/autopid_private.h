@@ -181,6 +181,7 @@ typedef struct
     ap_filter_t filters[AP_MAX_FILTERS];
     ap_param_t  params[AP_MAX_PARAMS];
     uint16_t    n_groups;
+    uint8_t     groups_when; /* groups with a `when`, not read (2026-12-03) */
     uint16_t    n_pids;
     uint16_t    n_filters;
     uint16_t    n_params;
@@ -200,11 +201,10 @@ typedef struct
 typedef struct
 {
     ap_sched_slot_t slots[AP_MAX_PIDS + AP_MAX_FILTERS];
-    /* runtime (EPHEMERAL) group state: autopid_group_set() */
-    bool    group_enabled[AP_MAX_GROUPS];
+    bool    group_enabled[AP_MAX_GROUPS];  /* EPHEMERAL: autopid_group_set() */
     int32_t group_period_override[AP_MAX_GROUPS]; /* <0 = none             */
-    /* per-type enables from settings knobs */
-    bool    type_enabled[3];
+    uint8_t group_holds[AP_MAX_GROUPS]; /* while rules holding it (2026-12-03) */
+    bool    type_enabled[3];          /* per-type enables from settings */
     /* the type's init carries a word the OBD chip stores (autopid_bus.h):
        its rows on the car's protocol are not asked while it does */
     bool    type_held[3];
@@ -267,14 +267,16 @@ int ap_sched_next_of(const ap_sched_t *st, const ap_config_t *cfg,
 /** The scheduling class of entry @p i (filters are chip rows). */
 ap_row_class_t ap_sched_entry_class(const ap_config_t *cfg, int i);
 
-/** Record a run of entry @p i: reschedule + fail-streak bookkeeping. */
-/** Runtime group control (pure): set = the §5b override (period < 0 keeps
- *  the current override), restore = back to the configured defaults (the
- *  undo of a while-rule). @p g is a valid group index. */
+/** Runtime group control (pure) on group index @p g: set = the §5b override
+ *  (period < 0 keeps it), restore = back to the configured defaults (undo of
+ *  a while-rule), hold (2026-12-03) = @p take: one more rule holds it, else
+ *  one lets go; @return holds left (0 = last: the caller restores). */
 void ap_sched_group_set(ap_sched_t *st, int g, bool enabled,
                         int32_t period_override_ms);
 void ap_sched_group_restore(ap_sched_t *st, const ap_config_t *cfg, int g);
+int ap_sched_group_hold(ap_sched_t *st, int g, bool take);
 
+/** Record a run of entry @p i: reschedule + fail-streak bookkeeping. */
 void ap_sched_ran(ap_sched_t *st, const ap_config_t *cfg, int i,
                   int64_t now_us, bool ok);
 
@@ -522,13 +524,11 @@ cJSON *ap_std_scan_status_json(void);       /* {status,found,error,ts}   */
 const char *ap_std_prelude(void);           /* ATS1;ATH0;ATST96;ATTP<p>.. */
 cJSON *ap_std_table_json(void);             /* the full SAE table for UI */
 const char *autopid_std_scan_path(void);    /* /data/autopid/std_scan.json */
-/* the job's profile probe: ap_scan_probe_t and its API sit after the
-   autopid_vehicle.h include at the end of this header (they use its sizes) */
+/* the job's profile probe (ap_scan_probe_t): at the end, it uses autopid_vehicle.h */
 /* one table row -> a config row: ap_std_entry_to_json(), autopid_dialect.h */
 
 /* runner-side identity hooks: see autopid_vehicle.h (included below) */
 #endif
-
 
 /* ---- pure: standard-PID helpers (autopid_std.c, host-tested) -------------
  * ap_std_expression maps a legacy table row (bit_start counts within the

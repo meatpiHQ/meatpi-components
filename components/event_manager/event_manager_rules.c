@@ -378,6 +378,45 @@ esp_err_t em_rules_parse(const cJSON *rules, em_rule_t *out, int max,
             r->cooldown_ms = (uint32_t)cd->valuedouble;
         }
 
+        /* 2026-12-03: hold_s (a while-rule's undo waits) and fresh_s (a
+           live value older than this does not hold), whole seconds */
+        const char *const secs[2] = { "hold_s", "fresh_s" };
+        uint32_t *ms[2] = { &r->hold_ms, &r->fresh_ms };
+
+        for (int k = 0; k < 2; k++)
+        {
+            const cJSON *v = cJSON_GetObjectItemCaseSensitive(item, secs[k]);
+
+            if (v == NULL || cJSON_IsNull(v))
+            {
+                continue;
+            }
+
+            if (!cJSON_IsNumber(v) || v->valuedouble < 0 ||
+                v->valuedouble > 86400.0 ||
+                v->valuedouble != (double)(int)v->valuedouble)
+            {
+                perr(err, err_len, idx, k ? "fresh_s 0..86400 (whole s)"
+                                          : "hold_s 0..86400 (whole s)");
+                return ESP_ERR_INVALID_ARG;
+            }
+
+            *ms[k] = (uint32_t)v->valuedouble * 1000u;
+        }
+
+        if (r->hold_ms > 0 && !r->undo)
+        {
+            perr(err, err_len, idx, "hold_s needs undo (a while rule)");
+            return ESP_ERR_INVALID_ARG;
+        }
+
+        if (r->fresh_ms > 0 && !em_rule_has_live(r))
+        {
+            perr(err, err_len, idx,
+                 "fresh_s needs a condition on a live value (${...})");
+            return ESP_ERR_INVALID_ARG;
+        }
+
         /* duplicate names break the log/UI keying */
         for (int i = 0; i < *count; i++)
         {

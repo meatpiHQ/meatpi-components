@@ -88,6 +88,8 @@ void ap_sched_reset(ap_sched_t *st, const ap_config_t *cfg, int64_t now_us)
         st->group_enabled[g] = cfg->groups[g].enabled_default;
         st->group_period_override[g] = -1;
     }
+
+    memset(st->group_holds, 0, sizeof(st->group_holds)); /* 2026-12-03 */
 }
 
 bool ap_sched_entry_enabled(const ap_sched_t *st, const ap_config_t *cfg,
@@ -197,6 +199,22 @@ void ap_sched_group_restore(ap_sched_t *st, const ap_config_t *cfg, int g)
 {
     st->group_enabled[g] = cfg->groups[g].enabled_default;
     st->group_period_override[g] = -1;
+}
+
+int ap_sched_group_hold(ap_sched_t *st, int g, bool take)
+{
+    uint8_t *n = &st->group_holds[g];
+
+    if (take)
+    {
+        *n = (*n < 255) ? (uint8_t)(*n + 1) : *n;
+    }
+    else if (*n > 0)
+    {
+        (*n)--;
+    }
+
+    return *n;
 }
 
 ap_row_class_t ap_sched_entry_class(const ap_config_t *cfg, int i)

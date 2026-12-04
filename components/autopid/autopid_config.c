@@ -569,6 +569,19 @@ esp_err_t ap_config_parse(const char *json, ap_config_t *cfg, char *err,
         }
     }
 
+    /* a group's `when` (2026-11-26 to 2026-12-03) is not read: an automation
+       switches a group (a while-rule on autopid.group). Counted for the
+       loader's W line */
+    cJSON_ArrayForEach(item, cJSON_GetObjectItemCaseSensitive(root, "groups"))
+    {
+        const cJSON *when = cJSON_GetObjectItemCaseSensitive(item, "when");
+
+        if (when != NULL && !cJSON_IsNull(when) && cfg->groups_when < 255)
+        {
+            cfg->groups_when++;
+        }
+    }
+
     rc = ESP_OK;
 
 out:

@@ -188,7 +188,7 @@ static esp_err_t autopid_get_handler(httpd_req_t *req)
 
     /* the chip parked on a second bus (autopid_park.h): only when on */
     ap_park_status_json(stats);
-    ap_hs_status_json(cJSON_GetObjectItemCaseSensitive(stats, "park"));
+    ap_hs_status_json(stats);   /* stats.park.hs, with or without the park */
 
     /* a type's init with a word the OBD chip stores (autopid_bus.h): the
        setting and the word. The init is not sent, and the rows of that type

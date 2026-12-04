@@ -23,8 +23,8 @@
 /**
  * @file autopid_park_hs.h
  * @brief The filters of the car's own bus read by WiCAN's CAN controller
- *        (2026-11-24, GitHub issue #1093, second layer; opt-in: the
- *        `park_hs_filters` setting, under `park_listen`). The native
+ *        (2026-11-24, GitHub issue #1093; opt-in: the `park_hs_filters`
+ *        setting, its own switch since 2026-12-04, issue #1109). The native
  *        controller hears the car's bus all the time; a filter of that bus
  *        (`"bus": "obd"` or none) is fed by every frame with its id, and its
  *        chip window is not opened. Nothing is transmitted.
@@ -87,8 +87,9 @@ void ap_hs_tables_new(void);
 /** Filter @p f (index in cfg->filters) heard since the last call? */
 bool ap_hs_heard(int f);
 
-/** GET /api/autopid: `stats.park.hs`. Nothing when off. */
-void ap_hs_status_json(cJSON *park);
+/** GET /api/autopid: `stats.park.hs` into @p stats (making `park` when
+ *  the park is off). Nothing when off. */
+void ap_hs_status_json(cJSON *stats);
 #endif
 
 #ifdef __cplusplus

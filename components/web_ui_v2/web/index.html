@@ -3299,8 +3299,9 @@ PAGES.automate=async(view,sub)=>{
      this page so the staged PUT carries all edits together. */
   const GROUP_KEYS={std:["std_enabled","std_protocol","std_init"],custom:["custom_enabled","custom_init"],specific:["specific_enabled","vehicle","specific_init"]};
   const PAUSE_KEYS=["pause_below_mv","pause_follow_sleep"];
-  /* the layers of the second bus (issue #1093), shown under its switch */
-  const PARK_NESTED=["park_bus","park_hs_filters"];
+  /* the second bus's choice (issue #1093), shown under its switch; the
+     car's-bus filters from the CAN controller are their own switch (#1109) */
+  const PARK_NESTED=["park_bus"];
   let av=null,sch=null,avErr=null,destTimer=null;
   const stageAv=()=>store.stage("autopid",av);
   /* 1. settings: master switch + pause rules (tab "Settings", card "Automate settings", meatpi 2026-09-06) */

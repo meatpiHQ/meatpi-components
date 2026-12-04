@@ -24,7 +24,8 @@
  * @file autopid_park_hs.c
  * @brief The filters of the car's own bus read by WiCAN's CAN controller
  *        (autopid_park_hs.h): the subscriptions and the feed, in the poller
- *        task alone. Off unless `park_listen` and `park_hs_filters`.
+ *        task alone. Off unless `park_hs_filters` (its own switch: a car
+ *        with one bus needs no `park_listen`, GitHub issue #1109).
  *
  * One queue, subscribed once per id width with the bits those filters' ids
  * share (ap_hs_mask): can_manager drops the oldest frame when it is full,
@@ -200,7 +201,7 @@ static void hs_frame(const can_core_frame_t *fr, ap_param_t *scratch)
 
 void ap_hs_update(ap_param_t *scratch)
 {
-    bool on = s_on && ap_park_on();
+    bool on = s_on;
 
     if (s_q == NULL && on)
     {
@@ -299,14 +300,22 @@ bool ap_hs_heard(int f)
     return heard;
 }
 
-void ap_hs_status_json(cJSON *park)
+void ap_hs_status_json(cJSON *stats)
 {
-    if (!s_on || park == NULL)
+    if (!s_on || stats == NULL)
     {
         return;
     }
 
-    cJSON *h = cJSON_AddObjectToObject(park, "hs");
+    /* "park" exists only while park_listen is on; this switch is its own */
+    cJSON *park = cJSON_GetObjectItemCaseSensitive(stats, "park");
+
+    if (park == NULL)
+    {
+        park = cJSON_AddObjectToObject(stats, "park");
+    }
+
+    cJSON *h = (park != NULL) ? cJSON_AddObjectToObject(park, "hs") : NULL;
 
     if (h == NULL)
     {

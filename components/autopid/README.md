@@ -983,7 +983,8 @@ monitor the chip ended by itself (`BUFFER FULL`) is started again once a
 second at most. It parks where the first enabled filter of that bus says
 (its rate and its id's width); filters of the same bus at another rate or
 width keep their windows when the chip is not parked. Off (the default) =
-none of it runs. Stats: `stats.park` on `GET /api/autopid` (only when on):
+none of it runs. Stats: `stats.park` on `GET /api/autopid` (only when on;
+`park.hs` also while only `park_hs_filters` is on):
 `bus`, `active`, `active_s`, `sessions`, `start_failed`, `lines`, `fed`,
 `published`, `restarts`, `silent`, `handovers` and `handover_ms` (the longest, the app's
 wait), `last_end`, `line_age_s` (seconds since the last
@@ -1001,10 +1002,12 @@ was seen and heard per filter), 146 B internal and 2,298 B of code plus
 280 B of constants. No task, no heap. The decision, the place, the line
 splitter, the match of a line to a filter and the rule of when a frame is
 evaluated are pure (`autopid_park_core.c`, host-tested in `test_park.c`).
-Layers under the same switch (#1093), each its own setting and files:
+Layers of the same work (#1093), each its own setting and files:
 
 - **The car's own bus's filters from WiCAN's CAN controller**
-  (`park_hs_filters`, off by default, 2026-11-24; `autopid_park_hs.c`, pure
+  (`park_hs_filters`, off by default, 2026-11-24; its own switch since
+  2026-12-04, GitHub issue #1109: `park_listen` is not needed, so a car
+  with one bus can use it; `autopid_park_hs.c`, pure
   part `autopid_park_hs_core.c`, host-tested in `test_park_hs.c`). A filter
   of the car's bus (no `bus`, or `obd`) is fed by the native node, which
   hears that bus all the time and transmits nothing: one can_manager queue,
@@ -1018,6 +1021,24 @@ Layers under the same switch (#1093), each its own setting and files:
   subscription is made again when it is up. Stats: `stats.park.hs`
   (`active`, `frames`, `fed`, `published`, `subscribes`, `drops_11` /
   `drops_29`).
+
+  **Example: start polling when the car announces its wake** (issue
+  #1109: a gateway that sends one frame, 29-bit `1B83C000`, at every
+  wake). With `park_hs_filters` on and the CAN interface on in
+  listen-only mode, put one filter row on that id in a group that is
+  always on, and a rule on its value that switches the polling groups
+  on. The controller hears every copy while the chip polls, and the
+  chip opens no monitor window for that filter, so nothing is missed
+  and the adapter adds no traffic. The poller drains the controller's
+  queue at least every 500 ms, so the rule fires within about half a
+  second of the frame:
+
+  ```json
+  {"name": "poll_on_wake", "on": "autopid.param",
+   "match": {"param": "GW_WAKE"},
+   "do": "autopid.group", "with": {"group": "default", "enabled": true},
+   "cooldown_ms": 10000}
+  ```
 - **While the chip has no row on the car's bus** (2026-11-26, GitHub issue
   #1048): every group of the car's bus switched off (an automation, or at
   start), and no filter of that bus left for the chip (the CAN controller

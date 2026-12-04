@@ -225,8 +225,10 @@ esp_err_t autopid_dtc_clear(const char *codes, const char *mode,
 
 /** Look @p code up in the uploaded DTC databases (TASK_dtc_db.md;
  *  name-order priority, first hit wins). ESP_ERR_NOT_FOUND when no db
- *  carries it. Lookup is PSRAM-cache only (no flash): safe from any
- *  task. */
+ *  carries it. Since 2026-12-03 the databases are read from their files
+ *  (flash or SD card) on demand: the lookup runs as a flash job, so it is
+ *  safe from any task, and takes a few ms (more when the flash worker is
+ *  busy): not for the event dispatcher's hot path. */
 esp_err_t autopid_dtc_desc(const char *code, char *out, size_t out_cap);
 
 /* ---- can.send (2026-11-21, GitHub issue #1072) ----------------------------

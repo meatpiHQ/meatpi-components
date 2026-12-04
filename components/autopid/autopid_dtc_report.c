@@ -33,6 +33,8 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "esp_heap_caps.h"
+
 #include "cJSON.h"
 
 #include "autopid.h"
@@ -230,12 +232,41 @@ static void add_freeze(cJSON *o, const ap_dtc_report_t *r)
     }
 }
 
+/** The stored, pending and permanent codes of the report, copied into
+ *  @p out (AP_DTC_DBF_QUERY_MAX at most). @return how many. */
+static int copy_codes(const ap_dtc_report_t *r,
+                      char out[][AP_DTC_CODE_LEN])
+{
+    const char (*sets[3])[AP_DTC_CODE_LEN] =
+    {
+        r->stored, r->pending, r->permanent,
+    };
+    const uint8_t counts[3] = { r->n_stored, r->n_pending,
+                                r->n_permanent };
+    int n = 0;
+
+    for (int s = 0; s < 3; s++)
+    {
+        for (uint8_t i = 0; i < counts[s] && n < AP_DTC_DBF_QUERY_MAX; i++)
+        {
+            memcpy(out[n++], sets[s][i], AP_DTC_CODE_LEN);
+        }
+    }
+
+    return n;
+}
+
 static cJSON *report_json(bool with_desc)
 {
     cJSON *o = cJSON_CreateObject();
+    /* PSRAM, and only when the descriptions are asked for (2026-12-03) */
+    char (*dcodes)[AP_DTC_CODE_LEN] = with_desc ? heap_caps_malloc(
+        sizeof(*dcodes) * AP_DTC_DBF_QUERY_MAX, MALLOC_CAP_SPIRAM) : NULL;
+    int dn = 0;
 
     if (o == NULL)
     {
+        heap_caps_free(dcodes);
         return NULL;
     }
 
@@ -269,13 +300,24 @@ static cJSON *report_json(bool with_desc)
     }
 
     /* database enrichment: {"desc":{"P0420":"Catalyst …"}} for every
-       report code with a hit (arrays stay untouched, no breakage) */
-    if (with_desc && r->valid)
+       report code with a hit (arrays stay untouched, no breakage). The
+       codes are copied here; the lookups read files (flash jobs) and run
+       after the report lock is let go (2026-12-03) */
+    if (dcodes != NULL && r->valid)
     {
-        ap_dtc_db_desc_map(o, "desc", r);
+        dn = copy_codes(r, dcodes);
     }
 
     ap_dtc_report_unlock();
+
+    if (dn > 0)
+    {
+        ap_dtc_db_desc_map(o, "desc", (const char (*)[AP_DTC_CODE_LEN])dcodes,
+                           dn);
+    }
+
+    heap_caps_free(dcodes);
+
     return o;
 }
 

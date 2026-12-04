@@ -124,32 +124,13 @@ static esp_err_t gate_reject(httpd_req_t *req)
         req, "{\"error\":\"configuration disabled on this network\"}");
 }
 
-/** Admin password (2026-07-19): when enabled, EVERY request must carry
- *  it (Basic/Bearer header or wican_auth cookie). Same choke point as
- *  the network-trust gate, so new routes are covered automatically.
- *  Since 2026-11-29 (issue #1106) an app token passes where the password
- *  does (http_server_manager_token.c reads the headers and judges). */
-static bool request_has_password(httpd_req_t *req)
-{
-    int slot = -1;
-    hsm_auth_kind_t kind = hsm_request_auth(req, &slot);
+/* Admin password (2026-07-19): when on, EVERY request must show it, an
+ * app token (2026-11-29, issue #1106) or a login session (2026-12-04), at
+ * the same choke point as the network-trust gate, so new routes are covered
+ * automatically. hsm_gate_check() (http_server_manager_gate.c) judges; it
+ * refuses a request made by another site's page first, password or not. */
 
-    if (kind == HSM_AUTH_TOKEN)
-    {
-        hsm_tokens_used(slot);
-    }
-
-    return kind != HSM_AUTH_NONE;
-}
-
-static esp_err_t auth_reject(httpd_req_t *req)
-{
-    httpd_resp_set_status(req, "401 Unauthorized");
-    /* the native browser prompt: a stock browser needs zero UI code */
-    httpd_resp_set_hdr(req, "WWW-Authenticate", "Basic realm=\"WiCAN\"");
-    httpd_resp_set_type(req, "application/json");
-    return httpd_resp_sendstr(req, "{\"error\":\"password required\"}");
-}
+static const httpd_uri_t s_catchall; /* the asset server, defined below */
 
 static esp_err_t hsm_gate_trampoline(httpd_req_t *req)
 {
@@ -171,9 +152,16 @@ static esp_err_t hsm_gate_trampoline(httpd_req_t *req)
         return ws_frame ? ESP_FAIL : gate_reject(req); /* end it, no HTTP */
     }
 
-    if (!ws_frame && !request_has_password(req))
+    if (!ws_frame)
     {
-        return auth_reject(req);
+        uint32_t retry_s = 0;
+        hsm_gate_verdict_t verdict =
+            hsm_gate_check(req, orig, orig != &s_catchall, false, &retry_s);
+
+        if (verdict != HSM_GATE_PASS)
+        {
+            return hsm_gate_answer(req, verdict, retry_s);
+        }
     }
 
     if (!ws_frame && s_lock_gate != NULL &&
@@ -211,10 +199,20 @@ static esp_err_t hsm_gate_ws_pre_handshake(httpd_req_t *req)
         return ESP_FAIL; /* refuse before the 101 upgrade */
     }
 
-    if (!request_has_password(req))
+    uint32_t retry_s = 0;
+    hsm_gate_verdict_t verdict = hsm_gate_check(req, orig, true, true,
+                                                &retry_s);
+
+    if (verdict != HSM_GATE_PASS)
     {
-        return ESP_FAIL; /* browsers attach cached Basic creds / the
-                            cookie on the upgrade GET */
+        /* a browser sends the login's cookie with the upgrade GET, and its
+           Origin. The upgrade has not happened yet, so the refusal goes out
+           as the HTTP answer every other route gives (401, 403 or 429) and
+           the server closes the connection behind it. Until 2026-12-04 the
+           connection was closed without a word, and a client that is no
+           browser could not tell a missing password from a dead device */
+        (void)hsm_gate_answer(req, verdict, retry_s);
+        return ESP_FAIL;
     }
 
     if (orig->ws_pre_handshake_cb != NULL)
@@ -305,6 +303,11 @@ static esp_err_t hsm_dispatch(httpd_req_t *req)
     return ESP_FAIL;
 }
 
+httpd_handle_t hsm_server(void)
+{
+    return s_server;
+}
+
 esp_err_t http_server_manager_init(void)
 {
     if (s_server != NULL)
@@ -323,10 +326,12 @@ esp_err_t http_server_manager_init(void)
     memset((void *)s_tables, 0, sizeof(s_tables));
     s_inited = true;
 
-    /* the component's own routes: the app tokens (2026-11-29, issue #1106) */
-    if (hsm_tokens_register_routes() != ESP_OK)
+    /* the component's own routes: the app tokens (2026-11-29, issue #1106)
+       and the login (2026-12-04) */
+    if (hsm_tokens_register_routes() != ESP_OK ||
+        hsm_login_register_routes() != ESP_OK)
     {
-        ESP_LOGE(TAG, "the app token routes did not register");
+        ESP_LOGE(TAG, "the app token and login routes did not register");
     }
 
     return ESP_OK;

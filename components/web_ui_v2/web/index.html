@@ -595,6 +595,15 @@ input[type="range"]:focus-visible::-webkit-slider-thumb{box-shadow:0 0 0 4px var
 .modal p{color:var(--text-2);font-size:13.5px;margin:0 0 16px}
 .modal .acts{display:flex;justify-content:flex-end;gap:8px;margin-top:14px}
 .modal.wide{max-width:640px}
+/* the login form (2026-12-04): over everything, the page behind it is not shown */
+#logoutbtn[hidden]{display:none}
+#login{position:fixed;inset:0;z-index:200;display:grid;place-items:center;background:var(--bg);padding:18px}
+#login .modal{max-width:380px}
+#login .modal p{margin-bottom:12px}
+#login input[type=password],.pwdlg input[type=password]{width:100%}
+#login[data-first] input[type=password]+input[type=password]{margin-top:8px}
+.pwnote{min-height:18px;margin-top:8px;font-size:12.5px;color:var(--danger)}
+.pwdlg label{display:block;font-size:12.5px;font-weight:600;color:var(--text-2);margin:10px 0 4px}
 /* vehicle profile picker (Automate > Parameters > Vehicle Specific, 2026-09-17) */
 .vp-search{position:relative}
 .vp-search svg{position:absolute;left:11px;top:50%;width:15px;height:15px;transform:translateY(-50%);color:var(--text-3);pointer-events:none}
@@ -760,6 +769,7 @@ input[type="range"]:focus-visible::-webkit-slider-thumb{box-shadow:0 0 0 4px var
     <a class="hdr-warn" id="sleepwarn" href="#/power" hidden title="Sleep mode is off: open Power Saving"></a>
     <a class="hdr-warn" id="apwarn" href="#/settings/wifi" hidden title="The access point still has the factory password: open WiFi settings"></a>
     <button class="hbtn" id="themebtn" title="Toggle theme" aria-label="Theme"></button>
+    <button class="hbtn" id="logoutbtn" title="Log out" aria-label="Log out" hidden><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg></button>
     <button id="submitbtn" disabled>
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"></path><path d="M17 21v-8H7v8M7 3v5h8"></path></svg>
       <span id="submitlabel">Saved</span>
@@ -811,6 +821,68 @@ async function api(path,opts={}){
   return data;
 }
 async function tryGet(p){try{return await api(p);}catch{return null;}}
+/* ---- the admin password (2026-12-04). The page logs in once
+   (POST /api/auth/login) and the device hands the browser a session cookie
+   that no script can read. Every request of the page to its device says that
+   it is the page (X-WiCAN-Page): a 401 then comes without the browser's own
+   password prompt, and the login form is shown over everything. A firmware
+   without /api/auth/state (before 6.0.0-beta.18) is asked nothing here: the
+   browser's own prompt does the job there, as it always did.
+   A firmware that makes the password mandatory (`mandatory` in the state)
+   shows nothing until the first one is set: the page then puts the form for
+   it over everything, in the login form's place. */
+const auth={known:false,required:false,set:false,in:true,how:"open",mandatory:false,setup:false};
+const _fetch=window.fetch.bind(window);
+const ownUrl=u=>typeof u==="string"&&(u.startsWith("/")||(API!==""&&u.startsWith(API)));
+window.fetch=async(u,o)=>{
+  if(!ownUrl(u))return _fetch(u,o);
+  const r=await _fetch(u,{...(o||{}),headers:{"X-WiCAN-Page":"1",...((o&&o.headers)||{})}});
+  if(r.status===401&&auth.known&&!u.includes("/api/auth/"))(authFirst()?firstShow:loginShow)();
+  return r;
+};
+async function authState(){
+  try{const s=await api("/api/auth/state");
+    if(s&&typeof s.required==="boolean"){auth.known=true;auth.required=s.required;auth.set=!!s.password_set;auth.in=!!s.authenticated;auth.how=s.how||"";auth.mandatory=!!s.mandatory;auth.setup=!!s.setup;}
+  }catch{}
+  const b=$("#logoutbtn");if(b)b.hidden=!(auth.known&&auth.required&&auth.how==="session");
+  return auth;
+}
+/* a wait the device asked for: the button counts it down */
+function waitOn(btn,label,secs){
+  let left=secs|0;clearInterval(btn._t);
+  const tick=()=>{if(left<=0){clearInterval(btn._t);btn.disabled=false;btn.textContent=label;return;}btn.disabled=true;btn.textContent=label+" ("+left+" s)";left--;};
+  tick();if(left>=0)btn._t=setInterval(tick,1000);
+}
+async function authPost(path,body){
+  const r=await _fetch(API+path,{method:"POST",headers:{"Content-Type":"application/json","X-WiCAN-Page":"1"},body:JSON.stringify(body||{})});
+  let d=null;try{d=await r.json();}catch{}
+  return{status:r.status,ok:r.ok,d:d||{}};
+}
+function loginShow(){
+  if($("#login"))return;
+  /* a user name field a password manager can file the password under */
+  const user=h("input",{type:"text",name:"username",autocomplete:"username",value:"admin",style:"display:none",tabindex:"-1","aria-hidden":"true"});
+  const pw=h("input",{type:"password",name:"password",autocomplete:"current-password","aria-label":"Admin password",placeholder:"Admin password",required:true});
+  const note=h("div",{class:"pwnote",role:"alert"});
+  const btn=h("button",{class:"btn pri",type:"submit"},"Log in");
+  const form=h("form",{class:"modal",onsubmit:async e=>{
+      e.preventDefault();if(btn.disabled)return;
+      btn.disabled=true;note.textContent="";
+      let a;try{a=await authPost("/api/auth/login",{password:pw.value});}
+      catch{note.textContent="WiCAN did not answer. Check the connection and try again.";btn.disabled=false;return;}
+      /* 409: the password was switched off in the meantime, nothing to log in to */
+      if(a.ok||a.status===409){location.reload();return;}
+      btn.disabled=false;
+      note.textContent=a.status===401?"Wrong password.":a.status===429?"Too many wrong passwords from this device. Wait and try again.":(a.d.error||("HTTP "+a.status));
+      if(a.d.retry_after>0)waitOn(btn,"Log in",a.d.retry_after);
+      pw.select();
+    }},
+    h("h3",{},"WiCAN"),h("p",{},"This WiCAN asks for its admin password."),
+    user,pw,note,h("div",{class:"acts"},btn));
+  document.body.append(h("div",{id:"login"},form));
+  setTimeout(()=>pw.focus(),30);
+}
+async function logout(){try{await authPost("/api/auth/logout");}catch{}location.reload();}
 function toast(msg,kind=""){const t=h("div",{class:"toast "+kind},
   h("span",{html:'<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>'}),msg);
   $("#toasts").append(t);setTimeout(()=>{t.style.opacity=0;setTimeout(()=>t.remove(),250);},3200);}
@@ -1509,6 +1581,7 @@ async function refreshSettingsList(){const list=await tryGet("/api/settings");if
 async function restartNow(){try{await api("/api/restart",{method:"POST"});}catch(e){if(e&&e.status===409){toast(e.message,"err");return;}}expectReboot("Restarting");}
 function expectReboot(reason="Rebooting"){conn.rebootUntil=Date.now()+95000;setConn("reboot",reason+", waiting for the device…");}
 async function ping(){
+  if($("#login"))return; /* the login form is up: nothing is asked behind it */
   try{const st=await api("/api/status");conn.status=st;
     conn.wifi=await tryGet("/api/wifi/status");
     paintApWarn();paintNlBar();paintSdBar();paintVehBar();
@@ -1733,7 +1806,7 @@ const LABELS={
   /* led / rtc / battery / button / http / cmdline / usb_acm_cli */
   idle_mode:"Idle LED",idle_r:"Idle red",idle_g:"Idle green",idle_b:"Idle blue",
   sntp:"Sync time from the internet (SNTP)",ntp_server:"NTP server",ntp_server2:"Backup NTP server",sync_interval_h:"Sync interval (h)",
-  poll_s:"Poll interval (s)",hold_s:"Hold to reset (s)",auth_enabled:"Require a password",auth_password:"Web password",
+  poll_s:"Poll interval (s)",hold_s:"Hold to reset (s)",auth_enabled:"Require a password",
   uart:"UART console","usb_acm_cli.gps":"USB GPS receiver","usb_acm_cli.console":"ESPNetLink console over USB",
   /* config_backup (issue #979, 2026-10-11) */
   "config_backup.auto_copy":"Keep the copies up to date",
@@ -1876,7 +1949,7 @@ const PLACEHOLDER={
   client_id:"optional",topic_prefix:"optional",can_filter:"7E8",can_mask:"7FF",address:"10.0.0.2",routes:"10.66.0.0/24, 192.168.1.0/24",
   udp_host:"192.168.1.10",vehicle:"No profile loaded",std_init:"ATSP6;",custom_init:"optional AT chain",specific_init:"optional AT chain",
   dtc_init:"optional AT chain",dtc_rxheader:"7E8",dtc_uds_txid:"7E0",dtc_uds_rxid:"7E8",pub_topic:"~/can/rx",sub_topic:"~/can/tx",
-  ca_file:"optional",auth_password:"8+ characters",
+  ca_file:"optional",
 };
 const dictGet=(m,comp,key)=>(comp?m[comp+"."+key]:undefined)??m[key];
 const fieldLabel=(key,comp)=>dictGet(LABELS,comp,key)||flabel(key);
@@ -6846,6 +6919,66 @@ async function socketServersFoot(vals){
    here makes a token: an app asks for its own. No row at all when the device
    does not answer the list (the page in front of a firmware without the
    routes). */
+/* Web server (All Settings): the admin password itself (2026-12-04). It is
+   no setting any more: the device keeps a salted hash in a record of its own,
+   and a new password holds at once, without Submit and without a restart
+   (POST /api/auth/password). While a password is asked for, the current one
+   is asked again here. A new password signs every app and every other
+   browser out. No row in front of a firmware without the route. */
+function passwordDialog(st){return new Promise(res=>{
+  const root=$("#modal-root");
+  const close=v=>{root.classList.remove("on");root.replaceChildren();root.onclick=null;res(v);};
+  const fld=(ac,label)=>h("input",{type:"password",autocomplete:ac,"aria-label":label});
+  const cur=fld("current-password","Current password"),nw=fld("new-password","New password"),rep=fld("new-password","New password again");
+  const min=st.min_length||8;
+  const note=h("div",{class:"pwnote",role:"alert"});
+  const btn=h("button",{class:"btn pri",type:"submit"},st.password_set?"Change password":"Set password");
+  const form=h("form",{class:"modal pwdlg",onsubmit:async e=>{
+      e.preventDefault();if(btn.disabled)return;
+      if(nw.value.length<min){note.textContent="The new password needs "+min+" characters at least.";nw.focus();return;}
+      if(nw.value!==rep.value){note.textContent="The two new passwords are not the same.";rep.focus();return;}
+      btn.disabled=true;note.textContent="";
+      let a;try{a=await authPost("/api/auth/password",{current:cur.value,new:nw.value});}
+      catch{note.textContent="WiCAN did not answer. Check the connection and try again.";btn.disabled=false;return;}
+      if(a.ok){
+        /* the device asks for the password from now on and this browser has
+           no session yet (the password was just set on an open device): log in */
+        if(a.d.required&&auth.how!=="session"){try{await authPost("/api/auth/login",{password:nw.value});}catch{}}
+        close(a.d);return;}
+      btn.disabled=false;
+      note.textContent=a.status===403&&st.required?"The current password is wrong.":a.status===429?"Too many wrong passwords from this device. Wait and try again.":(a.d.error||("HTTP "+a.status));
+      if(a.d.retry_after>0)waitOn(btn,btn.textContent.replace(/ \(\d+ s\)$/,""),a.d.retry_after);
+    }},
+    h("h3",{},st.password_set?"Change the admin password":"Set the admin password"),
+    h("p",{},"The password of this page and of the API. "+min+" characters at least. Apps that hold an app token and other browsers are signed out."),
+    h("input",{type:"text",name:"username",autocomplete:"username",value:"admin",style:"display:none",tabindex:"-1","aria-hidden":"true"}),
+    st.required&&st.password_set?h("label",{},"Current password"):null,st.required&&st.password_set?cur:null,
+    h("label",{},"New password"),nw,h("label",{},"New password again"),rep,note,
+    h("div",{class:"acts"},h("button",{class:"btn",type:"button",onclick:()=>close(null)},"Cancel"),btn));
+  root.replaceChildren(form);root.classList.add("on");
+  root.onclick=e=>{if(e.target===root)close(null);};
+  setTimeout(()=>(st.required&&st.password_set?cur:nw).focus(),30);
+});}
+async function adminPasswordFoot(){
+  const first=await tryGet("/api/auth/state");
+  if(!first||typeof first.password_set!=="boolean")return null;
+  const line=h("div",{class:"help",style:"grid-column:auto","data-pwstate":""});
+  const btn=h("button",{class:"btn sm",type:"button","data-pwchange":"",onclick:async()=>{
+    const st=await tryGet("/api/auth/state");if(!st)return;
+    const done=await passwordDialog(st);if(!done)return;
+    toast(st.password_set?"Password changed":"Password set","ok");
+    await authState();paint(await tryGet("/api/auth/state")||{...st,password_set:true});
+    /* the apps were signed out: the list under this row says so */
+    const tl=$("[data-apptokens]");if(tl&&tl._reload)tl._reload();
+  }});
+  function paint(s){
+    line.textContent=s.password_set?(s.mandatory?"A password is set. It can be changed, not removed.":"A password is set."):"No password is set. “Require a password” does nothing until one is.";
+    btn.textContent=s.password_set?"Change password":"Set password";
+  }
+  paint(first);
+  return h("div",{class:"frow"},h("label",{},"Admin password"),
+    h("div",{class:"ctl",style:"display:grid;grid-template-columns:minmax(0,1fr) auto;gap:12px;align-items:center"},line,btn));
+}
 async function appTokensFoot(){
   const first=await tryGet("/api/auth/tokens");
   if(!first||!Array.isArray(first.tokens))return null;
@@ -6870,6 +7003,8 @@ async function appTokensFoot(){
       :[h("div",{class:"help",style:"padding-top:9px"},"No app holds a token.")]));
   }
   paint(first);
+  /* a new admin password signs every app out: the row above asks for a fresh list */
+  list._reload=async()=>{const now=await tryGet("/api/auth/tokens");if(now&&Array.isArray(now.tokens))paint(now);};
   return h("div",{class:"frow"},
     h("label",{},h("span",{class:"rowflex",style:"gap:2px;margin-top:-4px"},"App tokens", /* the button is taller than the text: the label stays on the line of the others */
       infoBtn("About app tokens","App tokens","An app token is a key of its own that WiCAN hands to an app, such as the Home Assistant integration, so the app does not have to keep your admin password. The app asks you for the password once and exchanges it for its token; WiCAN keeps up to "+(first.cap||8)+". Revoke signs one app out, and changing the admin password signs every app out."))),

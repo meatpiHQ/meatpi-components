@@ -1121,7 +1121,7 @@ With "Require a password" on, an app (the Home Assistant integration)
 exchanges the admin password once for a key of its own, an app token
 (`http_server_manager/README.md` "App tokens"). The page names the apps
 that hold one and can sign one out. It sits where the password is set: All
-Settings > Web server, one row "App tokens" under "Web password"
+Settings > Web server, one row "App tokens" under "Admin password"
 (`appTokensFoot()`, appended to the group the way the Socket servers note
 is).
 
@@ -1195,6 +1195,74 @@ Probe: the firmware checkout's `tools/webui_preview/probe_security_log.mjs`
 (`SECURITY LOG PROBE PASS`, 41 checks, in Chrome through playwright because
 the button's place and the list's scrolling on a phone are part of the
 claim; the mock's `securityLog` and `securityLogReads`).
+
+## The admin password: the login form and the password dialog (2026-12-04)
+
+The device keeps a salted hash of the admin password and hands a browser
+that logs in a session cookie (`http_server_manager/README.md` "Admin
+password"). Until then the page had no login of its own: the browser's
+Basic prompt did the job, and the password was a field of the Web server
+group, staged with Submit.
+
+**The login form.** `boot()` asks `GET /api/auth/state` first. A device
+that asks for a password this browser has not shown gets the login form
+(`loginShow()`) over everything, and nothing else is asked: no status
+poll, no page. The device serves the page's own files without a login, so
+the form can load at all.
+
+- one field and `Log in` at the right edge under it; a hidden user name
+  field (`admin`) so a password manager files the password under a name;
+  `autocomplete="current-password"`
+- `POST /api/auth/login`: 200 reloads the page (the cookie is set by the
+  device, `HttpOnly`: no script reads it); 401 says "Wrong password.";
+  429 says that this device has to wait. A `retry_after` in either answer
+  is counted down on the button (`Log in (4 s)`), which stays disabled
+  meanwhile; 409 (the password was switched off meanwhile) reloads
+- every request of the page to its device carries `X-WiCAN-Page: 1` (a
+  wrapper around `fetch`): the device then answers a 401 without the Basic
+  challenge, so the browser's own prompt never comes up in front of the
+  form. A 401 on any route while the page is open (the login ended: a
+  restart, an hour without a request, a new password set elsewhere) brings
+  the form back by itself
+- `Log out` is a button in the header beside the theme button, shown only
+  while this browser is logged in with a session (`how` = `session`):
+  `POST /api/auth/logout`, then a reload, which shows the form
+- a firmware without `/api/auth/state` is asked nothing: no form, no
+  button, the browser's prompt as before
+
+**The password row.** All Settings > Web server has a row "Admin password"
+between "Require a password" and "App tokens" (`adminPasswordFoot()`):
+one line ("A password is set." or "No password is set. “Require a
+password” does nothing until one is.") and one button at the right edge,
+`Set password` or `Change password`. The password is no field of the form
+and is never part of Submit.
+
+- the dialog (`passwordDialog()`): the new password twice, and the current
+  one first while the device asks for a password. The length rule comes
+  from the device's `min_length` and is checked before anything is sent,
+  as is that the two are the same
+- `POST /api/auth/password`: 200 closes the dialog with a toast
+  ("Password set" / "Password changed"); a wrong current password (403)
+  and a wait (429, counted down on the button) are told in the dialog
+- a new password signs every app and every other browser out: the row
+  says so in the dialog's text, and the App tokens list under it is read
+  again. This browser stays logged in; when the password was set on an
+  open device with the switch already on, the page logs in with the new
+  password by itself
+- a device without the route gets no row
+
+Probe: `tools/webui_preview/probe_login.mjs` (`LOGIN PROBE PASS`, 29
+checks, in Chrome through playwright: the form covers the page and nothing
+is asked behind it, the countdown, login and logout across the page's own
+reload, the dialog with and without the current password, the buttons at
+the right edge on a desktop and on a phone, a login the device no longer
+knows, a firmware without the routes; the mock's `auth`, `authPosts` and
+`authGated`). It found two things on its first runs: the form's message
+line had taken the box of the page's `.note` class (it has its own class
+now, `.pwnote`), and the hidden `Log out` button was on the screen all the
+same, because the header buttons' `display` beats the `hidden` attribute
+(`#logoutbtn[hidden]{display:none}`; the probe asks what is on the screen,
+not the attribute).
 
 ## Secrets the device does not return (2026-12-03)
 

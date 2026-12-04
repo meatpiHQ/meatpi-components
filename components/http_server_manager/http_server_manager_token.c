@@ -33,11 +33,13 @@
  *
  *        The device keeps the SHA-256 of each token under its name, eight
  *        names at most, in NVS (a record of its own, not a setting: it
- *        changes at run time and must hold at once). The record carries a
- *        tag of the admin password the tokens were made under: after a
- *        change of the password (or a factory reset) the next boot drops
- *        them all, so a new password signs every app out. The pure rules
- *        are in http_server_manager_token_core.c.
+ *        changes at run time and must hold at once). A new admin password
+ *        signs every app out, at once (hsm_tokens_revoke_all). The record
+ *        also carries a tag of the password's record the tokens were made
+ *        under, so a store that does not belong to the password on hand
+ *        (an NVS partition written from outside, a password set by an
+ *        older firmware in between) is dropped at boot. The pure rules are
+ *        in http_server_manager_token_core.c.
  */
 #include "http_server_manager_private.h"
 
@@ -76,30 +78,25 @@ static uint32_t    s_uses[HSM_TOKEN_MAX];  /* accepted requests since boot */
 static SemaphoreHandle_t s_lock;
 static StaticSemaphore_t s_lock_buf;       /* internal: FreeRTOS object */
 
-static bool sha256(const void *data, size_t len,
-                   uint8_t out[HSM_TOKEN_HASH_LEN])
-{
-    size_t n = 0;
+_Static_assert(TOK_TAG_LEN == HSM_CRED_TAG_LEN, "the record's tag field");
+_Static_assert(HSM_TOKEN_HASH_LEN == HSM_SHA256_LEN, "a token's hash");
 
-    return psa_hash_compute(PSA_ALG_SHA_256, data, len, out,
-                            HSM_TOKEN_HASH_LEN, &n) == PSA_SUCCESS &&
-           n == HSM_TOKEN_HASH_LEN;
-}
-
-/* what ties the stored tokens to the admin password of their day */
-static void password_tag(uint8_t out[TOK_TAG_LEN])
+/* what tied the stored tokens to the admin password while the settings
+   file held it in clear (until 2026-12-04) */
+static void password_tag_v1(const char *clear, uint8_t out[TOK_TAG_LEN])
 {
     char buf[96];
     uint8_t hash[HSM_TOKEN_HASH_LEN];
-    int n = snprintf(buf, sizeof(buf), "wican app tokens:%s",
-                     hsm_auth_password());
+    int n = snprintf(buf, sizeof(buf), "wican app tokens:%s", clear);
 
     memset(out, 0, TOK_TAG_LEN);
 
-    if (n > 0 && (size_t)n < sizeof(buf) && sha256(buf, (size_t)n, hash))
+    if (n > 0 && (size_t)n < sizeof(buf) && hsm_sha256(buf, (size_t)n, hash))
     {
         memcpy(out, hash, TOK_TAG_LEN);
     }
+
+    memset(buf, 0, sizeof(buf));
 }
 
 /* ---- the record in NVS (through flash_jobs: the server task's stack is in
@@ -175,7 +172,7 @@ void hsm_tokens_boot(void)
 
     int n = hsm_token_count(s_store.tokens);
 
-    password_tag(tag);
+    hsm_cred_tag(tag);
 
     if (n == 0)
     {
@@ -199,71 +196,23 @@ void hsm_tokens_boot(void)
 
 /* ---- the check ------------------------------------------------------------------ */
 
-typedef struct
+int hsm_tokens_find_secret(const char *secret)
 {
-    int slot;
-} scan_ctx_t;
-
-static int secret_fn(const char *secret, void *ctx)
-{
-    scan_ctx_t *c = ctx;
     uint8_t hash[HSM_TOKEN_HASH_LEN];
 
-    if (hsm_auth_equal_flat(secret, hsm_auth_password()))
+    /* only what looks like a token is hashed */
+    if (s_lock == NULL || secret == NULL || !hsm_token_format_ok(secret) ||
+        !hsm_sha256(secret, HSM_TOKEN_LEN, hash))
     {
-        return HSM_AUTH_PASSWORD;
-    }
-
-    /* only what looks like a token is hashed: a wrong password costs no
-       SHA-256 */
-    if (s_lock == NULL || !hsm_token_format_ok(secret) ||
-        !sha256(secret, HSM_TOKEN_LEN, hash))
-    {
-        return 0;
+        return -1;
     }
 
     xSemaphoreTake(s_lock, portMAX_DELAY);
-    c->slot = hsm_token_find_hash(s_store.tokens, hash);
+
+    int slot = hsm_token_find_hash(s_store.tokens, hash);
+
     xSemaphoreGive(s_lock);
-    return (c->slot >= 0) ? HSM_AUTH_TOKEN : 0;
-}
-
-hsm_auth_kind_t hsm_tokens_classify(const char *auth_hdr,
-                                    const char *cookie_hdr, int *token_slot)
-{
-    scan_ctx_t ctx = { .slot = -1 };
-    hsm_auth_kind_t kind = HSM_AUTH_OPEN;
-
-    if (hsm_auth_enabled())
-    {
-        kind = (hsm_auth_kind_t)hsm_auth_scan(auth_hdr, cookie_hdr, secret_fn,
-                                              &ctx);
-    }
-
-    if (token_slot != NULL)
-    {
-        *token_slot = (kind == HSM_AUTH_TOKEN) ? ctx.slot : -1;
-    }
-
-    return kind;
-}
-
-hsm_auth_kind_t hsm_request_auth(httpd_req_t *req, int *token_slot)
-{
-    char auth[192] = "";
-    char cookie[512] = "";
-
-    if (hsm_auth_enabled())
-    {
-        /* oversized headers stay empty -> auth fails closed */
-        (void)httpd_req_get_hdr_value_str(req, "Authorization", auth,
-                                          sizeof(auth));
-        (void)httpd_req_get_hdr_value_str(req, "Cookie", cookie,
-                                          sizeof(cookie));
-    }
-
-    return hsm_tokens_classify(auth[0] != '\0' ? auth : NULL,
-                               cookie[0] != '\0' ? cookie : NULL, token_slot);
+    return slot;
 }
 
 void hsm_tokens_used(int slot)
@@ -279,7 +228,7 @@ void hsm_tokens_used(int slot)
 static esp_err_t store_commit(void)
 {
     s_store.version = TOK_VERSION;
-    password_tag(s_store.pw_tag);
+    hsm_cred_tag(s_store.pw_tag);
 
     esp_err_t err = flash_jobs_run(save_job, NULL);
 
@@ -301,7 +250,7 @@ static esp_err_t tokens_create(const char *name, char out[HSM_TOKEN_LEN + 1])
     esp_fill_random(rnd, sizeof(rnd));
     hsm_token_format(rnd, out);
 
-    if (s_lock == NULL || !sha256(out, HSM_TOKEN_LEN, hash))
+    if (s_lock == NULL || !hsm_sha256(out, HSM_TOKEN_LEN, hash))
     {
         return ESP_FAIL;
     }
@@ -344,6 +293,74 @@ esp_err_t hsm_tokens_revoke(const char *name)
     return err;
 }
 
+int hsm_tokens_revoke_all(void)
+{
+    if (s_lock == NULL)
+    {
+        return 0;
+    }
+
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+
+    int n = hsm_token_count(s_store.tokens);
+
+    /* the tag follows the new password's record even when no token was
+       stored: store_commit() writes it */
+    memcpy(s_undo, s_store.tokens, sizeof(s_undo));
+    memset(s_store.tokens, 0, sizeof(s_store.tokens));
+    memset(s_uses, 0, sizeof(s_uses));
+
+    if (n > 0 && store_commit() != ESP_OK)
+    {
+        /* the write failed and store_commit() put the table back: gone
+           from RAM all the same, and the stored ones carry the tag of the
+           old password's record, so the next boot drops them */
+        memset(s_store.tokens, 0, sizeof(s_store.tokens));
+    }
+
+    xSemaphoreGive(s_lock);
+
+    if (n > 0)
+    {
+        ESP_LOGI(TAG, "a new admin password: %d app token(s) revoked", n);
+    }
+
+    return n;
+}
+
+void hsm_tokens_retag_v1(const char *clear)
+{
+    uint8_t old_tag[TOK_TAG_LEN];
+    uint8_t new_tag[TOK_TAG_LEN];
+
+    /* boot, before the tokens are read for use: one task, no lock yet */
+    memset(&s_store, 0, sizeof(s_store));
+
+    if (flash_jobs_run(load_job, NULL) != ESP_OK ||
+        hsm_token_count(s_store.tokens) == 0)
+    {
+        return;
+    }
+
+    password_tag_v1(clear, old_tag);
+    hsm_cred_tag(new_tag);
+
+    if (memcmp(s_store.pw_tag, old_tag, TOK_TAG_LEN) != 0)
+    {
+        return; /* not that password's tokens: the boot check judges them */
+    }
+
+    memcpy(s_store.pw_tag, new_tag, TOK_TAG_LEN);
+
+    esp_err_t err = flash_jobs_run(save_job, NULL);
+
+    if (err != ESP_OK)
+    {
+        ESP_LOGW(TAG, "the app tokens could not be carried over to the "
+                 "password's new record: %s", esp_err_to_name(err));
+    }
+}
+
 int hsm_tokens_snapshot(hsm_token_t *out, uint32_t *uses)
 {
     memset(out, 0, sizeof(hsm_token_t) * HSM_TOKEN_MAX);
@@ -372,8 +389,9 @@ static esp_err_t send_json(httpd_req_t *req, const char *status,
 }
 
 /* POST /api/auth/token {"name":"..."}: a token for that name, shown once.
- * Only the admin password itself may ask: a token that could make tokens
- * would outlive its own revocation. */
+ * Only the admin password itself may ask (sent with the request, or a
+ * login made with it): a token that could make tokens would outlive its
+ * own revocation. */
 static esp_err_t token_post_handler(httpd_req_t *req)
 {
     hsm_auth_kind_t kind = hsm_request_auth(req, NULL);
@@ -385,30 +403,20 @@ static esp_err_t token_post_handler(httpd_req_t *req)
                          "is needed\"}");
     }
 
-    if (kind != HSM_AUTH_PASSWORD)
+    if (kind != HSM_AUTH_PASSWORD && kind != HSM_AUTH_SESSION)
     {
+        /* an app token, or the link credential of a paired Bluetooth link */
         return send_json(req, "403 Forbidden",
                          "{\"error\":\"an app token cannot create tokens: "
                          "the admin password is needed\"}");
     }
 
     char body[256];
-    size_t len = req->content_len;
-    size_t got = 0;
 
-    while (len > 0 && len < sizeof(body) && got < len)
+    if (!hsm_read_body(req, body, sizeof(body)))
     {
-        int r = httpd_req_recv(req, body + got, len - got);
-
-        if (r <= 0)
-        {
-            break;
-        }
-
-        got += (size_t)r;
+        body[0] = '\0';
     }
-
-    body[(got == len && len < sizeof(body)) ? len : 0] = '\0';
 
     char name[HSM_TOKEN_NAME_MAX] = "";
     cJSON *doc = cJSON_Parse(body);
@@ -449,6 +457,7 @@ static esp_err_t token_post_handler(httpd_req_t *req)
     char out[HSM_TOKEN_NAME_MAX + HSM_TOKEN_LEN + 32];
 
     ESP_LOGI(TAG, "app token '%s' created", name);
+    hsm_security_note_req(HTTP_SECURITY_TOKEN_CREATED, req, name);
     snprintf(out, sizeof(out), "{\"name\":\"%s\",\"token\":\"%s\"}", name,
              token);
     return send_json(req, "200 OK", out);
@@ -516,6 +525,15 @@ static esp_err_t token_delete_handler(httpd_req_t *req)
                          "{\"error\":\"?name=<the token's name>\"}");
     }
 
+    if (kind == HSM_AUTH_LINK)
+    {
+        /* a paired Bluetooth link is no admin password: an app that pairs
+           must not sign the owner's other apps out */
+        return send_json(req, "403 Forbidden",
+                         "{\"error\":\"the admin password is needed to "
+                         "revoke a token\"}");
+    }
+
     if (kind == HSM_AUTH_TOKEN)
     {
         hsm_token_t table[HSM_TOKEN_MAX];
@@ -532,6 +550,11 @@ static esp_err_t token_delete_handler(httpd_req_t *req)
     }
 
     esp_err_t err = hsm_tokens_revoke(name);
+
+    if (err == ESP_OK)
+    {
+        hsm_security_note_req(HTTP_SECURITY_TOKEN_REVOKED, req, name);
+    }
 
     if (err == ESP_ERR_NOT_FOUND)
     {

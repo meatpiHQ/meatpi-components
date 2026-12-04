@@ -158,9 +158,88 @@ typedef bool (*http_lock_gate_fn_t)(int method, const char *uri);
 esp_err_t http_server_manager_set_lock_gate(http_lock_gate_fn_t fn);
 
 /** The TCP port the server listens on (80 unless overridden at build
- *  time) - for in-device clients that replay requests over loopback
+ *  time): for in-device clients that replay requests over loopback
  *  (ble_http). */
 uint16_t http_server_manager_port(void);
+
+/**
+ * The link credential (2026-12-04): what an in-device client shows when it
+ * forwards the requests of a local link that it has authenticated itself
+ * and that cannot carry the admin password (ble_http: a paired Bluetooth
+ * link whose passkey is the owner's own). Sent as `Authorization: Bearer
+ * <credential>` over loopback.
+ *
+ * 128 random bits made at every boot, kept in RAM only. The server takes
+ * it only on a connection the unit made to itself (both addresses
+ * loopback), so it is worth nothing to a client on a network. A request
+ * that shows it passes where an app token passes: it cannot create or
+ * revoke app tokens, and changing the admin password still needs the
+ * current one.
+ *
+ * The caller answers for the link: it must send the credential only for a
+ * request that arrived on a link it holds to be the owner's.
+ *
+ * @param out      Gets the credential, NUL-terminated.
+ * @param out_len  At least HTTP_SERVER_MANAGER_LINK_CREDENTIAL_LEN.
+ * @return ESP_OK; ESP_ERR_INVALID_ARG; ESP_ERR_INVALID_STATE before the
+ *         server's settings were applied (no credential exists yet).
+ */
+#define HTTP_SERVER_MANAGER_LINK_CREDENTIAL_LEN 37
+esp_err_t http_server_manager_link_credential(char *out, size_t out_len);
+
+/**
+ * The admin password as a rule of the product (2026-12-04, items A2 and A5
+ * of the EU cybersecurity list). Off, the default: the password is the
+ * owner's choice, "Require a password" is a switch and the password can be
+ * removed. On:
+ *
+ *  - a stored password is asked for whatever the switch says, and it can be
+ *    changed but not removed;
+ *  - while none is stored, the device shows nothing: the page (its embedded
+ *    files), `GET /api/auth/state` and the route that sets the first
+ *    password answer, every other request is refused with 401 and a body
+ *    that says why. The page asks for the first password at the next visit.
+ *
+ * The composition root calls it once, before the settings' boot apply
+ * (settings_manager_start()).
+ */
+void http_server_manager_set_password_mandatory(bool mandatory);
+
+/**
+ * @brief The setup window of a device that is not set up yet: only the page
+ *        (its embedded files), `GET /api/auth/state` and the routes
+ *        registered under @p prefix answer. Every other request, WebSocket
+ *        handshakes included, is refused with 403 and a body that carries
+ *        `"setup":true`, whatever credential it shows; nothing is judged
+ *        and nothing is counted. The state route says `"setup":true`, so
+ *        the page shows the setup form and nothing else.
+ *
+ * @param prefix  e.g. "/api/setup/": starts and ends with a slash, at most
+ *                23 characters. NULL or "" lifts the restriction.
+ * @return ESP_ERR_INVALID_ARG for a prefix of another shape.
+ *
+ * The composition root calls it before http_server_manager_start().
+ */
+esp_err_t http_server_manager_serve_only(const char *prefix);
+
+/** Why @p password cannot be an admin password (8 to 64 bytes, no control
+ *  character): a text for the user, or NULL when it can. */
+const char *http_server_manager_password_reason(const char *password);
+
+/** True when an admin password is stored. */
+bool http_server_manager_admin_password_set(void);
+
+/**
+ * @brief Store an admin password without a current one: for the device's
+ *        own setup, which sits behind a button on the device. Every app
+ *        token is revoked and every login ends, as when the route changes
+ *        the password. Blocks for one derivation (about a second). Not for
+ *        a route handler: while the server runs, the work is done on the
+ *        server's task and this call waits for it.
+ * @return ESP_ERR_INVALID_ARG when http_server_manager_password_reason()
+ *         has a reason, ESP_FAIL when the record could not be written.
+ */
+esp_err_t http_server_manager_set_admin_password(const char *password);
 
 /** Occupancy of the route table (boot health report): routes registered so
  *  far, WebSocket channels included, and the table's size. A registration
@@ -194,6 +273,41 @@ httpd_handle_t http_server_manager_handle(void);
 #define HTTP_SERVER_MANAGER_CLOSE_HOOKS 4
 typedef void (*http_session_close_fn_t)(int sockfd);
 esp_err_t http_server_manager_register_close_hook(http_session_close_fn_t fn);
+
+/**
+ * The server's security events (2026-12-04), for one listener: who logged
+ * in, who was refused, and what was done to the admin password and the app
+ * tokens. The composition root sets the listener and files the events in
+ * the security log. Called on the task that served the request (or on the
+ * setup's, for a password the device's own setup set): the listener must
+ * not block and must not call back into the server. @p peer is the
+ * client's address as text ("" when there is none), @p detail a word for
+ * the record (a token's name, an origin), never a secret.
+ */
+typedef enum
+{
+    HTTP_SECURITY_LOGIN = 0,        /**< the admin password was right        */
+    HTTP_SECURITY_LOGIN_FAILED,     /**< a wrong admin password              */
+    HTTP_SECURITY_LOGOUT,
+    HTTP_SECURITY_TOKEN_REFUSED,    /**< a token or credential not valid     */
+    HTTP_SECURITY_CROSS_SITE,       /**< refused: made by another site's page */
+    HTTP_SECURITY_PASSWORD_SET,     /**< the first admin password            */
+    HTTP_SECURITY_PASSWORD_CHANGED,
+    HTTP_SECURITY_PASSWORD_REMOVED,
+    HTTP_SECURITY_TOKEN_CREATED,    /**< detail: the token's name            */
+    HTTP_SECURITY_TOKEN_REVOKED,    /**< detail: the token's name            */
+} http_security_event_t;
+typedef void (*http_security_sink_fn_t)(http_security_event_t event,
+                                        const char *peer,
+                                        const char *detail);
+void http_server_manager_set_security_sink(http_security_sink_fn_t fn);
+
+/** The address of a request's client as text (an IPv4 address in dotted
+ *  form, an IPv6 address written out), "" when it cannot be told.
+ *  @p out_len of 40 holds every address. For a route that files a
+ *  security event of its own. */
+void http_server_manager_peer_text(httpd_req_t *req, char *out,
+                                   size_t out_len);
 
 #ifdef __cplusplus
 }

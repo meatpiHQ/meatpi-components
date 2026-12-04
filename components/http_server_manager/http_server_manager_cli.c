@@ -30,7 +30,10 @@
  *        diagnostics, and the console itself is behind the device's
  *        console settings). `http tokens` (2026-11-29, issue #1106) lists
  *        the app tokens by name: read-only too, a token is revoked over
- *        the API or by a change of the admin password.
+ *        the API or by a change of the admin password. `http auth`
+ *        (2026-12-04) shows the admin password's state: whether it is
+ *        asked for, the cost of its hash, who is logged in and which
+ *        addresses sent wrong passwords. Never a secret.
  */
 #include <string.h>
 
@@ -63,11 +66,78 @@ static int cmd_http_tokens(void)
     return 0;
 }
 
+/* `http auth`: the admin password's state, never a secret */
+static int cmd_http_auth(void)
+{
+    static hsm_session_t sessions[HSM_SESSION_MAX];
+    static hsm_throttle_t throttle[HSM_THROTTLE_MAX];
+    char text[HSM_ADDR_TEXT];
+    uint32_t iterations = 0;
+    uint32_t last_ms = 0;
+    uint32_t now = hsm_login_snapshot(sessions, throttle);
+
+    hsm_cred_info(&iterations, &last_ms);
+    cmdline_printf("admin password: %s, %s%s\n",
+                   hsm_auth_enabled() ? "asked for"
+                   : hsm_auth_first() ? "the first one has to be set"
+                                      : "not asked for",
+                   hsm_cred_present() ? "one is stored" : "none stored",
+                   hsm_auth_mandatory() ? ", mandatory on this firmware" : "");
+
+    if (hsm_cred_present())
+    {
+        cmdline_printf("  stored as PBKDF2-HMAC-SHA256, %lu rounds; the last "
+                       "derivation took %lu ms\n", (unsigned long)iterations,
+                       (unsigned long)last_ms);
+    }
+
+    cmdline_printf("logins (%d at most, gone after %u min without a "
+                   "request):\n", HSM_SESSION_MAX,
+                   (unsigned)(HSM_SESSION_IDLE_S / 60));
+
+    for (int i = 0; i < HSM_SESSION_MAX; i++)
+    {
+        if (sessions[i].used)
+        {
+            hsm_addr_text(sessions[i].addr, text, sizeof(text));
+            cmdline_printf("  %-39s since %lu s, last request %lu s ago\n",
+                           text, (unsigned long)(now - sessions[i].created_s),
+                           (unsigned long)(now - sessions[i].used_s));
+        }
+    }
+
+    cmdline_printf("wrong passwords (forgotten %u min after the last):\n",
+                   (unsigned)(HSM_THROTTLE_FORGET_S / 60));
+
+    for (int i = 0; i < HSM_THROTTLE_MAX; i++)
+    {
+        if (throttle[i].used &&
+            now - throttle[i].last_fail_s < HSM_THROTTLE_FORGET_S)
+        {
+            uint32_t left = throttle[i].blocked_until_s - now;
+
+            hsm_addr_text(throttle[i].addr, text, sizeof(text));
+            cmdline_printf("  %-39s %u in a row, the last %lu s ago, "
+                           "waits %lu s\n", text, (unsigned)throttle[i].fails,
+                           (unsigned long)(now - throttle[i].last_fail_s),
+                           (unsigned long)(left <= HSM_THROTTLE_CAP_S ? left
+                                                                      : 0));
+        }
+    }
+
+    return 0;
+}
+
 static int cmd_http(int argc, char **argv)
 {
     if (argc > 1 && strcmp(argv[1], "tokens") == 0)
     {
         return cmd_http_tokens();
+    }
+
+    if (argc > 1 && strcmp(argv[1], "auth") == 0)
+    {
+        return cmd_http_auth();
     }
 
     bool all = (argc > 1 && strcmp(argv[1], "-a") == 0);
@@ -133,7 +203,8 @@ esp_err_t hsm_register_cli(void)
         .command = "http",
         .help = "HTTP server: the task's stack placement and the flash audit "
                 "per route (-a: every route served); `http tokens`: the app "
-                "tokens by name",
+                "tokens by name; `http auth`: the admin password's state, "
+                "logins and wrong passwords",
         .func = cmd_http,
     };
 

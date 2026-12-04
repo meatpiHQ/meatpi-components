@@ -411,6 +411,21 @@ Not covered: one unit and one card; a hard cut only (no slowly sagging
 supply); the SQLite format only. **The port was not changed with this
 count**: it is the base for that decision and for the repeat run behind it.
 
+**Decided on 2026-12-04: the port stays as it is for now.** The manual's
+Logger page says what a power cut can do to a SQLite file and names
+`tools/db_recover.py`. Looked into, nothing built: whether the firmware can
+see the supply fall early enough to hold back the next write. The battery
+voltage it reads sits ahead of the input diode and its capacitors, so a
+threshold on it (the chip's ADC monitor interrupt) fires within about 1 to
+5 ms of an unplug, and the capacitors behind the diode carry the unit for
+about as long (estimated from the schematic, not measured). The count says a
+file is open to damage for some hundreds of milliseconds of every batch (one
+random cut in ten hit it with a commit every 5 s). So a voltage watch can
+keep a write from starting on a supply that sags slowly (a starter motor, a
+weak battery), which this count did not try; it cannot let a write that is
+running finish when the plug is pulled. That takes a commit that is atomic
+on the card (the journal) or more energy on the board.
+
 ## Surfaces
 
 - `GET /api/logger`: `names{used, cap, refused}` (the name table: what it

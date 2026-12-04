@@ -56,6 +56,7 @@ typedef struct
     bool started;
     bool failed;
     bool busy;    /* another session was receiving: never abort it */
+    char who[40]; /* the sender's address, for the session's record */
 } ota_upload_ctx_t;
 
 static bool ota_part_begin(const multipart_part_info_t *info, void *user_ctx)
@@ -76,7 +77,8 @@ static bool ota_part_begin(const multipart_part_info_t *info, void *user_ctx)
         return false; /* one image per request */
     }
 
-    esp_err_t err = ota_manager_begin(0); /* multipart: size unknown */
+    /* multipart: size unknown */
+    esp_err_t err = ota_manager_begin_from(0, ctx->who);
 
     if (err != ESP_OK)
     {
@@ -169,6 +171,23 @@ static esp_err_t ota_respond_fail(httpd_req_t *req)
 
     ota_manager_status(&st);
     ota_manager_abort(); /* leave a clean IDLE for the retry */
+
+    /* 2026-12-04: an image without a trusted signature, on a device whose
+       owner has not allowed one: not a broken request, a refused one. The
+       page reads `signature` and names developer mode. */
+    if (st.signing && !st.unsigned_ok && st.state == OTA_MANAGER_FAILED &&
+        (strcmp(st.signature, "none") == 0 ||
+         strcmp(st.signature, "damaged") == 0 ||
+         strcmp(st.signature, "unknown_key") == 0))
+    {
+        cJSON *resp = cJSON_CreateObject();
+
+        cJSON_AddStringToObject(resp, "error", st.error);
+        cJSON_AddStringToObject(resp, "signature", st.signature);
+        httpd_resp_set_status(req, "403 Forbidden");
+        return api_send_json(req, resp);
+    }
+
     return api_send_error(req, "400 Bad Request",
                           (st.error[0] != '\0') ? st.error : "upload failed");
 }
@@ -222,6 +241,8 @@ static esp_err_t ota_upload_handler(httpd_req_t *req)
         /* the HTML-form path (streamed, no full-body buffering) */
         ota_upload_ctx_t ctx = { 0 };
         multipart_upload_config_t cfg = { .rx_buf_size = OTA_RX_BUF };
+
+        http_server_manager_peer_text(req, ctx.who, sizeof(ctx.who));
         static const multipart_upload_handlers_t HANDLERS =
         {
             .on_part_begin = ota_part_begin,
@@ -251,7 +272,10 @@ static esp_err_t ota_upload_handler(httpd_req_t *req)
             return api_send_error(req, "400 Bad Request", "empty body");
         }
 
-        err = ota_manager_begin(req->content_len);
+        char who[40];
+
+        http_server_manager_peer_text(req, who, sizeof(who));
+        err = ota_manager_begin_from(req->content_len, who);
 
         if (err == ESP_ERR_INVALID_STATE)
         {
@@ -329,6 +353,13 @@ static esp_err_t ota_status_handler(httpd_req_t *req)
     cJSON_AddStringToObject(resp, "project_name", st.project_name);
     cJSON_AddStringToObject(resp, "version", st.version);
     cJSON_AddStringToObject(resp, "source", st.piped ? "fw_update" : "upload");
+    /* 2026-12-04: the signature. `signing`: this build names a key and
+       judges every image. `unsigned_ok`: an upload is taken without a
+       trusted signature (no key, or developer mode). `signature`: what the
+       last session found ("" when nothing is judged) */
+    cJSON_AddBoolToObject(resp, "signing", st.signing);
+    cJSON_AddBoolToObject(resp, "unsigned_ok", st.unsigned_ok);
+    cJSON_AddStringToObject(resp, "signature", st.signature);
     return api_send_json(req, resp);
 }
 

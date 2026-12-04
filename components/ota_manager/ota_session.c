@@ -31,6 +31,12 @@
  *        is one of ours: an ESPNetLink image no longer flashes onto a
  *        WiCAN PRO), and an expected SHA-256 is compared before the image
  *        is activated, so the manifest's digest is what decides.
+ *
+ *        2026-12-04: the signature. The digest runs one sector behind the
+ *        stream (the signature covers every byte but the last sector, and a
+ *        multipart upload does not say how long it is), the judge gets the
+ *        sector and the digest of what came before it, and a session that
+ *        requires a signature activates nothing without a trusted one.
  */
 #include <stdbool.h>
 #include <stdio.h>
@@ -161,8 +167,14 @@ void ota_session_set_product(ota_session_t *s, const char *product,
     s->chip_id = chip_id;
 }
 
+void ota_session_set_sig_buffer(ota_session_t *s, uint8_t *buf)
+{
+    s->sig_buf = buf;
+}
+
 esp_err_t ota_session_begin_ex(ota_session_t *s, size_t total_size,
-                               const uint8_t *expected_sha256)
+                               const uint8_t *expected_sha256,
+                               ota_sig_policy_t policy)
 {
     if (s->state == OTA_MANAGER_RECEIVING)
     {
@@ -178,6 +190,9 @@ esp_err_t ota_session_begin_ex(ota_session_t *s, size_t total_size,
     s->project_name[0] = '\0';
     s->version[0] = '\0';
     s->expect_digest = expected_sha256 != NULL;
+    s->policy = policy;
+    s->verdict = OTA_SIG_UNCHECKED;
+    ota_sig_tail_reset(&s->tail, s->sig_buf);
 
     if (s->expect_digest)
     {
@@ -203,7 +218,54 @@ esp_err_t ota_session_begin_ex(ota_session_t *s, size_t total_size,
 
 esp_err_t ota_session_begin(ota_session_t *s, size_t total_size)
 {
-    return ota_session_begin_ex(s, total_size, NULL);
+    return ota_session_begin_ex(s, total_size, NULL, OTA_SIG_POLICY_OFF);
+}
+
+/** True when this session keeps the stream's last sector back. */
+static bool sig_window(const ota_session_t *s)
+{
+    return s->policy != OTA_SIG_POLICY_OFF && s->tail.buf != NULL &&
+           s->ops->hash_update != NULL;
+}
+
+static void hash_emit(void *ctx, const void *data, size_t len)
+{
+    ota_session_t *s = ctx;
+
+    s->ops->hash_update(s->io, data, len);
+}
+
+/** Who signed the file: its last sector and the digest of every byte before
+ *  it go to the judge. Then the sector joins the digest, which is the whole
+ *  file's again (the expected SHA-256 is the file's). */
+static void sig_judge(ota_session_t *s)
+{
+    s->verdict = OTA_SIG_UNCHECKED;
+
+    if (!sig_window(s))
+    {
+        return; /* no buffer or no digest: nothing can be judged */
+    }
+
+    if (s->ops->hash_peek != NULL && s->ops->judge != NULL)
+    {
+        if (s->tail.len == OTA_SIG_SECTOR_LEN &&
+            s->received >= 2U * OTA_SIG_SECTOR_LEN &&
+            (s->received % OTA_SIG_SECTOR_LEN) == 0U)
+        {
+            uint8_t digest[OTA_SIG_DIGEST_LEN];
+
+            s->ops->hash_peek(s->io, digest);
+            s->verdict = s->ops->judge(s->io, s->tail.buf, digest);
+        }
+        else
+        {
+            s->verdict = OTA_SIG_NONE; /* a signed file is whole sectors */
+        }
+    }
+
+    s->ops->hash_update(s->io, s->tail.buf, s->tail.len);
+    s->tail.len = 0;
 }
 
 /** Bytes to the backend (and the digest). */
@@ -216,7 +278,11 @@ static esp_err_t push(ota_session_t *s, const uint8_t *data, size_t len)
         return ESP_OK;
     }
 
-    if (s->ops->hash_update != NULL)
+    if (sig_window(s))
+    {
+        ota_sig_tail_feed(&s->tail, data, len, hash_emit, s);
+    }
+    else if (s->ops->hash_update != NULL)
     {
         s->ops->hash_update(s->io, data, len);
     }
@@ -322,6 +388,18 @@ esp_err_t ota_session_end(ota_session_t *s)
         return ESP_ERR_INVALID_SIZE;
     }
 
+    if (s->policy != OTA_SIG_POLICY_OFF)
+    {
+        sig_judge(s);
+
+        if (s->policy == OTA_SIG_POLICY_REQUIRED &&
+            s->verdict != OTA_SIG_TRUSTED)
+        {
+            fail(s, ota_sig_verdict_text(s->verdict), true);
+            return ESP_ERR_NOT_ALLOWED;
+        }
+    }
+
     if (s->expect_digest && s->ops->hash_final != NULL)
     {
         uint8_t got[32];
@@ -362,5 +440,8 @@ esp_err_t ota_session_abort(ota_session_t *s)
     s->head_len = 0;
     s->head_checked = false;
     s->expect_digest = false;
+    s->policy = OTA_SIG_POLICY_OFF;
+    s->verdict = OTA_SIG_UNCHECKED;
+    s->tail.len = 0;
     return ESP_OK;
 }

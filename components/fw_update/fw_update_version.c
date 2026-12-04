@@ -431,6 +431,13 @@ bool fwu_base_url_valid(const char *base_url, bool *is_http)
     return true;
 }
 
+bool fwu_url_is_https(const char *url)
+{
+    /* the scheme as the client reads it: lower case, and a host behind it */
+    return url != NULL && strncmp(url, "https://", 8) == 0 && url[8] != '\0' &&
+           url[8] != '/';
+}
+
 bool fwu_compose_url(const char *base_url, const char *path, char *out,
                      size_t cap)
 {

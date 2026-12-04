@@ -90,7 +90,7 @@ static void parse_ok(const char *doc)
 
     TEST_ASSERT_EQUAL_MESSAGE(FWU_PARSE_OK,
                               fwu_manifest_parse(doc, strlen(doc), "wican_pro",
-                                                 false, &s_m, err, sizeof(err)),
+                                                 &s_m, err, sizeof(err)),
                               err);
 }
 
@@ -276,32 +276,32 @@ static void test_manifest_refusals(void)
     static const char empty[] = HEAD("wican_pro") TAIL;
 
     TEST_ASSERT_EQUAL(FWU_PARSE_INVALID,
-                      fwu_manifest_parse("not json", 8, "wican_pro", false,
+                      fwu_manifest_parse("not json", 8, "wican_pro",
                                          &s_m, err, sizeof(err)));
     TEST_ASSERT_EQUAL(FWU_PARSE_INVALID,
                       fwu_manifest_parse(no_schema, strlen(no_schema), "wican_pro",
-                                         false, &s_m, err, sizeof(err)));
+                                         &s_m, err, sizeof(err)));
     TEST_ASSERT_EQUAL(FWU_PARSE_INVALID,
                       fwu_manifest_parse(schema2, strlen(schema2), "wican_pro",
-                                         false, &s_m, err, sizeof(err)));
+                                         &s_m, err, sizeof(err)));
     TEST_ASSERT_EQUAL_STRING("schema is not 1", err);
     TEST_ASSERT_EQUAL(FWU_PARSE_WRONG_DEVICE,
                       fwu_manifest_parse(other, strlen(other), "wican_pro",
-                                         false, &s_m, err, sizeof(err)));
+                                         &s_m, err, sizeof(err)));
     TEST_ASSERT_EQUAL(FWU_PARSE_INVALID,
                       fwu_manifest_parse(no_rel, strlen(no_rel), "wican_pro",
-                                         false, &s_m, err, sizeof(err)));
+                                         &s_m, err, sizeof(err)));
     TEST_ASSERT_EQUAL(FWU_PARSE_EMPTY,
                       fwu_manifest_parse(empty, strlen(empty), "wican_pro",
-                                         false, &s_m, err, sizeof(err)));
+                                         &s_m, err, sizeof(err)));
     TEST_ASSERT_EQUAL(FWU_PARSE_INVALID,
-                      fwu_manifest_parse(NULL, 0, "wican_pro", false, &s_m,
+                      fwu_manifest_parse(NULL, 0, "wican_pro", &s_m,
                                          err, sizeof(err)));
 }
 
 static void test_manifest_drops_a_malformed_release(void)
 {
-    /* http refused unless allowed, size 0, a short sha256, a bad version, a
+    /* an http image address, size 0, a short sha256, a bad version, a
        requires that is not below the version, a wipe without wipes: each
        drops its release and nothing else */
     static const char doc[] = HEAD("wican_pro")
@@ -324,7 +324,7 @@ static void test_manifest_drops_a_malformed_release(void)
     char err[64];
 
     TEST_ASSERT_EQUAL(FWU_PARSE_OK,
-                      fwu_manifest_parse(doc, strlen(doc), "wican_pro", false,
+                      fwu_manifest_parse(doc, strlen(doc), "wican_pro",
                                          &s_m, err, sizeof(err)));
     TEST_ASSERT_EQUAL(2, s_m.n);         /* 6.0.5 and 6.0.4 */
     TEST_ASSERT_EQUAL(5, s_m.dropped);   /* http, size 0, short sha, 6.00.7,
@@ -333,13 +333,13 @@ static void test_manifest_drops_a_malformed_release(void)
     TEST_ASSERT_EQUAL(0, s_m.rel[0].n_from); /* the wipe without wipes */
     TEST_ASSERT_EQUAL_STRING("6.0.4", s_m.rel[1].version_str);
 
-    /* the same document with http allowed keeps the first release */
-    TEST_ASSERT_EQUAL(FWU_PARSE_OK,
-                      fwu_manifest_parse(doc, strlen(doc), "wican_pro", true,
-                                         &s_m, err, sizeof(err)));
-    TEST_ASSERT_EQUAL(3, s_m.n);
-    TEST_ASSERT_EQUAL_STRING("6.1.0", s_m.rel[0].version_str);
-    TEST_ASSERT_EQUAL_STRING("http://10.42.1.1:8446/f.bin", s_m.rel[0].url);
+    /* until 2026-12-04 a bench root made the parser take the http image of
+       the first release; nothing does now: no release of the two that are
+       left has an address that is not https */
+    for (size_t i = 0; i < s_m.n; i++)
+    {
+        TEST_ASSERT_TRUE(fwu_url_is_https(s_m.rel[i].url));
+    }
 }
 
 static void test_manifest_bounds(void)
@@ -550,8 +550,23 @@ static void test_urls(void)
     TEST_ASSERT_TRUE(fwu_base_url_valid(
         "https://raw.githubusercontent.com/meatpiHQ/meatpi-devices/main/", &http));
     TEST_ASSERT_FALSE(http);
+    /* plain http stays a valid stored value (a refusal in the settings
+       check would reset the whole component at the next start); it is
+       never used, which is the next rule */
     TEST_ASSERT_TRUE(fwu_base_url_valid("http://10.42.1.1:8446/", &http));
     TEST_ASSERT_TRUE(http);
+
+    /* what may be fetched for an update: https with a host, nothing else */
+    TEST_ASSERT_TRUE(fwu_url_is_https("https://raw.githubusercontent.com/x/manifest.json"));
+    TEST_ASSERT_TRUE(fwu_url_is_https("https://10.42.1.1:8446/"));
+    TEST_ASSERT_FALSE(fwu_url_is_https("http://10.42.1.1:8446/wican_pro/firmware/manifest.json"));
+    TEST_ASSERT_FALSE(fwu_url_is_https("HTTPS://h/f.bin"));   /* the client reads lower case */
+    TEST_ASSERT_FALSE(fwu_url_is_https("https://"));
+    TEST_ASSERT_FALSE(fwu_url_is_https("https:///f.bin"));    /* no host */
+    TEST_ASSERT_FALSE(fwu_url_is_https("ftp://h/f.bin"));
+    TEST_ASSERT_FALSE(fwu_url_is_https(" https://h/f.bin"));
+    TEST_ASSERT_FALSE(fwu_url_is_https(""));
+    TEST_ASSERT_FALSE(fwu_url_is_https(NULL));
     TEST_ASSERT_FALSE(fwu_base_url_valid("https://x.y", NULL));      /* no slash */
     TEST_ASSERT_FALSE(fwu_base_url_valid("ftp://x.y/", NULL));
     TEST_ASSERT_FALSE(fwu_base_url_valid("https:///", NULL));        /* no host */
@@ -666,6 +681,45 @@ static void test_boot_decision_table(void)
     in.brake_parks = true;
     in.rec_flags = FWU_FLAG_LAYOUT_CHANGED;
     TEST_ASSERT_EQUAL(FWU_BOOT_WRITE_VERIFIED, fwu_boot_decide(&in));
+
+    /* the firmware that crashed went back to this one, and its image
+       still sits in its slot, marked invalid: seen once */
+    memset(&in, 0, sizeof(in));
+    in.have_record = true;
+    in.rec_state = FW_JOB_ROLLED_BACK;
+    in.rec_by = FWU_BY_APP;
+    in.rec_slot = 0x11;
+    in.running_slot = 0x10;
+    in.last_invalid_known = true;
+    in.last_invalid_slot = 0x11;
+    TEST_ASSERT_EQUAL(FWU_BOOT_SEEN_ROLLED_BACK_APP, fwu_boot_decide(&in));
+    in.brake_parks = true;      /* whatever the brake says about this run */
+    TEST_ASSERT_EQUAL(FWU_BOOT_SEEN_ROLLED_BACK_APP, fwu_boot_decide(&in));
+    in.rec_flags = FWU_FLAG_ROLLBACK_SEEN;
+    TEST_ASSERT_EQUAL(FWU_BOOT_NOTHING, fwu_boot_decide(&in));
+
+    /* an old record (the bench of 2026-12-04: a rollback of days ago, a
+       plain upload, and the unit runs from the other slot): no slot is
+       invalid any more, or another one is. Marked, not told. */
+    in.rec_flags = 0;
+    in.last_invalid_known = false;
+    TEST_ASSERT_EQUAL(FWU_BOOT_MARK_ROLLBACK_OLD, fwu_boot_decide(&in));
+    in.last_invalid_known = true;
+    in.last_invalid_slot = 0x10;
+    TEST_ASSERT_EQUAL(FWU_BOOT_MARK_ROLLBACK_OLD, fwu_boot_decide(&in));
+
+    /* an image was written over the one that went back, and it runs */
+    in.last_invalid_slot = 0x11;
+    in.running_slot = 0x11;
+    TEST_ASSERT_EQUAL(FWU_BOOT_MARK_ROLLBACK_OLD, fwu_boot_decide(&in));
+    in.rec_flags = FWU_FLAG_ROLLBACK_SEEN;
+    TEST_ASSERT_EQUAL(FWU_BOOT_NOTHING, fwu_boot_decide(&in));
+
+    /* the bootloader's fallback is written by this firmware itself */
+    in.rec_flags = 0;
+    in.running_slot = 0x10;
+    in.rec_by = FWU_BY_BOOTLOADER;
+    TEST_ASSERT_EQUAL(FWU_BOOT_NOTHING, fwu_boot_decide(&in));
 }
 
 static void test_state_words(void)

@@ -14,6 +14,21 @@ validation failure at end does NOT double-abort (esp_ota_end releases the
 handle itself); retry from FAILED works and abort resets to IDLE with
 exact backend-call accounting.
 
+## The signature (2026-12-04, 25 more tests)
+
+`test_session.c` gained eight tests of the session with a recorder as the
+judge. `test_sig.c` runs `ota_sig.c` with the real primitives
+(`ota_sig_psa.c`, PSA from the linux target's mbedtls) on `sig_fixtures.h`:
+signature blocks the standard tool made.
+
+`python make_sig_fixtures.py` writes that header again: two RSA-3072 keys
+in a temporary folder, a 288-byte image signed with each and once with
+both, the keys' digests, and the folder removed. No private key outlives
+the run and the header holds public material alone. The script checks every
+layout fact the firmware's check rests on and stops when the tool wrote
+something else. The tests do not depend on the bytes: make the fixtures
+again and every test must still hold.
+
 ## Expected result
 
 ```

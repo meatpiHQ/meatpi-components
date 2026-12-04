@@ -49,6 +49,8 @@ extern "C" {
 #define FWU_RECORD_LEN     112U
 
 #define FWU_FLAG_LAYOUT_CHANGED 0x01U /* the table changes: no rollback */
+#define FWU_FLAG_ROLLBACK_SEEN  0x02U /* the firmware it went back to has
+                                         read the record (2026-12-04)     */
 
 #define FWU_BY_NONE       0U
 #define FWU_BY_APP        1U
@@ -89,6 +91,7 @@ typedef struct
     uint8_t  rec_state;
     uint8_t  rec_slot;
     uint8_t  rec_flags;
+    uint8_t  rec_by;             /**< FWU_BY_*: who rolled back              */
     uint8_t  running_slot;       /**< subtype of the running partition       */
     bool     last_invalid_known; /**< esp_ota_get_last_invalid_partition()  */
     uint8_t  last_invalid_slot;
@@ -105,6 +108,10 @@ typedef enum
     FWU_BOOT_WRITE_VERIFIED,   /**< the milestone was reached: record it     */
     FWU_BOOT_ROLLBACK_APP,     /**< three quick crashes: mark invalid, restart */
     FWU_BOOT_KEEP_PENDING,     /**< the new image runs, not yet verified     */
+    FWU_BOOT_SEEN_ROLLED_BACK_APP, /**< the firmware that crashed went back
+                                    to this one: the first start to see it */
+    FWU_BOOT_MARK_ROLLBACK_OLD,    /**< a rollback record from before this
+                                    firmware could tell: mark it, say nothing */
 } fwu_boot_action_t;
 
 /** Planned reasons that are NOT the milestone (numeric values of

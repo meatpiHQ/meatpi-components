@@ -40,6 +40,7 @@ session compares it before anything is activated. Malformed = 400
 | 400 | `{"error":"not an application image"}` / `"no application descriptor"` / `"an image for another chip (id 0x....)"` / `"short image (no application descriptor)"` | 2026-10-18: not an ESP32-S3 application image |
 | 400 | `{"error":"sha256 mismatch"}` | 2026-10-18: `?sha256=` was given and the bytes differ; the slot stays scratch |
 | 400 | `{"error":"flash write failed"}` / others | see `ota_manager_status().error` |
+| 403 | `{"error":"this firmware is not signed","signature":"none"}`, `{"error":"this firmware is not signed by MeatPi","signature":"unknown_key"}`, `{"error":"this firmware's signature is not valid","signature":"damaged"}` | 2026-12-04: the firmware checks signatures (`signing` in the status below) and developer mode is off. The whole file was received and written to the inactive slot, then refused: nothing is activated |
 | 409 | `{"error":"update already in progress"}` | another session is receiving: a second upload, or the pull installer's (`GET /api/fw_update`); this request never aborts it |
 
 A failed upload leaves the RUNNING firmware untouched; simply retry.
@@ -52,11 +53,21 @@ progress bar during multipart uploads):
 ```json
 { "state": "receiving", "received": 524288, "total": 0,
   "error": "", "partition": "ota_1",
-  "project_name": "wican-fw_obd_pro", "version": "6.1.0", "source": "upload" }
+  "project_name": "wican-fw_obd_pro", "version": "6.1.0", "source": "upload",
+  "signing": false, "unsigned_ok": true, "signature": "" }
 ```
 
 `state` ∈ `idle | receiving | ready | failed`; `total` is 0 for multipart
 (size unknown); `project_name` / `version` are the image's descriptor once
 its first 288 bytes are in ("" before); `source` is `upload` or `fw_update`
-(the pull installer's pipe, 2026-10-18). **Measured**: a 1.44 MB image
+(the pull installer's pipe, 2026-10-18). Since 2026-12-04: `signing` is
+true when this firmware names a signing key and judges every image;
+`unsigned_ok` is true when an upload is taken without a trusted signature
+(no key in the build, or the owner's developer mode: the setting
+`developer_mode` of `fw_update`); `signature` is what the last session
+that reached its end found, `trusted`, `none`, `damaged` or `unknown_key`,
+`unchecked` before one has (and from the begin of the next session on),
+and `""` on a firmware that checks nothing. It outlives the abort with
+which the upload route follows its refusal: after a 403 the `state` is
+`idle` again and `signature` still says why. **Measured**: a 1.44 MB image
 completes in ~8.3 s over Wi-Fi (−47 dBm bench).

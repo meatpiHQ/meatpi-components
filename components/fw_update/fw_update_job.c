@@ -113,7 +113,7 @@ void fwu_run_check(uint32_t job_id)
     {
         char why[64];
         fwu_parse_rc_t rc = fwu_manifest_parse(r.body, r.len, CONFIG_WICAN_DEVICE_TYPE,
-                                               cfg->base_is_http, &FWU->view, why,
+                                               &FWU->view, why,
                                                sizeof(why));
 
         FWU->view_valid = rc == FWU_PARSE_OK;
@@ -246,7 +246,7 @@ void fwu_run_install(const fwu_cmd_t *cmd)
 
     char why[64];
     fwu_parse_rc_t rc = fwu_manifest_parse(r.body, r.len, CONFIG_WICAN_DEVICE_TYPE,
-                                           cfg->base_is_http, &FWU->view, why,
+                                           &FWU->view, why,
                                            sizeof(why));
 
     free(r.body);

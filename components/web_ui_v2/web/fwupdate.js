@@ -11,6 +11,9 @@
    (verified, pending, rolled back; for the dongle: updated or why not), the
    wipe dialog for a release whose partition layout formats data, and the
    fw_update settings form (staged: the global Submit changes applies it).
+   Since 2026-12-04 that form carries "Developer mode" on a firmware that
+   checks the signature of an update (/api/ota/status says `signing`): the
+   owner's word that an uploaded file needs no MeatPi signature.
    Downloads go over WiFi only: on the dongle's mobile connection the card
    lists the updates and says why the buttons wait. */
 (()=>{
@@ -22,19 +25,22 @@ const DONGLE_JOB_TEXT={checking:"Checking the dongle release list",downloading:"
   pending_verify:"Checking the dongle's new firmware",verified:"Dongle updated",failed:"Dongle update failed",aborted:"Cancelled"};
 const REASON_TEXT={up_to_date:"Up to date",no_release:"The channel carries no release yet",unknown_version:"This build is not in the release list: update by hand",
   no_path:"An update exists, but it needs a stepping stone this channel does not carry",layout_serial:"Needs a USB flash from a computer",
-  layout_unknown:"The release list does not know this device's partition layout",no_manifest:"Not checked yet"};
+  layout_unknown:"The release list does not know this device's partition layout",no_manifest:"Not checked yet",
+  /* 2026-12-04: updates go over https only; a stored http address is kept and not used */
+  not_https:"The release list address is plain http, and WiCAN checks for updates over https only. Set an https address (Show advanced)."};
 const DONGLE_VERDICT_TEXT={not_present:"No ESPNetLink dongle is connected",unreachable:"The dongle is not reachable right now",
   needs_usb_flash:"This dongle firmware cannot be updated from the WiCAN PRO. Update it once over USB from a computer; later releases install from here.",
   no_manifest:"Not checked yet",up_to_date:"Up to date",layout_mismatch:"The release list does not cover this dongle's partition layout: update it over USB",
   no_path:"An update exists, but it needs a stepping stone this channel does not carry",unknown_version:"This dongle build is not in the release list"};
 const CODE_TEXT={busy:"another update job is running",busy_upload:"a firmware upload is in progress",no_network:"the device is not connected",
-  no_manifest:"check for updates first",unknown_version:"no such release",not_visible:"that release is not on the selected channel",
+  no_manifest:"check for updates first",not_https:"the release list address is plain http, and updates go over https only",unknown_version:"no such release",not_visible:"that release is not on the selected channel",
   yanked:"that release was withdrawn",needs_confirm_wipe:"the new partition layout erases data",layout_serial:"needs a USB flash",
   layout_unknown:"the partition layout is unknown to the release list",cellular_blocked:"the device is online through the mobile connection: downloads need WiFi",
   insufficient_ram:"not enough free memory right now",sha256_mismatch:"the downloaded image did not match its digest",
   wrong_product:"the image is not for this device",wrong_image:"the download is not a firmware image",image_fetch_failed:"the download broke off",
   image_not_found:"the image is not where the release list says",size_mismatch:"the server offers a file of another size",
   manifest_fetch_failed:"the release list could not be fetched",flash_failed:"the flash write failed",image_invalid:"the image did not validate",
+  bad_signature:"the downloaded image is not signed by MeatPi",
   no_slot:"no free firmware slot",image_too_large:"the image does not fit the firmware slot",
   no_dongle:"no ESPNetLink dongle is reachable",needs_usb_flash:"this dongle firmware cannot be updated from here: flash it once over USB",
   dongle_busy:"the dongle is receiving another image",dongle_rejected:"the dongle refused the image",push_failed:"the image could not be sent to the dongle",
@@ -125,8 +131,13 @@ async function card(){
     checkBtn.disabled=true;
     try{await post("/api/fw_update/check");toast("Checking for updates","ok");pollUntilIdle();}
     catch(e){toast(e.message,"err");checkBtn.disabled=false;}}},ic("refresh"),"Check now");
-  const settingsRows=await settingsForm("fw_update",["enabled","channel","check_interval_h","base_url","cert_set","cli"],
-    {visible:false,advanced:["base_url","cert_set"]});
+  /* developer mode exists for a firmware that checks signatures; a build
+     that names no key takes every file anyway, and the row would promise
+     something it does not do */
+  const ota=await tryGet("/api/ota/status")||{};
+  const settingsRows=await settingsForm("fw_update",
+    ["enabled","channel","check_interval_h","base_url","cert_set"].concat(ota.signing?["developer_mode"]:[],["cli"]),
+    {visible:false,advanced:["base_url","cert_set","developer_mode"]});
   let timer=null;
 
   const install=async(target,opts)=>{

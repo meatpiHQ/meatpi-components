@@ -33,12 +33,16 @@ The snapshot. Never mutates, never fetches.
 - `last_check` is `null` before the first check (then `next_in_s` sits at
   the top level); `error` is a code: `fetch_failed`, `not_found`,
   `http_<status>`, `truncated`, `too_large`, `manifest_invalid`,
-  `manifest_wrong_device`, `manifest_empty`, `etag_without_view`.
+  `manifest_wrong_device`, `manifest_empty`, `etag_without_view`, and
+  `not_https` (2026-12-04: the setting `base_url` is plain http. The value
+  is kept as stored and nothing is asked over it: an update goes over
+  https and nothing else).
 - `targets.self.reason` when nothing is offered or installable:
   `up_to_date`, `no_release`, `unknown_version` (this build is in no release
   and does not parse: manual update only), `no_path` (the stepping stone is
   missing from the channel), `layout_serial`, `layout_unknown`,
-  `no_manifest`. `target.verdict`: `none | lossless | wipe | serial | unknown`;
+  `no_manifest`, `not_https` (no list, because `base_url` is plain http;
+  the dongle's `reason` says the same). `target.verdict`: `none | lossless | wipe | serial | unknown`;
   `wipes` names the partitions a `wipe` formats. `step` = more updates follow.
 - `job` is `null` when there never was one; after a job it stays with
   `active:false` and its final state until the next job. States:
@@ -53,7 +57,12 @@ The snapshot. Never mutates, never fetches.
   `needs_confirm_wipe`, `busy_upload`, `no_slot`, `image_too_large`,
   `size_mismatch`, `image_fetch_failed` (after three attempts),
   `image_not_found`, `sha256_mismatch`, `wrong_product`, `wrong_image`,
-  `image_invalid`, `flash_failed`, `aborted`.
+  `image_invalid`, `flash_failed`, `aborted`, and since 2026-12-04
+  `bad_signature`: the firmware checks the signature of an update and the
+  downloaded image carries none, one of a key it does not know, or one that
+  does not hold (`detail` is the session's sentence, such as `this firmware
+  is not signed`). The owner's developer mode does not change that: it
+  speaks for an uploaded file only.
 - `last_result` comes from the NVS record (a job that reached the restart),
   so it survives the reboot and a power cycle: `pending_verify` while the
   job awaits its milestone (the run settled, ten minutes), then `verified`,
@@ -130,6 +139,7 @@ firmware already is that version -> 200 `{"already":true,"installed":"6.1.0"}`.
 | 404 | `unknown_version`, `not_visible`, `yanked`, `no_release` | the version is not in the manifest, not on the channel, withdrawn; the channel has nothing |
 | 409 | `busy`, `busy_upload` | another job, an upload session |
 | 409 | `no_manifest` | nothing fetched yet: check first |
+| 409 | `not_https` | 2026-12-04: `base_url` is plain http, so there is no release list to install from. Set an https address |
 | 409 | `no_network` | the device is offline |
 | 409 | `up_to_date` (omitted version only answers 200 `already`) | |
 | 409 | `no_path` | the stepping stone is not on the channel |

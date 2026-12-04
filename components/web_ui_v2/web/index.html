@@ -1835,6 +1835,7 @@ const LABELS={
   /* fw_update (2026-10-18) */
   "fw_update.enabled":"Check for updates automatically","fw_update.channel":"Release channel","fw_update.check_interval_h":"Check every (hours)",
   "fw_update.base_url":"Release list address","fw_update.cert_set":"Certificate set for the release list",
+  "fw_update.developer_mode":"Developer mode",
   /* wifi_manager */
   "wifi_manager.mode":"WiFi mode",ap_ssid:"AP network name (SSID)",ap_password:"AP password",ap_auth:"AP security",
   ap_ip:"AP IP address",ap_channel:"AP channel",ap_bandwidth:"AP bandwidth",ap_hidden:"Hide AP network",
@@ -1920,8 +1921,9 @@ const HELP={
   /* fw_update (2026-10-18) */
   "fw_update.enabled":"The device reads the MeatPi release list 90 s after it is online and then on the interval, and shows what is new here and in Home Assistant. Nothing installs by itself. Off: Check now and Update still work.",
   "fw_update.channel":"Stable is what everyone gets. Beta sees release candidates too, alfa every test build. A channel never offers a downgrade.",
-  "fw_update.base_url":"Where the release list lives. The default is the MeatPi repository on GitHub; a test server needs a certificate set below, or an http:// address.",
+  "fw_update.base_url":"Where the release list lives: an https:// address. The default is the MeatPi repository on GitHub; a test server needs a certificate set below. A plain http:// address is kept but not used: WiCAN checks for updates over https only.",
   "fw_update.cert_set":"A certificate set (System > Certificates) that signs a private release server. Empty: the built-in certificate bundle.",
+  "fw_update.developer_mode":"Accept a firmware file that MeatPi did not sign in Manual update below. For a firmware you built yourself. Updates from the release list are always checked, and a factory reset switches this off.",
   /* usb_acm_cli v2 (issue #978, 2026-10-11): a receiver is read by default; the console switch is the dongle's */
   "usb_acm_cli.gps":"Reads a GPS receiver plugged into the USB connector (NMEA, a u-blox for one): position, speed, heading and altitude join the vehicle data, Home Assistant and the dashboard. On by default: a receiver is read the moment it is plugged in. Off: a receiver on the connector is ignored.",
   "usb_acm_cli.console":"Lets WiCAN talk to the dongle's own console over the cable: the Dongle console tab, the acm console command, the acm bridge endpoint and a GPS poll of the dongle every 5 s in USB Ethernet mode. A USB GPS receiver does not need this.",
@@ -6137,7 +6139,14 @@ PAGES.system=async(view,sub)=>{
     msg.textContent="Uploading…";
     try{await new Promise((res,rej)=>{const x=new XMLHttpRequest();x.open("POST",API+"/api/ota/upload");
       x.upload.onprogress=e=>{if(e.lengthComputable){const pc=(e.loaded/e.total*100);bar.style.width=pc.toFixed(0)+"%";msg.textContent="Flashing... "+pc.toFixed(0)+"%";}};
-      x.onload=()=>x.status<400?res():rej(new Error("HTTP "+x.status));x.onerror=()=>rej(new Error("network error"));
+      /* the device says why it refused a file (2026-12-04): its own words,
+         and for a file without MeatPi's signature (`signature` in the
+         answer) where the owner allows one */
+      x.onload=()=>{if(x.status<400)return res();
+        let why="HTTP "+x.status;
+        try{const j=JSON.parse(x.responseText);if(j.error)why=j.error+(j.signature?". To install a firmware you built yourself, switch on Developer mode in the update settings above.":"");}catch(_){}
+        rej(new Error(why));};
+      x.onerror=()=>rej(new Error("network error"));
       x.setRequestHeader("Content-Type","application/octet-stream");x.send(picked);});
       bar.style.width="100%";bar.style.background="var(--success)";msg.textContent="Complete, verifying and rebooting";
       expectReboot("Installing firmware");}

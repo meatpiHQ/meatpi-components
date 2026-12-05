@@ -49,7 +49,8 @@ enumerates the FFF0 service and uses what it finds instead of assuming.
   a Bluetooth setting (`GET /api/ble`, `passkey_factory`). **The device
   asks for the pairing at the connect** (an LL
   Security Request one second after the connect if the link is still
-  plain by then and the pairing window is open, as firmware 4.x did; the
+  plain by then and either pairing is open or the central is a paired
+  one, as firmware 4.x did; the
   `security_request` setting, default true, 2026-11-02; a central that
   pairs or encrypts on its own first gets no request): the
   phone pairs right away, or encrypts with its bond, so an app's first
@@ -84,10 +85,27 @@ enumerates the FFF0 service and uses what it finds instead of assuming.
 - **Secure Connections only** (`sc_only`, default true): refuses a peer
   that tries to downgrade to LE legacy pairing. Every phone since ~2014
   does SC; turn off only for a genuinely pre-4.2 accessory.
-- **Pairing window**: `pairing_at_boot` (default true) opens the window at
-  boot; firmware can close it at runtime (`ble_manager_pairing_enable()`
-  / `ble_manager_pairing_disable()`). Closed = NEW pairings are rejected;
-  a reconnect by an already-bonded phone is unaffected.
+- **Pairing window (2026-12-05).** A NEW phone pairs only while pairing
+  is open. The device opens it for `pairing_window_min` minutes (default
+  5) at the first start after Bluetooth was switched on and at the first
+  start with a new passkey, and its owner opens it for the same time with
+  "Pair a new device" on the Bluetooth settings (`POST /api/ble/pairing`
+  with `{"open":true}`) or with a short press of the device's button (the
+  LED then breathes blue). The first phone that pairs closes it: a second
+  phone needs a second opening. **What an app sees while pairing is
+  closed**: no security request at the connect unless it is paired, and a
+  pairing it starts is ended at the passkey step with a disconnect (reason
+  `0x05`, authentication failure), before the passkey comes into play:
+  nothing is counted against the phone. A reconnect by a phone that holds
+  a bond is not affected at all. `GET /api/ble` (over WiFi, or from a
+  paired phone) says `pairing_enabled` (open now), `pairing_left_s` and
+  `pairing_window_s`. So: when a pairing ends that way, tell the user to
+  open pairing on the device (the button, or its Bluetooth settings) and
+  then pair, within the minutes it gives. `pairing_window_min` 0 is a
+  device without a window: pairing open from every start, as on every
+  firmware before this one. `pairing_at_boot` (default true) is "the
+  device opens pairing by itself" at the two starts above; off, only the
+  owner opens it.
 - **Failed pairings cost a growing wait (2026-12-04).** Two failed
   pairings in a row cost nothing. From the third on the device does not
   listen to a NEW pairing for a while: 60 s, then four times as long each
@@ -547,7 +565,8 @@ choose another 6-digit number"; a new passkey unpairs every phone; since
 2026-12-03 a settings answer serves it as `null`,
 like a password is served as `""`: an app cannot read the passkey back, it
 sends `null` to keep the stored one or a number to set a new one),
-`tx_power_dbm` (9), `pairing_at_boot` (true),
+`tx_power_dbm` (9), `pairing_at_boot` (true), `pairing_window_min` (5, 0
+to 60, since descriptor v7 of 2026-12-05: section 2, "Pairing window"),
 `bonding` (true), `sc_only` (true), `conn_profile` (`ios` |
 `android_fast`), and since descriptor v4 (2026-09-21) `phy` (`1m` |
 `2m` | `coded` | `auto`, default `1m`) and `advertising` (`legacy` |

@@ -14,8 +14,8 @@ filesystem.
   its last byte in the file;
 - the three classes and the stored numbers (a renumbering would misread
   every file in the field): 1 to 31 access, 32 to 63 change, from 64 data;
-  the four events of 2026-12-05 (45 `data_deleted` and 46 `card_format`
-  are changes, 64 `data_read` and 65 `data_expired` are
+  the five events of 2026-12-05 (45 `data_deleted`, 46 `card_format` and
+  47 `ble_pairing` are changes, 64 `data_read` and 65 `data_expired` are
   data);
 - the ring: 128 records, the oldest leave, the order stays;
 - the fold of a repeat: the count and the span, the first one's number and

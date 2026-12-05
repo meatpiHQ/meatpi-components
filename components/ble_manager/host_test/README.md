@@ -3,7 +3,7 @@
 Compiles ONLY the pure layer (`ble_manager_pack.c`, `ble_manager_diag.c`,
 `ble_manager_pairguard.c`: no BT stack) on the IDF **linux** target. Runs on the bench Pi via `.\test.ps1 host ble_manager`.
 
-## What is covered (30 tests)
+## What is covered (36 tests)
 
 - Legacy TX packing math: packets-needed round-up (partial packet costs
   one), zero-max guard.
@@ -44,12 +44,21 @@ Compiles ONLY the pure layer (`ble_manager_pack.c`, `ble_manager_diag.c`,
   and one of another passkey count as empty, and the tag of a passkey is
   not the passkey; the count stops at its ceiling, and 7 days without a
   failure end the row.
+- The pairing window (`test_pairguard.c`, 2026-12-05, 6 tests): the
+  minutes of the setting as seconds, capped at an hour, and none with
+  bonding off; which start opens pairing by itself (the first one with
+  Bluetooth on, the one with a new passkey, every start without a window,
+  none with "open pairing by itself" off); an opening lasts its time to
+  the second and is closed after it; opening again starts the time anew
+  and the owner's close ends it; the first pairing uses an opening up, a
+  second one finds it closed; without a window an opening has no end and
+  a pairing does not close it.
 
 ## Expected result
 
 ```
-30 Tests 0 Failures 0 Ignored
+36 Tests 0 Failures 0 Ignored
 OK
 ```
 
-Last verified green: 2026-12-04 on rpi001 (`.\test.ps1 host ble_manager`).
+Last verified green: 2026-12-05 on rpi001 (`.\test.ps1 host ble_manager`).

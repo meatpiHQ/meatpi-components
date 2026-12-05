@@ -237,6 +237,64 @@ void     blm_pair_on_refused(void);
 void     blm_pair_reset(void);
 void     blm_pair_status(uint16_t *fails, uint32_t *left_s);
 
+/* ---- the pairing window, the pure half (ble_manager_pairguard.c: host-tested;
+   2026-12-05, the EU cybersecurity list) ----------------------------------------
+   The passkey is a fixed number and every failed pairing tells a stranger
+   a little of it (the guard's file head). The window takes the stranger's
+   tries away: a new pairing is heard only for some minutes after the owner
+   did something that calls for one. Rules and numbers: README "The pairing
+   window". */
+
+#define BLM_PW_MIN_DEFAULT 5u   /* the setting's default, minutes */
+#define BLM_PW_MIN_MAX     60u
+
+typedef struct
+{
+    uint32_t window_s;   /* how long an opening lasts; 0 = it has no end      */
+    uint32_t until_s;    /* uptime second the opening ends (while it has one) */
+    bool     open;
+} blm_pw_t;
+
+/** How long an opening lasts, seconds: the setting's minutes; 0 (no end)
+ *  for 0 minutes and for a device that keeps no pairings (`bonding` off:
+ *  every connection pairs anew, a window would end Bluetooth there). */
+uint32_t blm_pw_window_s(uint32_t window_min, bool bonding);
+/** Whether a start opens pairing by itself. `pairing_at_boot` off: never.
+ *  Without a window: always (the behaviour before the window). With one:
+ *  at the first start with Bluetooth on (@p first_on) and at the first
+ *  start with a new passkey (@p new_key). */
+bool     blm_pw_opens_at_start(bool at_boot, uint32_t window_s, bool first_on,
+                               bool new_key);
+void     blm_pw_init(blm_pw_t *pw, uint32_t window_s);
+/** Opens pairing at @p now_s; an opening that is on starts its time again.
+ *  Returns the seconds it lasts, 0 = no end. */
+uint32_t blm_pw_open(blm_pw_t *pw, uint32_t now_s);
+void     blm_pw_close(blm_pw_t *pw);
+/** Pairing is open at @p now_s (an opening whose time is over ends here). */
+bool     blm_pw_is_open(blm_pw_t *pw, uint32_t now_s);
+/** Seconds the opening still lasts; 0 = closed, or open without an end. */
+uint32_t blm_pw_left(blm_pw_t *pw, uint32_t now_s);
+/** A pairing succeeded: an opening with an end is used up (one phone an
+ *  opening), one without an end stays. Returns whether pairing closed. */
+bool     blm_pw_on_paired(blm_pw_t *pw);
+
+/* ---- the pairing window at run time (ble_manager_pairing.c) -------------------- */
+
+/** At the stack bring-up: the window of this boot, and whether this start
+ *  opens it (@p why for the log: what the owner did). A stop and a start
+ *  of the stack within one boot leave the window as it is. */
+void     blm_pair_window_boot(uint32_t window_s, bool open, const char *why);
+/** The owner opens pairing. Returns the seconds it lasts, 0 = no end. */
+uint32_t blm_pair_window_open(ble_manager_pairing_by_t by, const char *who);
+void     blm_pair_window_close(void);
+/** Pairing is open; @p left_s (may be NULL) gets the rest, 0 = no end. */
+bool     blm_pair_window_is_open(uint32_t *left_s);
+/** How long an opening lasts on this boot, 0 = no end. */
+uint32_t blm_pair_window_s(void);
+/** A pairing was turned away because pairing is closed: one W line, paced,
+ *  and the security log. */
+void     blm_pair_on_closed(void);
+
 /* ---- a new passkey ends the stored pairings (2026-12-04, item A7) -------------
    A pairing proves that its phone knew the passkey of that day. With a new
    passkey the stored pairings (the bonds) are of the old one, and a phone
@@ -253,8 +311,16 @@ uint32_t blm_bond_key_tag(uint32_t passkey);
  *  holds no tag yet (the first start with this rule) keeps what it has. */
 bool     blm_bonds_stale(bool have_tag, uint32_t tag, uint32_t passkey);
 
-/** At the stack bring-up: reads the tag against the passkey of this boot. */
+/** At the stack bring-up: reads the tag against the passkey of this boot,
+ *  and notes that Bluetooth is on. */
 void     blm_bonds_boot(uint32_t passkey);
+/** This start is the first with Bluetooth on (asked after blm_bonds_boot():
+ *  the note of the last start said off, or there was none). */
+bool     blm_bonds_first_on(void);
+/** A start with Bluetooth off: noted, so that the start that follows the
+ *  owner switching it on is known as one (the pairing window opens then).
+ *  Writes only when the note says on. */
+void     blm_bonds_off(void);
 /** The backend has something to do once its store is up: bonds to forget,
  *  or only the tag to write. */
 bool     blm_bonds_due(void);
@@ -315,6 +381,8 @@ typedef struct
 {
     bool     enabled;
     bool     pairing_at_boot;
+    uint16_t pairing_window_min; /* v7: minutes pairing stays open once it
+                                    was opened; 0 = no end                */
     bool     bonding;          /* v2: keep long-term keys (reconnect w/o
                                   re-pairing); false = per-session only */
     bool     sc_only;          /* v3: require LE Secure Connections;

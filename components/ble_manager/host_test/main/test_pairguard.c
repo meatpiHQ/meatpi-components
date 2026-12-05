@@ -2,7 +2,9 @@
  * @file test_pairguard.c
  * @brief The pairing guard's pure half (2026-12-04, item A7 of the EU
  *        cybersecurity list): the passkey rule and the wait that grows
- *        with failed pairings and outlives a restart.
+ *        with failed pairings and outlives a restart. And the pairing
+ *        window (2026-12-05): how long an opening lasts, which start opens
+ *        it, that it closes by its time, by a close and by a pairing.
  */
 #include <string.h>
 
@@ -247,8 +249,128 @@ static void test_a_new_passkey_ends_the_stored_pairings(void)
     }
 }
 
+/* ---- the pairing window (2026-12-05) ---------------------------------------- */
+
+/* how long an opening lasts: the setting's minutes, no end for 0 and for a
+   device that keeps no pairings */
+static void test_window_length(void)
+{
+    TEST_ASSERT_EQUAL_UINT32(300, blm_pw_window_s(BLM_PW_MIN_DEFAULT, true));
+    TEST_ASSERT_EQUAL_UINT32(60, blm_pw_window_s(1, true));
+    TEST_ASSERT_EQUAL_UINT32(3600, blm_pw_window_s(60, true));
+    TEST_ASSERT_EQUAL_UINT32(3600, blm_pw_window_s(61, true));     /* the ceiling */
+    TEST_ASSERT_EQUAL_UINT32(3600, blm_pw_window_s(0xFFFFu, true));
+    TEST_ASSERT_EQUAL_UINT32(0, blm_pw_window_s(0, true));
+    /* bonding off: every connection pairs anew, a window would end Bluetooth */
+    TEST_ASSERT_EQUAL_UINT32(0, blm_pw_window_s(5, false));
+    TEST_ASSERT_EQUAL_UINT32(0, blm_pw_window_s(0, false));
+}
+
+/* which start opens pairing by itself */
+static void test_which_start_opens_the_window(void)
+{
+    /* with a window: the start behind "switched on" and the one with a new
+       passkey, no other */
+    TEST_ASSERT_TRUE(blm_pw_opens_at_start(true, 300, true, false));
+    TEST_ASSERT_TRUE(blm_pw_opens_at_start(true, 300, false, true));
+    TEST_ASSERT_TRUE(blm_pw_opens_at_start(true, 300, true, true));
+    TEST_ASSERT_FALSE(blm_pw_opens_at_start(true, 300, false, false));
+    /* without a window: every start, as before the window */
+    TEST_ASSERT_TRUE(blm_pw_opens_at_start(true, 0, false, false));
+    /* pairing_at_boot off: never by itself */
+    TEST_ASSERT_FALSE(blm_pw_opens_at_start(false, 300, true, true));
+    TEST_ASSERT_FALSE(blm_pw_opens_at_start(false, 0, true, true));
+    TEST_ASSERT_FALSE(blm_pw_opens_at_start(false, 0, false, false));
+}
+
+/* closed until it is opened, open for its time, closed after it */
+static void test_window_opens_for_its_time(void)
+{
+    blm_pw_t pw;
+
+    blm_pw_init(&pw, 300);
+    TEST_ASSERT_FALSE(blm_pw_is_open(&pw, 0));
+    TEST_ASSERT_FALSE(blm_pw_is_open(&pw, 1000));
+    TEST_ASSERT_EQUAL_UINT32(0, blm_pw_left(&pw, 1000));
+
+    TEST_ASSERT_EQUAL_UINT32(300, blm_pw_open(&pw, 1000));
+    TEST_ASSERT_TRUE(blm_pw_is_open(&pw, 1000));
+    TEST_ASSERT_EQUAL_UINT32(300, blm_pw_left(&pw, 1000));
+    TEST_ASSERT_EQUAL_UINT32(1, blm_pw_left(&pw, 1299));
+    TEST_ASSERT_TRUE(blm_pw_is_open(&pw, 1299));
+    /* the last second is over */
+    TEST_ASSERT_FALSE(blm_pw_is_open(&pw, 1300));
+    TEST_ASSERT_EQUAL_UINT32(0, blm_pw_left(&pw, 1300));
+    /* ... and it stays closed, however the clock is read after that */
+    TEST_ASSERT_FALSE(blm_pw_is_open(&pw, 1100));
+    TEST_ASSERT_FALSE(blm_pw_is_open(&pw, 99999));
+}
+
+/* an opening that is on starts its time again; closing ends it at once */
+static void test_window_reopen_and_close(void)
+{
+    blm_pw_t pw;
+
+    blm_pw_init(&pw, 60);
+    blm_pw_open(&pw, 10);
+    TEST_ASSERT_EQUAL_UINT32(20, blm_pw_left(&pw, 50));
+    TEST_ASSERT_EQUAL_UINT32(60, blm_pw_open(&pw, 50));
+    TEST_ASSERT_EQUAL_UINT32(60, blm_pw_left(&pw, 50));
+    TEST_ASSERT_TRUE(blm_pw_is_open(&pw, 109));
+    TEST_ASSERT_FALSE(blm_pw_is_open(&pw, 110));
+
+    blm_pw_open(&pw, 200);
+    blm_pw_close(&pw);
+    TEST_ASSERT_FALSE(blm_pw_is_open(&pw, 200));
+    TEST_ASSERT_EQUAL_UINT32(0, blm_pw_left(&pw, 200));
+    /* closing what is closed is nothing */
+    blm_pw_close(&pw);
+    TEST_ASSERT_FALSE(blm_pw_is_open(&pw, 201));
+}
+
+/* one phone an opening: a pairing that succeeds closes the window; a
+   pairing while it is closed (none can happen) changes nothing */
+static void test_a_pairing_uses_the_opening_up(void)
+{
+    blm_pw_t pw;
+
+    blm_pw_init(&pw, 300);
+    TEST_ASSERT_FALSE(blm_pw_on_paired(&pw));
+    blm_pw_open(&pw, 5);
+    TEST_ASSERT_TRUE(blm_pw_on_paired(&pw));
+    TEST_ASSERT_FALSE(blm_pw_is_open(&pw, 6));
+    TEST_ASSERT_FALSE(blm_pw_on_paired(&pw));
+    /* the next phone needs the next opening */
+    blm_pw_open(&pw, 7);
+    TEST_ASSERT_TRUE(blm_pw_is_open(&pw, 8));
+}
+
+/* without a window an opening has no end: no time closes it, no pairing
+   uses it up, only a close does */
+static void test_no_window_has_no_end(void)
+{
+    blm_pw_t pw;
+
+    blm_pw_init(&pw, 0);
+    TEST_ASSERT_FALSE(blm_pw_is_open(&pw, 0));
+    TEST_ASSERT_EQUAL_UINT32(0, blm_pw_open(&pw, 3));
+    TEST_ASSERT_TRUE(blm_pw_is_open(&pw, 3));
+    TEST_ASSERT_TRUE(blm_pw_is_open(&pw, 0xFFFFFFF0u));
+    TEST_ASSERT_EQUAL_UINT32(0, blm_pw_left(&pw, 4)); /* 0 = no end here */
+    TEST_ASSERT_FALSE(blm_pw_on_paired(&pw));
+    TEST_ASSERT_TRUE(blm_pw_is_open(&pw, 5));
+    blm_pw_close(&pw);
+    TEST_ASSERT_FALSE(blm_pw_is_open(&pw, 6));
+}
+
 void run_pairguard_tests(void)
 {
+    RUN_TEST(test_window_length);
+    RUN_TEST(test_which_start_opens_the_window);
+    RUN_TEST(test_window_opens_for_its_time);
+    RUN_TEST(test_window_reopen_and_close);
+    RUN_TEST(test_a_pairing_uses_the_opening_up);
+    RUN_TEST(test_no_window_has_no_end);
     RUN_TEST(test_a_new_passkey_ends_the_stored_pairings);
     RUN_TEST(test_passkey_rule);
     RUN_TEST(test_wait_grows_fourfold_to_a_day);

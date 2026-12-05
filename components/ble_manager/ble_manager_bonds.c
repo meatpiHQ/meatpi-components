@@ -36,6 +36,13 @@
  *        are forgotten first, the tag is written after. A unit that lost
  *        its supply in between finds the old tag again, has nothing left to
  *        forget and writes the tag then.
+ *
+ *        A second note beside it (key "was_on", 2026-12-05): whether
+ *        Bluetooth was on at the last start. The start that follows the
+ *        owner switching it on is the one that opens the pairing window,
+ *        and the settings do not say which start that is. Written when it
+ *        changes: once when Bluetooth is switched on, once when off. A
+ *        device that never had Bluetooth on writes nothing.
  */
 #include "ble_manager_private.h"
 
@@ -52,16 +59,19 @@ static const char *TAG = "ble_manager";
 
 #define BONDS_NVS_NS  "blm_bonds"
 #define BONDS_NVS_KEY "key_tag"
+#define BONDS_NVS_ON  "was_on"
 
 static bool s_forget EXT_RAM_BSS_ATTR;  /* the stored pairings are of another passkey */
 static bool s_tag_due EXT_RAM_BSS_ATTR; /* this boot's tag is not the stored one */
 static uint32_t s_tag EXT_RAM_BSS_ATTR; /* blm_bond_key_tag of this boot's passkey */
+static bool s_first_on EXT_RAM_BSS_ATTR; /* the first start with Bluetooth on */
 
 typedef struct
 {
+    const char *key;      /* BONDS_NVS_KEY or BONDS_NVS_ON                 */
     bool     write;
     bool     have;        /* read: the key was there                       */
-    uint32_t tag;
+    uint32_t tag;         /* the key's value                               */
 } tag_job_t;
 
 static esp_err_t tag_job(void *arg)
@@ -84,7 +94,7 @@ static esp_err_t tag_job(void *arg)
 
     if (job->write)
     {
-        err = nvs_set_u32(h, BONDS_NVS_KEY, job->tag);
+        err = nvs_set_u32(h, job->key, job->tag);
 
         if (err == ESP_OK)
         {
@@ -93,7 +103,7 @@ static esp_err_t tag_job(void *arg)
     }
     else
     {
-        err = nvs_get_u32(h, BONDS_NVS_KEY, &job->tag);
+        err = nvs_get_u32(h, job->key, &job->tag);
         job->have = (err == ESP_OK);
 
         if (err == ESP_ERR_NVS_NOT_FOUND)
@@ -106,14 +116,61 @@ static esp_err_t tag_job(void *arg)
     return err;
 }
 
+/** Brings the note of the last start to @p on. Returns whether Bluetooth
+ *  comes on with this start (the note said off, or there was none). A note
+ *  that cannot be read changes nothing and opens nothing. */
+static bool note_on(bool on)
+{
+    tag_job_t job = { .key = BONDS_NVS_ON, .write = false, .have = false, .tag = 0 };
+    esp_err_t err = flash_jobs_run(tag_job, &job);
+
+    if (err != ESP_OK)
+    {
+        ESP_LOGW(TAG, "whether Bluetooth was on at the last start could not be "
+                 "read (%s)", esp_err_to_name(err));
+        return false;
+    }
+
+    bool was = job.have && job.tag != 0;
+
+    if (was == on)
+    {
+        return false; /* also: off, and never on (nothing is written) */
+    }
+
+    job.write = true;
+    job.tag = on ? 1 : 0;
+    err = flash_jobs_run(tag_job, &job);
+
+    if (err != ESP_OK)
+    {
+        ESP_LOGW(TAG, "that Bluetooth is %s now could not be noted (%s)",
+                 on ? "on" : "off", esp_err_to_name(err));
+    }
+
+    return on;
+}
+
+bool blm_bonds_first_on(void)
+{
+    return s_first_on;
+}
+
+void blm_bonds_off(void)
+{
+    s_first_on = false;
+    (void)note_on(false);
+}
+
 void blm_bonds_boot(uint32_t passkey)
 {
-    tag_job_t job = { .write = false, .have = false, .tag = 0 };
+    tag_job_t job = { .key = BONDS_NVS_KEY, .write = false, .have = false, .tag = 0 };
     esp_err_t err = flash_jobs_run(tag_job, &job);
 
     s_tag = blm_bond_key_tag(passkey);
     s_forget = false;
     s_tag_due = false;
+    s_first_on = note_on(true);
 
     if (err != ESP_OK)
     {
@@ -173,7 +230,8 @@ void blm_bonds_settle(int forgotten, bool clean)
 
     if (s_tag_due)
     {
-        tag_job_t job = { .write = true, .have = false, .tag = s_tag };
+        tag_job_t job = { .key = BONDS_NVS_KEY, .write = true, .have = false,
+                          .tag = s_tag };
         esp_err_t err = flash_jobs_run(tag_job, &job);
 
         if (err != ESP_OK)

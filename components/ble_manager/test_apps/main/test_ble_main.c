@@ -200,10 +200,12 @@ void app_main(void)
 
     /* enable BLE + the ble<->echo bridge, persisted before the boot pass.
        conn_profile: "ios" default here (the suite tests the default); the
-       BENCHMARKS android_fast run flips this one string. */
+       BENCHMARKS android_fast run flips this one string. No pairing
+       window (0): the suite's central pairs more than once, at any time. */
     cJSON *cfg = cJSON_Parse(
         "{\"enabled\":true,\"passkey\":421337,\"tx_power_dbm\":9,"
-        "\"pairing_at_boot\":true,\"conn_profile\":\"ios\"}");
+        "\"pairing_at_boot\":true,\"pairing_window_min\":0,"
+        "\"conn_profile\":\"ios\"}");
 
     ESP_ERROR_CHECK(settings_manager_set("ble_manager", cfg, NULL, 0, NULL));
     cJSON_Delete(cfg);

@@ -1231,7 +1231,7 @@ and Continue.
 | `http_server_manager` | "Require a password" on or off (not where the password is mandatory: the switch has no say there) |
 | `socket_manager`, `j2534_server` | a port switched on or off, opened to every network or taken back to WiCAN's own WiFi and USB (`protectPort()`) |
 | `log_sinks` | the device log over TCP (on, off, its reach), over UDP (on, another address, off), to the SD card (on, off) |
-| `ble_manager` | Bluetooth on or off, a new passkey, "Secure connections only" on or off |
+| `ble_manager` | Bluetooth on or off, a new passkey, "Secure connections only" on or off; since 2026-12-05 the pairing window: the notes for "on" and for a new passkey say that pairing opens by itself for N minutes after the restart (when it will), and a change that leaves pairing always open (the window set to 0, "Remember paired phones" off) or brings the window back has a note of its own |
 | `wifi_manager` | a new access point password; a network made trusted or untrusted; a new network to join when the page asks for no password |
 | `vpn_manager` | the VPN on or off |
 | `data_logger` | the logger on or off; while it is on, the polled values and the CAN frames each on or off |
@@ -1497,6 +1497,38 @@ device does): each field empty with the placeholder, the stored value not on
 the page, an untouched save sends back what was served and the mock keeps
 its own, a typed value replaces it, a passkey typed and blanked again is
 `null` and never 0, Remove leaves the key out of the PUT.
+
+## The pairing row (2026-12-05)
+
+A new phone pairs only while pairing is open (`ble_manager/README.md`, "The
+pairing window"). The Bluetooth card says where pairing stands and lets the
+owner open it, in one row under the pairing note (`data-key="ble_pair_note"`,
+its own row: `data-own="1"`). It is shown while Bluetooth is on in the form
+and running on the device, and the device's `GET /api/ble` has
+`pairing_left_s` (a firmware without the window gets no row).
+
+| State (`GET /api/ble`) | Text | Button (right-aligned) |
+|---|---|---|
+| closed (`pairing_enabled` false) | "A new phone can pair only while pairing is open. A phone that is already paired connects as before." and an info bubble "About pairing" (what opens it, how long, the device's button, one phone an opening) | "Pair a new device": `POST /api/ble/pairing {"open":true}` |
+| open, with time left | "Pairing is open for 4 min 12 s: connect with the phone and type the passkey. The first phone that pairs closes it." The time counts down each second, and at 0 the row asks the device again | "Close pairing": `{"open":false}` |
+| open with no time to count (no window: `pairing_window_min` 0, or "Remember paired phones" off) | "Pairing is always open: no pairing window is set. Anybody in radio range can try the passkey." | "Close pairing" (it stays closed until it is opened again or the device restarts) |
+
+The buttons act at once and stage nothing (they change no setting); the
+answer is a toast, and a device that says no ("Bluetooth is off") is a
+toast with its words. Two settings sit in the card's advanced part:
+"Pairing window (minutes)" (`pairing_window_min`) and "Open pairing by
+itself" (`pairing_at_boot`, the old "Pairing at boot" under the words for
+what it does now), each with a help text.
+
+The Submit dialog's notes for the Bluetooth group know the window (the
+table in "What a change means for the owner's data" above), and the security log's
+list has words for the new event (`SECLOG_WORDS.ble_pairing`: "Bluetooth
+pairing opened", with its effect line in `SECLOG_EFFECT`).
+
+Test: the firmware checkout's `tools/webui_preview/probe_pairing_window.mjs`
+(`PAIRING WINDOW PROBE PASS`, 38 checks over the mock, which takes
+`window.__mockBle.pairing = { open, left_s }`, `window_s` and `no_window`
+and lists the posts in `__mockState.blePairing`).
 
 ## The Bluetooth passkey note and the pairing note (2026-12-04)
 

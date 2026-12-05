@@ -112,7 +112,10 @@ typedef enum
     SECURITY_LOG_CARD_FORMAT = 46,    /**< a format of the SD card started: it
                                            erases the card (detail: what the
                                            card was found to be)                */
-    /* 47 to 63: kept for further changes */
+    SECURITY_LOG_BLE_PAIRING = 47,    /**< Bluetooth pairing was opened for a new
+                                           phone (detail: for how long, or why
+                                           the device opened it itself)         */
+    /* 48 to 63: kept for further changes */
     SECURITY_LOG_DATA_READ = 64,      /**< recorded data handed out (detail: export,
                                            track, or the log file's name)       */
     SECURITY_LOG_DATA_EXPIRED = 65,   /**< the logger removed its oldest file by

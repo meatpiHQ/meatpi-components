@@ -44,7 +44,6 @@ static bool s_started;
 static QueueHandle_t s_sub;                 /* the ONE subscriber (bridge) */
 static uint32_t s_sub_drops;
 static ble_cli_handler_t s_cli_handler;
-static volatile bool s_pairing_allowed = true;
 
 /* the live session (2026-11-08): one log line per milestone, a summary at
    the end (ble_manager_diag.c makes the words). The rx side is written on
@@ -108,16 +107,29 @@ esp_err_t ble_manager_start(void)
     if (!cfg->enabled)
     {
         ESP_LOGI(TAG, "disabled; BLE stack stays down");
+        /* noted, so that the start behind "switched on" is known as one */
+        blm_bonds_off();
         s_started = true;
         return ESP_OK;
     }
 
-    s_pairing_allowed = cfg->pairing_at_boot;
     /* the pairing guard: the failed pairings kept from before the restart,
        against the passkey of this boot */
     blm_pair_boot(cfg->passkey);
     /* ... and the stored pairings: of this passkey, or to be forgotten */
     blm_bonds_boot(cfg->passkey);
+
+    /* the pairing window: this start opens it when the owner switched
+       Bluetooth on or chose a new passkey; later it is opened on request */
+    {
+        uint32_t window_s = blm_pw_window_s(cfg->pairing_window_min, cfg->bonding);
+        bool new_key = blm_bonds_to_forget();
+
+        blm_pair_window_boot(window_s,
+                             blm_pw_opens_at_start(cfg->pairing_at_boot, window_s,
+                                                   blm_bonds_first_on(), new_key),
+                             new_key ? "a new passkey" : "Bluetooth was switched on");
+    }
 
     if (cfg->passkey == BLM_FACTORY_PASSKEY)
     {
@@ -155,7 +167,7 @@ esp_err_t ble_manager_start(void)
     s_started = true;
     dev_status_manager_set(DEV_STATUS_BIT_BLE_ENABLED);
     ESP_LOGI(TAG, "started as '%s' (tx %d dBm, pairing %s)", name,
-             cfg->tx_power_dbm, s_pairing_allowed ? "on" : "off");
+             cfg->tx_power_dbm, blm_pair_window_is_open(NULL) ? "open" : "closed");
     return ESP_OK;
 }
 
@@ -253,28 +265,53 @@ bool ble_manager_is_secured(void)
 
 /* ---- pairing window ----------------------------------------------------------------- */
 
+esp_err_t ble_manager_pairing_open(ble_manager_pairing_by_t by, const char *who,
+                                   uint32_t *left_s)
+{
+    if (!s_started || !ble_manager_is_enabled())
+    {
+        return ESP_ERR_INVALID_STATE; /* the stack is down: nothing to open */
+    }
+
+    uint32_t lasts = blm_pair_window_open(by, who);
+
+    if (left_s != NULL)
+    {
+        *left_s = lasts;
+    }
+
+    /* a phone that is connected and not paired is asked to pair now */
+    blm_gatt_allow_pairing(true);
+    return ESP_OK;
+}
+
 void ble_manager_pairing_enable(void)
 {
-    s_pairing_allowed = true;
-    blm_gatt_allow_pairing(true);
-    ESP_LOGI(TAG, "pairing ENABLED");
+    (void)ble_manager_pairing_open(BLE_MANAGER_PAIRING_BY_DEVICE, NULL, NULL);
 }
 
 void ble_manager_pairing_disable(void)
 {
-    s_pairing_allowed = false;
+    blm_pair_window_close();
     blm_gatt_allow_pairing(false);
-    ESP_LOGI(TAG, "pairing DISABLED");
 }
 
 bool ble_manager_pairing_is_enabled(void)
 {
-    return s_pairing_allowed;
+    return blm_pair_window_is_open(NULL);
+}
+
+uint32_t ble_manager_pairing_left_s(void)
+{
+    uint32_t left = 0;
+
+    (void)blm_pair_window_is_open(&left);
+    return left;
 }
 
 bool blm_core_pairing_allowed(void)
 {
-    return s_pairing_allowed;
+    return blm_pair_window_is_open(NULL);
 }
 
 bool ble_manager_passkey_is_factory(void)

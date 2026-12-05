@@ -27,7 +27,7 @@ written on purpose.
 | `token_refused` | access | an app token that is none or was revoked; a wrong link credential | http | - or `link` |
 | `cross_site_refused` | access | a request that another site's page made | http | the `Origin` |
 | `ble_paired` | access | `ble_manager` | ble | - |
-| `ble_pair_failed` | access | `ble_manager` | ble | `did not succeed`, `ended with the link`, `turned away` |
+| `ble_pair_failed` | access | `ble_manager` | ble | `did not succeed`, `ended with the link`, `turned away` (the pairing guard's wait), `pairing is closed` (the pairing window, 2026-12-05: the passkey did not come into play) |
 | `password` | change | `http_server_manager` | http, device | `set`, `changed`, `removed`, `set by the setup` |
 | `token_created`, `token_revoked` | change | `http_server_manager` | http | the token's name |
 | `settings` | change | `api_http`: a `PUT /api/settings/<name>` that changed something | http | the document's name |
@@ -38,6 +38,7 @@ written on purpose.
 | `backup_export` | change | `config_backup`, `api_http` | http | `plain`, `encrypted`, `the key`, `settings` |
 | `backup_restore` | change | `config_backup`, `api_http` | http | - or `settings` |
 | `ble_passkey` | change | `ble_manager`, when the passkey is a new one | device | `N pairing(s) forgotten` |
+| `ble_pairing` | change | `ble_manager`: Bluetooth pairing was opened for a new phone (2026-12-05) | http (the page, with the sender's address), button, console, device (the unit itself at a start) | how long: `5 min`, `no end`; for the unit's own opening the reason: `Bluetooth was switched on`, `a new passkey` |
 | `developer_mode` | change | the composition root, at every start while it is on | device | `on at this start` |
 | `setup` | change | `first_setup` | device | `window open`, `access point password`, `done` |
 | `data_deleted` | change | `api_http`: a file of the logger's folder (`/sd/logs`) deleted, or replaced by an upload (2026-12-05) | http | the file's name |

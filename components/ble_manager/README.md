@@ -5,6 +5,113 @@
 > and J2534 ride on stream channels: `ble_http/BLE_HTTP_PROTOCOL.md`,
 > `j2534_server/J2534_WIRE_PROTOCOL.md` (2026-09-21).
 
+## The pairing window (settings v7, 2026-12-05)
+
+The second half of item A7 (EN 18031). A fixed passkey can be found by
+trying, and the pairing guard below only slows that down. So a NEW phone is
+heard only while pairing is open, and pairing opens only when something the
+owner did says that a phone of theirs is about to pair. A phone that is
+paired never goes through the window: it connects and encrypts with its
+bond at any time.
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `pairing_window_min` | int 0 to 60 | 5 | the minutes an opening lasts. 0 = no window: pairing is open from every start, with no end, as it was before this setting. With `bonding` off there is no window either, whatever this says (no pairing is kept, so every connection pairs anew) |
+| `pairing_at_boot` | bool | true | the device opens pairing by itself at the starts named below (the page: "Open pairing by itself"). Off: pairing opens only when the owner asks |
+
+**What opens pairing**, each time for `pairing_window_min` minutes:
+
+1. the first start with Bluetooth on after it was off;
+2. the first start with a new passkey (the start that forgets the stored
+   pairings, see below);
+3. `POST /api/ble/pairing` with `{"open":true}`: "Pair a new device" on the
+   page;
+4. `ble_manager_pairing_open()` from the firmware: in the WiCAN firmware a
+   short press of the device's button.
+
+1 and 2 need `pairing_at_boot`. A plain start (a restart, a wake, a power
+cycle) opens nothing: somebody who can only cut the unit's supply does not
+get a window.
+
+**What closes it**: its time (an `esp_timer` one-shot); the first pairing
+that succeeds (**one phone an opening**: a second phone needs a second
+opening); `{"open":false}` ("Close pairing"); a restart (an opening is
+stored nowhere).
+
+**While pairing is closed:**
+
+- a pairing that reaches the passkey step is turned away right there: the
+  link is ended with `BLE_ERR_AUTH_FAIL` in `BLE_GAP_EVENT_PASSKEY_ACTION`
+  and the passkey is never put into play. Nothing about the passkey can be
+  learned from such a try, so the pairing guard counts nothing;
+- a peer that asks to pair again over a bond the unit holds is ignored
+  (`BLE_GAP_REPEAT_PAIRING_IGNORE`): the stored bond stays. A phone that
+  lost its bond pairs again after the next opening;
+- the Security Request at the connect (`security_request`) goes only to a
+  central the unit holds a bond for (`peer_is_paired()`:
+  `ble_store_read_our_sec()` on the peer's identity address), so a strange
+  phone is not asked for a passkey that would be refused;
+- each refusal is filed in the security log (`ble_pair_failed`, detail
+  `pairing is closed`) and logged in a paced W line.
+
+**The note behind "the first start with Bluetooth on".** One byte in NVS
+(namespace `blm_bonds`, key `was_on`), written only when it changes: 1 at a
+start with Bluetooth on, 0 at a start with Bluetooth off that follows one
+with it on. A unit that never had Bluetooth on writes nothing. **A unit
+that comes from a firmware without the note opens one window at its first
+start with this firmware** (no note reads as "was off"): the owner of a
+unit that runs Bluetooth gets five minutes after the update, and pairing is
+closed from the next start on. Phones that are paired notice nothing.
+
+**No window** (`pairing_window_min` 0, or `bonding` off): with
+`pairing_at_boot` on pairing is open from every start with no end, the
+behaviour of every firmware before this one; with it off pairing is closed
+until the owner opens it, and then stays open until it is closed or the
+unit restarts. A pairing does not close an opening without an end.
+
+**What the owner sees.** `GET /api/ble` carries `pairing_enabled` (open
+now), `pairing_left_s` (the seconds an opening with an end still has, else
+0) and `pairing_window_s` (the window in force, 0 = none, also while
+Bluetooth is off). The page's Bluetooth card shows a pairing row with the
+state, a countdown and the button. The log says at every start which of the
+three it is ("pairing is open for 300 s (Bluetooth was switched on)",
+"pairing is open, with no end (no pairing window)", "pairing is closed: a
+paired phone connects as before, ...") and each change after it. The
+security log gets `ble_pairing` for every opening (detail: `5 min` or `no
+end` for the owner's, the reason for the device's own). A listener
+(`ble_manager_set_pairing_cb()`, one, called with true when an opening with
+an end begins and false when it is over) lets the firmware show it: the
+WiCAN firmware breathes its LED blue for that time.
+
+`POST /api/ble/pairing` answers `{"ok":true,"pairing_enabled":..,
+"pairing_left_s":..}`, 400 for a body without `open` as true or false, and
+409 (`{"error":"Bluetooth is off"}`) while Bluetooth is off or its stack is
+not up. Asking again while pairing is open starts the time anew.
+
+**What this does not do.**
+
+- It does not replace the passkey: inside an opening the passkey rule and
+  the pairing guard are all that stands between a stranger in radio range
+  and a pairing. The window makes those minutes few and chosen by the
+  owner.
+- A refusal at the closed window is filed like a failed pairing, in the
+  security log's access class, where a repeat within a minute raises a count
+  in flash. A phone that lost its bond and keeps trying can add up writes
+  that way (the log's own `flash_churn` watch counts them).
+- The Bluedroid backend (not built) does not know the window: its handlers
+  ask `blm_core_pairing_allowed()`, which is the window's state, and
+  nothing more.
+- No console command opens pairing (the command table is nearly full, and
+  the console is the owner's already).
+
+Files: the window's rule is pure and host-tested (`blm_pw_*` in
+`ble_manager_pairguard.c`, six tests in `host_test/main/test_pairguard.c`);
+its run-time state, the timer, the log lines and the security log records
+are in `ble_manager_pairing.c`; the note in `ble_manager_bonds.c`; the
+hooks in `ble_manager_gatt_nimble.c`; the route in `ble_manager_http.c`.
+On a unit: `tools/testbench/ble/ble_pairing_window_legs.py` in the WiCAN
+firmware (stage `blesec`).
+
 ## A passkey of the owner's and the pairing guard (2026-12-04)
 
 Item A7 of the EU cybersecurity list (EN 18031): every unit left the
@@ -122,10 +229,9 @@ not built: the guard's two calls only), the route in
 **What this does not do.**
 
 - A fixed passkey stays the weak part: the guard slows the search, it does
-  not end it. The stronger answer is a pairing window the owner opens (a
-  button, or the page) for a minute: `pairing_at_boot` and
-  `ble_manager_pairing_enable/disable()` exist, and nothing calls them at
-  run time yet. Open, with the lab's question on passkey entry.
+  not end it. The pairing window (the section above, 2026-12-05) is the
+  second half: a new pairing is heard only for the minutes the owner opened
+  it for. The lab's question on passkey entry stays open.
 - The wait counts the running time of one boot. A unit that sleeps most of
   the day may not reach the end of a long wait by itself: the owner lifts
   it on the page, or unplugs the unit once.
@@ -137,17 +243,21 @@ not built: the guard's two calls only), the route in
   it was, "the phone re-pairs, the device drops its stale entry"): a
   stranger who uses a bonded phone's address can make the unit drop that
   bond, and the owner's phone then has to pair again. Read from the code,
-  not reproduced; not changed here.
+  not reproduced; not changed here. Since 2026-12-05 this is left only
+  while pairing is open: with pairing closed the request is ignored and the
+  bond stays.
 
 ### What goes to the security log (2026-12-04)
 
 `ble_paired` for a pairing that succeeded, `ble_pair_failed` for one that
 did not (detail `did not succeed`, `ended with the link` when the link went
-away during it, `turned away` when the pairing guard refused the try), and
+away during it, `turned away` when the pairing guard refused the try,
+`pairing is closed` when the pairing window was closed, 2026-12-05),
 `ble_passkey` when the settings bring a passkey that is a new one (detail:
-`N pairing(s) forgotten`). No address is in these records: a phone's
-address is random and changes. Not run on a unit yet: they need a phone on
-the air.
+`N pairing(s) forgotten`), and `ble_pairing` when pairing is opened (the
+section "The pairing window"). No address of a phone is in these records: a
+phone's address is random and changes. On a unit: the stages `blesec` and
+`seclog` of the WiCAN firmware, with the bench Pi's adapter as the phone.
 
 ## The advertised address and the pairing request (settings v6, 2026-11-02)
 
@@ -160,7 +270,7 @@ concern"):
 | Key | Type | Default | Meaning |
 |---|---|---|---|
 | `address` | enum public / private | `public` | `public` = the fixed hardware address (the station MAC + 2), what 4.x advertised (Bluedroid kept `BLE_ADDR_TYPE_PUBLIC`; its `config_local_privacy` call only resolved the peers' addresses): presence detection by MAC and apps that remember the address work. `private` = the controller's resolvable private address from our IRK, a new one at every advertising restart (so after every disconnect) and every `CONFIG_BT_NIMBLE_RPA_TIMEOUT` (15 min): the v6 betas before this. A bond holds the public identity either way, so the switch keeps paired phones |
-| `security_request` | bool | `true` | the device sends an LL Security Request one second after the connect, if the link is still plain by then and the pairing window is open, as 4.x did (`esp_ble_set_encryption` on connect): the phone pairs now, or encrypts with its bond, and the app's first write lands on a secured link. Off for a Windows app with its own pairing ceremony (WinRT custom pairing cannot join a peripheral-started system pairing, the 2026-09-21 finding that had removed the request; `ble_phy_pc.py` turns it off for its leg). The second matters: a central that pairs or encrypts on its own at the connect (a bonded Android, the simulator's bench central) is secured first and gets no request at all; sent from the connect event itself, or a quarter second in, the request went out while a bonded NimBLE central's LL encryption was still in flight (no SMP procedure on our side to answer `EALREADY`), the central answered it with a second encryption, and that restarted its discovery (the blethru 2M leg, 2026-11-02, twice) |
+| `security_request` | bool | `true` | the device sends an LL Security Request one second after the connect, if the link is still plain by then and either pairing is open or the central is a paired one (2026-12-05), as 4.x did (`esp_ble_set_encryption` on connect): the phone pairs now, or encrypts with its bond, and the app's first write lands on a secured link. Off for a Windows app with its own pairing ceremony (WinRT custom pairing cannot join a peripheral-started system pairing, the 2026-09-21 finding that had removed the request; `ble_phy_pc.py` turns it off for its leg). The second matters: a central that pairs or encrypts on its own at the connect (a bonded Android, the simulator's bench central) is secured first and gets no request at all; sent from the connect event itself, or a quarter second in, the request went out while a bonded NimBLE central's LL encryption was still in flight (no SMP procedure on our side to answer `EALREADY`), the central answered it with a second encryption, and that restarted its discovery (the blethru 2M leg, 2026-11-02, twice) |
 
 The third difference is not a setting: the subscribe (a CCCD write on FFF1,
 FFF3, FFF5) needs the paired link again, as the 4.x table had it

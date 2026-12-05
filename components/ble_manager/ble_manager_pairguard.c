@@ -38,6 +38,14 @@
  *
  *        A phone that holds a bond does not pair again when it reconnects,
  *        so the wait never keeps the owner's own phone out.
+ *
+ *        The pairing window (2026-12-05) is the second half of the answer.
+ *        The wait slows a stranger down, the window takes the tries away:
+ *        a new pairing is heard only for some minutes after the owner did
+ *        something that calls for one (switched Bluetooth on, chose a new
+ *        passkey, asked on the page or with the device's button). A
+ *        stranger gets a try only if he stands by at that moment, and the
+ *        first pairing that succeeds closes the window.
  */
 #include "ble_manager_private.h"
 
@@ -177,6 +185,86 @@ void blm_pg_ok(blm_pg_t *pg)
 uint16_t blm_pg_fails(const blm_pg_t *pg)
 {
     return pg->rec->fails;
+}
+
+/* ---- the pairing window ---------------------------------------------------- */
+
+uint32_t blm_pw_window_s(uint32_t window_min, bool bonding)
+{
+    if (!bonding)
+    {
+        /* no pairing is kept: every connection pairs anew */
+        return 0;
+    }
+
+    if (window_min > BLM_PW_MIN_MAX)
+    {
+        window_min = BLM_PW_MIN_MAX;
+    }
+
+    return window_min * 60u;
+}
+
+bool blm_pw_opens_at_start(bool at_boot, uint32_t window_s, bool first_on,
+                           bool new_key)
+{
+    if (!at_boot)
+    {
+        return false;
+    }
+
+    return window_s == 0 || first_on || new_key;
+}
+
+void blm_pw_init(blm_pw_t *pw, uint32_t window_s)
+{
+    pw->window_s = window_s;
+    pw->until_s = 0;
+    pw->open = false;
+}
+
+uint32_t blm_pw_open(blm_pw_t *pw, uint32_t now_s)
+{
+    pw->open = true;
+    pw->until_s = now_s + pw->window_s;
+    return pw->window_s;
+}
+
+void blm_pw_close(blm_pw_t *pw)
+{
+    pw->open = false;
+    pw->until_s = 0;
+}
+
+bool blm_pw_is_open(blm_pw_t *pw, uint32_t now_s)
+{
+    if (pw->open && pw->window_s != 0 && now_s >= pw->until_s)
+    {
+        blm_pw_close(pw);
+    }
+
+    return pw->open;
+}
+
+uint32_t blm_pw_left(blm_pw_t *pw, uint32_t now_s)
+{
+    if (!blm_pw_is_open(pw, now_s) || pw->window_s == 0)
+    {
+        return 0;
+    }
+
+    return pw->until_s - now_s;
+}
+
+bool blm_pw_on_paired(blm_pw_t *pw)
+{
+    if (!pw->open || pw->window_s == 0)
+    {
+        return false;
+    }
+
+    blm_pw_close(pw);
+    return true;
 }
 
 uint32_t blm_bond_key_tag(uint32_t passkey)

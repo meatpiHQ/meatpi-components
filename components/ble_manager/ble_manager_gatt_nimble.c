@@ -129,12 +129,37 @@ static esp_timer_handle_t s_secreq_timer;
 /* esp_timer's task: the host API takes its own lock, any task may call it */
 static bool link_is_secured(void); /* below: the link's live security state */
 
+/** The central on the link holds a pairing of this device (a bond): it
+ *  encrypts with its key and needs no pairing. */
+static bool peer_is_paired(uint16_t conn_handle)
+{
+    struct ble_gap_conn_desc desc;
+    struct ble_store_key_sec key = { 0 };
+    struct ble_store_value_sec val;
+
+    if (ble_gap_conn_find(conn_handle, &desc) != 0)
+    {
+        return false;
+    }
+
+    key.peer_addr = desc.peer_id_addr;
+    return ble_store_read_our_sec(&key, &val) == 0;
+}
+
 static void secreq_fire(void *arg)
 {
     (void)arg;
 
-    if (!s_connected || s_secured || !blm_core_pairing_allowed() || link_is_secured())
+    if (!s_connected || s_secured || link_is_secured())
     {
+        return;
+    }
+
+    if (!blm_core_pairing_allowed() && !peer_is_paired(s_conn_handle))
+    {
+        /* pairing is closed: only a phone that is paired is asked (it
+           answers with its key). A new one would be sent into a pairing
+           that is turned away */
         return;
     }
 
@@ -298,8 +323,10 @@ int blm_gap_event(struct ble_gap_event *event, void *arg)
                simulator's bench central) is secured first and gets no
                request at all (see BLM_SECREQ_DELAY_US). */
             if (!s_secured && blm_core_config()->security_request &&
-                blm_core_pairing_allowed() && !blm_pair_waiting(NULL))
+                !blm_pair_waiting(NULL))
             {
+                /* whether pairing is open, or the phone is a paired one, is
+                   asked when the timer fires (secreq_fire) */
                 secreq_arm();
             }
 
@@ -441,8 +468,11 @@ int blm_gap_event(struct ble_gap_event *event, void *arg)
         case BLE_GAP_EVENT_PASSKEY_ACTION:
             if (!blm_core_pairing_allowed())
             {
-                /* the runtime pairing window (legacy SEC_REQ veto) */
-                ESP_LOGW(TAG, "pairing refused (window closed)");
+                /* the pairing window is closed: the passkey does not go
+                   into play. The link is ended as under the guard's wait
+                   below, for the same reason */
+                blm_pair_on_closed();
+                ble_gap_terminate(event->passkey.conn_handle, BLE_ERR_AUTH_FAIL);
                 return BLE_HS_EREJECT;
             }
 
@@ -485,6 +515,15 @@ int blm_gap_event(struct ble_gap_event *event, void *arg)
             /* peer lost its bond: delete ours and re-pair (bench-friendly;
                the stale-bond disconnect gotcha from the Pi bench) */
             struct ble_gap_conn_desc desc;
+
+            if (!blm_core_pairing_allowed())
+            {
+                /* the pairing window is closed: the bond this address holds
+                   stays (a stranger who wears a paired phone's address must
+                   not end the owner's pairing) */
+                blm_pair_on_closed();
+                return BLE_GAP_REPEAT_PAIRING_IGNORE;
+            }
 
             if (blm_pair_waiting(NULL))
             {

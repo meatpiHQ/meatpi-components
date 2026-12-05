@@ -38,8 +38,16 @@
  *        (the security request), the web server's task (the state and the
  *        owner's reset). The state is a handful of words under a spinlock;
  *        nothing is logged while it is held.
+ *
+ *        The pairing window (2026-12-05) lives here too, under the same
+ *        lock: whether a new pairing is heard at all. Its rule is pure as
+ *        well (ble_manager_pairguard.c). Callers on top of the three
+ *        above: the task that starts the stack, and whoever opens pairing
+ *        for the owner (the web server's task, the button's task).
  */
 #include "ble_manager_private.h"
+
+#include <stdio.h>
 
 #include "esp_attr.h"
 #include "esp_log.h"
@@ -63,6 +71,13 @@ static bool s_ready EXT_RAM_BSS_ATTR;       /* blm_pair_boot ran */
 static bool s_in_play EXT_RAM_BSS_ATTR;     /* the passkey is in play for a pairing */
 static uint32_t s_refused EXT_RAM_BSS_ATTR; /* turned away since boot (the log) */
 
+static blm_pw_t s_pw EXT_RAM_BSS_ATTR;      /* the pairing window */
+static bool s_pw_ready EXT_RAM_BSS_ATTR;    /* blm_pair_window_boot ran */
+static uint32_t s_closed EXT_RAM_BSS_ATTR;  /* turned away at the closed window
+                                               since boot (the log) */
+static esp_timer_handle_t s_pw_timer;       /* ends an opening that has an end */
+static ble_manager_pairing_cb_t s_pw_cb;    /* the one listener (the LED) */
+
 static uint32_t now_s(void)
 {
     return (uint32_t)(esp_timer_get_time() / 1000000);
@@ -74,6 +89,8 @@ static bool worth_a_line(uint32_t count)
 {
     return count <= 5 || (count & (count - 1)) == 0;
 }
+
+static void window_over(void); /* below: the pairing window */
 
 void blm_pair_boot(uint32_t passkey)
 {
@@ -151,6 +168,7 @@ static void pairing_failed(const char *how)
 void blm_pair_on_result(bool secured)
 {
     bool in_play;
+    bool used_up = false;
     uint16_t before = 0;
 
     taskENTER_CRITICAL(&s_mux);
@@ -161,6 +179,8 @@ void blm_pair_on_result(bool secured)
     {
         before = blm_pg_fails(&s_pg);
         blm_pg_ok(&s_pg);
+        /* one phone an opening of the pairing window */
+        used_up = s_pw_ready && blm_pw_on_paired(&s_pw);
     }
 
     taskEXIT_CRITICAL(&s_mux);
@@ -177,6 +197,13 @@ void blm_pair_on_result(bool secured)
     }
 
     security_log_event(SECURITY_LOG_BLE_PAIRED, SECURITY_LOG_VIA_BLE, "", "");
+
+    if (used_up)
+    {
+        ESP_LOGI(TAG, "a phone paired: pairing is closed again (one phone an "
+                 "opening)");
+        window_over();
+    }
 
     if (before > 0)
     {
@@ -267,5 +294,259 @@ void blm_pair_status(uint16_t *fails, uint32_t *left_s)
     if (left_s != NULL)
     {
         *left_s = left;
+    }
+}
+
+/* ---- the pairing window --------------------------------------------------------- */
+
+static security_log_via_t via_of(ble_manager_pairing_by_t by)
+{
+    switch (by)
+    {
+        case BLE_MANAGER_PAIRING_BY_PAGE:    return SECURITY_LOG_VIA_HTTP;
+        case BLE_MANAGER_PAIRING_BY_CONSOLE: return SECURITY_LOG_VIA_CONSOLE;
+        case BLE_MANAGER_PAIRING_BY_BUTTON:  return SECURITY_LOG_VIA_BUTTON;
+        default:                             return SECURITY_LOG_VIA_DEVICE;
+    }
+}
+
+static const char *by_words(ble_manager_pairing_by_t by)
+{
+    switch (by)
+    {
+        case BLE_MANAGER_PAIRING_BY_PAGE:    return "the page";
+        case BLE_MANAGER_PAIRING_BY_CONSOLE: return "the console";
+        case BLE_MANAGER_PAIRING_BY_BUTTON:  return "the button";
+        default:                             return "the firmware";
+    }
+}
+
+esp_err_t ble_manager_set_pairing_cb(ble_manager_pairing_cb_t cb)
+{
+    s_pw_cb = cb;
+    return ESP_OK;
+}
+
+/** An opening with an end began: its timer, and the listener. */
+static void window_began(uint32_t lasts)
+{
+    ble_manager_pairing_cb_t cb = s_pw_cb;
+
+    if (s_pw_timer != NULL)
+    {
+        (void)esp_timer_stop(s_pw_timer); /* an opening that was on starts again */
+        (void)esp_timer_start_once(s_pw_timer, (uint64_t)lasts * 1000000ULL);
+    }
+
+    if (cb != NULL)
+    {
+        cb(true);
+    }
+}
+
+/** An opening with an end is over, whatever ended it. */
+static void window_over(void)
+{
+    ble_manager_pairing_cb_t cb = s_pw_cb;
+
+    if (s_pw_timer != NULL)
+    {
+        (void)esp_timer_stop(s_pw_timer);
+    }
+
+    if (cb != NULL)
+    {
+        cb(false);
+    }
+}
+
+/* esp_timer's task: the opening's time is over */
+static void window_timer(void *arg)
+{
+    bool open;
+
+    (void)arg;
+    taskENTER_CRITICAL(&s_mux);
+    open = blm_pw_is_open(&s_pw, now_s()); /* ends the opening */
+    taskEXIT_CRITICAL(&s_mux);
+
+    if (!open)
+    {
+        ESP_LOGI(TAG, "pairing is closed again (its time is over)");
+        window_over();
+    }
+}
+
+void blm_pair_window_boot(uint32_t window_s, bool open, const char *why)
+{
+    bool first;
+    uint32_t lasts = 0;
+
+    if (s_pw_timer == NULL && window_s != 0)
+    {
+        const esp_timer_create_args_t args =
+            { .callback = window_timer, .name = "ble_pairing" };
+
+        if (esp_timer_create(&args, &s_pw_timer) != ESP_OK)
+        {
+            /* the opening still ends: the next question about it ends it */
+            ESP_LOGW(TAG, "no timer for the pairing window: the LED may show "
+                     "an opening that is over");
+            s_pw_timer = NULL;
+        }
+    }
+
+    taskENTER_CRITICAL(&s_mux);
+    first = !s_pw_ready;
+
+    if (first)
+    {
+        blm_pw_init(&s_pw, window_s);
+        s_pw_ready = true;
+
+        if (open)
+        {
+            lasts = blm_pw_open(&s_pw, now_s());
+        }
+    }
+
+    taskEXIT_CRITICAL(&s_mux);
+
+    if (!first)
+    {
+        return; /* a stop and a start of the stack: the window stays as it is */
+    }
+
+    if (!open)
+    {
+        ESP_LOGI(TAG, "pairing is closed: a paired phone connects as before, a "
+                 "new one pairs once pairing is opened (the Bluetooth "
+                 "settings, or a short press of the button)");
+    }
+    else if (lasts == 0)
+    {
+        ESP_LOGI(TAG, "pairing is open, with no end (no pairing window)");
+    }
+    else
+    {
+        /* the owner's change opened it: filed as the device's own doing */
+        security_log_event(SECURITY_LOG_BLE_PAIRING, SECURITY_LOG_VIA_DEVICE, "",
+                           why);
+        ESP_LOGI(TAG, "pairing is open for %lu s (%s)", (unsigned long)lasts, why);
+        window_began(lasts);
+    }
+}
+
+uint32_t blm_pair_window_open(ble_manager_pairing_by_t by, const char *who)
+{
+    char what[SECURITY_LOG_DETAIL_LEN];
+    uint32_t lasts = 0;
+
+    taskENTER_CRITICAL(&s_mux);
+
+    if (s_pw_ready)
+    {
+        lasts = blm_pw_open(&s_pw, now_s());
+    }
+
+    taskEXIT_CRITICAL(&s_mux);
+
+    if (lasts == 0)
+    {
+        snprintf(what, sizeof(what), "no end");
+    }
+    else
+    {
+        snprintf(what, sizeof(what), "%lu min", (unsigned long)((lasts + 59) / 60));
+    }
+
+    security_log_event(SECURITY_LOG_BLE_PAIRING, via_of(by), who != NULL ? who : "",
+                       what);
+    ESP_LOGI(TAG, "pairing was opened by %s (%s): a new phone can pair with "
+             "the passkey", by_words(by), what);
+
+    if (lasts != 0)
+    {
+        window_began(lasts);
+    }
+
+    return lasts;
+}
+
+void blm_pair_window_close(void)
+{
+    bool was = false;
+    bool had_end = false;
+
+    taskENTER_CRITICAL(&s_mux);
+
+    if (s_pw_ready)
+    {
+        was = blm_pw_is_open(&s_pw, now_s());
+        had_end = s_pw.window_s != 0;
+        blm_pw_close(&s_pw);
+    }
+
+    taskEXIT_CRITICAL(&s_mux);
+
+    if (was)
+    {
+        ESP_LOGI(TAG, "pairing was closed");
+
+        if (had_end)
+        {
+            window_over();
+        }
+    }
+}
+
+bool blm_pair_window_is_open(uint32_t *left_s)
+{
+    bool open = false;
+    uint32_t left = 0;
+
+    taskENTER_CRITICAL(&s_mux);
+
+    if (s_pw_ready)
+    {
+        open = blm_pw_is_open(&s_pw, now_s());
+        left = blm_pw_left(&s_pw, now_s());
+    }
+
+    taskEXIT_CRITICAL(&s_mux);
+
+    if (left_s != NULL)
+    {
+        *left_s = left;
+    }
+
+    return open;
+}
+
+uint32_t blm_pair_window_s(void)
+{
+    uint32_t window_s;
+
+    taskENTER_CRITICAL(&s_mux);
+    window_s = s_pw_ready ? s_pw.window_s : 0;
+    taskEXIT_CRITICAL(&s_mux);
+    return window_s;
+}
+
+void blm_pair_on_closed(void)
+{
+    uint32_t count;
+
+    taskENTER_CRITICAL(&s_mux);
+    count = ++s_closed;
+    taskEXIT_CRITICAL(&s_mux);
+    security_log_event(SECURITY_LOG_BLE_PAIR_FAILED, SECURITY_LOG_VIA_BLE, "",
+                       "pairing is closed");
+
+    if (worth_a_line(count))
+    {
+        ESP_LOGW(TAG, "a pairing was turned away: pairing is closed (%lu since "
+                 "boot). The owner opens it on the Bluetooth settings or with "
+                 "a short press of the button", (unsigned long)count);
     }
 }

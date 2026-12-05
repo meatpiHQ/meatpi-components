@@ -30,6 +30,8 @@ void test_classes(void)
        changes (2026-12-05): no reader of the data pushes them out */
     TEST_ASSERT_EQUAL(SECURITY_LOG_CHANGE, sl_class_of(SECURITY_LOG_DATA_DELETED));
     TEST_ASSERT_EQUAL(SECURITY_LOG_CHANGE, sl_class_of(SECURITY_LOG_CARD_FORMAT));
+    /* Bluetooth pairing opened for a new phone (2026-12-05) */
+    TEST_ASSERT_EQUAL(SECURITY_LOG_CHANGE, sl_class_of(SECURITY_LOG_BLE_PAIRING));
     TEST_ASSERT_EQUAL(SECURITY_LOG_CHANGE, sl_class_of(63));
 
     /* who read the recorded data, and the logger's own removal
@@ -49,6 +51,7 @@ void test_classes(void)
     TEST_ASSERT_EQUAL(44, SECURITY_LOG_FW_ROLLBACK);
     TEST_ASSERT_EQUAL(45, SECURITY_LOG_DATA_DELETED);
     TEST_ASSERT_EQUAL(46, SECURITY_LOG_CARD_FORMAT);
+    TEST_ASSERT_EQUAL(47, SECURITY_LOG_BLE_PAIRING);
     TEST_ASSERT_EQUAL(64, SECURITY_LOG_DATA_READ);
     TEST_ASSERT_EQUAL(65, SECURITY_LOG_DATA_EXPIRED);
     TEST_ASSERT_EQUAL(0, SECURITY_LOG_ACCESS);
@@ -69,7 +72,7 @@ void test_names(void)
         SECURITY_LOG_BACKUP_RESTORE, SECURITY_LOG_BLE_PASSKEY,
         SECURITY_LOG_DEVELOPER_MODE, SECURITY_LOG_SETUP, SECURITY_LOG_FW_ROLLBACK,
         SECURITY_LOG_DATA_DELETED, SECURITY_LOG_CARD_FORMAT, SECURITY_LOG_DATA_READ,
-        SECURITY_LOG_DATA_EXPIRED,
+        SECURITY_LOG_DATA_EXPIRED, SECURITY_LOG_BLE_PAIRING,
     };
     const size_t n = sizeof(known) / sizeof(known[0]);
 
@@ -95,6 +98,7 @@ void test_names(void)
     TEST_ASSERT_EQUAL_STRING("card_format", security_log_event_name(SECURITY_LOG_CARD_FORMAT));
     TEST_ASSERT_EQUAL_STRING("data_expired", security_log_event_name(SECURITY_LOG_DATA_EXPIRED));
     TEST_ASSERT_EQUAL_STRING("unknown", security_log_event_name(31));
+    TEST_ASSERT_EQUAL_STRING("ble_pairing", security_log_event_name(SECURITY_LOG_BLE_PAIRING));
     TEST_ASSERT_EQUAL_STRING("unknown", security_log_event_name(48));
     TEST_ASSERT_EQUAL_STRING("unknown", security_log_event_name(63));
     TEST_ASSERT_EQUAL_STRING("unknown", security_log_event_name(66));

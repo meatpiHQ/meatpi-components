@@ -70,7 +70,16 @@ static esp_err_t status_handler(httpd_req_t *req)
     cJSON_AddBoolToObject(o, "enabled", ble_manager_is_enabled());
     cJSON_AddBoolToObject(o, "connected", ble_manager_is_connected());
     cJSON_AddBoolToObject(o, "secured", ble_manager_is_secured());
-    cJSON_AddBoolToObject(o, "pairing_enabled", ble_manager_pairing_is_enabled());
+    /* the pairing window (2026-12-05): open now, the seconds it still
+       lasts (0 = closed, or open without an end) and how long an opening
+       lasts on this boot (0 = no end) */
+    {
+        uint32_t left = 0;
+
+        cJSON_AddBoolToObject(o, "pairing_enabled", blm_pair_window_is_open(&left));
+        cJSON_AddNumberToObject(o, "pairing_left_s", left);
+        cJSON_AddNumberToObject(o, "pairing_window_s", blm_pair_window_s());
+    }
 
     /* item A7 (2026-12-04): the stored passkey is the factory one (the
        settings serve the passkey as null, so the page cannot tell), and
@@ -338,11 +347,64 @@ static esp_err_t pair_reset_handler(httpd_req_t *req)
     return httpd_resp_sendstr(req, body);
 }
 
+/* POST /api/ble/pairing {"open":true|false}: the owner opens pairing for a
+   new phone, or closes it (the page's button). */
+static esp_err_t pairing_handler(httpd_req_t *req)
+{
+    char body[64];
+    char out[96];
+    int  n = httpd_req_recv(req, body, sizeof(body) - 1);
+
+    if (n <= 0)
+    {
+        return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "body");
+    }
+
+    body[n] = '\0';
+
+    cJSON *in = cJSON_Parse(body);
+    const cJSON *o = in ? cJSON_GetObjectItemCaseSensitive(in, "open") : NULL;
+    bool have = cJSON_IsBool(o);
+    bool open = cJSON_IsTrue(o);
+
+    cJSON_Delete(in);
+
+    if (!have)
+    {
+        return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "open: true or false");
+    }
+
+    if (open)
+    {
+        char peer[40]; /* the security log's `who` */
+
+        http_server_manager_peer_text(req, peer, sizeof(peer));
+
+        if (ble_manager_pairing_open(BLE_MANAGER_PAIRING_BY_PAGE, peer, NULL) != ESP_OK)
+        {
+            return send_conflict(req, "Bluetooth is off");
+        }
+    }
+    else
+    {
+        ble_manager_pairing_disable();
+    }
+
+    uint32_t left = 0;
+    bool is_open = blm_pair_window_is_open(&left);
+
+    snprintf(out, sizeof(out), "{\"ok\":true,\"pairing_enabled\":%s,\"pairing_left_s\":%lu}",
+             is_open ? "true" : "false", (unsigned long)left);
+    httpd_resp_set_type(req, "application/json");
+    return httpd_resp_sendstr(req, out);
+}
+
 esp_err_t ble_manager_register_http(void)
 {
     static const httpd_uri_t URIS[] =
     {
         { .uri = "/api/ble", .method = HTTP_GET, .handler = status_handler },
+        { .uri = "/api/ble/pairing", .method = HTTP_POST, .handler = pairing_handler },
         { .uri = "/api/ble/pairing/reset", .method = HTTP_POST,
           .handler = pair_reset_handler },
         { .uri = "/api/ble/blast", .method = HTTP_POST, .handler = blast_handler },

@@ -18,10 +18,12 @@ if(CONFIG_BT_ENABLED)
                  "ble_manager_pairing.c"
                  "ble_manager_bonds.c")
     if(CONFIG_BT_NIMBLE_ENABLED)
-        # GAP/security/notify path + the service table (stream channels
+        # GAP/security/notify path, the host's task and bring-up + the
+        # service table (stream channels
         # are NimBLE-only; the Bluedroid backend stubs them); the bond
         # store's writes on the flash worker (2026-11-01)
         list(APPEND blm_srcs "ble_manager_gatt_nimble.c"
+                             "ble_manager_host_nimble.c"
                              "ble_manager_gatt_tx.c"
                              "ble_manager_gatt_svc.c"
                              "ble_manager_gatt_adv.c"

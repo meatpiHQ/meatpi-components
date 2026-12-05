@@ -112,9 +112,10 @@ Files: `ble_manager_pairguard.c` (pure: the rule, the wait, the record,
 the tag of a passkey; `host_test/main/test_pairguard.c`, 8 tests),
 `ble_manager_pairing.c` (the record in RTC memory, a spinlock, the log
 lines), `ble_manager_bonds.c` (the tag in NVS through `flash_jobs_run()`,
-its log lines), the hooks in `ble_manager_gatt_nimble.c` (the bonds at the
-host's sync, connect, disconnect, encryption change, the passkey event,
-repeat pairing) and `ble_manager_gatt.c` (the Bluedroid backend, which is
+its log lines), the hooks in `ble_manager_host_nimble.c` (the bonds at the
+host's sync) and `ble_manager_gatt_nimble.c` (connect, disconnect,
+encryption change, the passkey event, repeat pairing) and
+`ble_manager_gatt.c` (the Bluedroid backend, which is
 not built: the guard's two calls only), the route in
 `ble_manager_http.c`.
 
@@ -422,7 +423,8 @@ load (`ble_store_config_init()`, every table read from NVS) is wrapped the
 same way, because the host calls it from its own task at every startup
 (`ble_hs_pvcy_set_default_irk()` under `CONFIG_BT_NIMBLE_STATIC_TO_DYNAMIC`;
 the first image without that wrap aborted there at 1 s of uptime, IDF's
-assertion naming `nimble_host`). With that, `ble_manager_gatt_nimble.c`
+assertion naming `nimble_host`). With that, `ble_manager_host_nimble.c`
+(`ble_manager_gatt_nimble.c` until 2026-12-05, the file size rule)
 creates the host task itself (`nimble_host`, 6 KB: the port's
 `CONFIG_BT_NIMBLE_HOST_TASK_STACK_SIZE` 4 KB left 1028 B of headroom right
 after a pairing in the first `blesec` run, the standard's line, so 2 KB
@@ -524,7 +526,9 @@ BLE on needs the same, or a smaller static count re-measured for drops.
 
 Files: `ble_manager_channel.c` (registry, stack-agnostic),
 `ble_manager_gatt_svc.c` (the NimBLE service table + access callbacks,
-split out of `ble_manager_gatt_nimble.c` which keeps GAP/SM/adv/notify).
+split out of `ble_manager_gatt_nimble.c` which keeps GAP/SM/adv/notify;
+since 2026-12-05 the host's sync, its task and the stack's bring-up are
+`ble_manager_host_nimble.c`, and that file keeps GAP and the security).
 NimBLE only: the Bluedroid A/B backend stubs `blm_gatt_notify_handle()`
 with `ESP_ERR_NOT_SUPPORTED`. `CONFIG_BT_NIMBLE_MAX_CCCDS` is 16 (5
 notify characteristics x 3 bonds; the Kconfig default 8 would lose
@@ -588,6 +592,7 @@ source (one at a time, 409 while running).
 The stack-facing layer is behind the `blm_gatt_*` contract, with two
 implementations selected by the sdkconfig BT host choice (CMake picks
 the file): `ble_manager_gatt.c` (Bluedroid) or `ble_manager_gatt_nimble.c`
+with `ble_manager_host_nimble.c`
 (NimBLE, `CONFIG_BT_NIMBLE_ENABLED` + `CONFIG_BT_NIMBLE_MEM_ALLOC_MODE_
 EXTERNAL` so host allocs ride PSRAM). Same on-air contract either way --
 UUIDs, byte-exact Device Info (incl. legacy NUL/padding), SC+MITM+BOND

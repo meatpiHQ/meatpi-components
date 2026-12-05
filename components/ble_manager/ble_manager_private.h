@@ -360,7 +360,8 @@ void blm_core_on_disconnect(int reason);
 void blm_core_on_tx(size_t len);
 bool blm_core_pairing_allowed(void);
 
-/* ---- GATT layer (ble_manager_gatt_nimble.c / ble_manager_gatt.c) ------------- */
+/* ---- GATT layer (ble_manager_gatt_nimble.c + ble_manager_host_nimble.c /
+        ble_manager_gatt.c) ---------------------------------------------- */
 
 esp_err_t blm_gatt_stack_up(const char *dev_name);    /* controller..adv    */
 void      blm_gatt_stack_down(void);
@@ -421,6 +422,14 @@ esp_err_t blm_adv_configure(uint8_t own_addr_type, const char *name,
                             int (*gap_cb)(struct ble_gap_event *, void *));
 void      blm_adv_start(void);   /* the configured set(s)                  */
 void      blm_adv_stop(void);    /* every instance (a central connected)   */
+
+/* ---- GAP for the host file (ble_manager_gatt_nimble.c, NimBLE only) ----------- */
+
+/** The GAP event handler of the link and of every advertising set. */
+int       blm_gap_event(struct ble_gap_event *event, void *arg);
+/** The link is gone without a DISCONNECT event (a host reset, the stack
+ *  going down): the link's flags and the TX state follow. */
+void      blm_gap_link_lost(void);
 
 /* ---- GATT service table (ble_manager_gatt_svc.c, NimBLE only) ----------------- */
 

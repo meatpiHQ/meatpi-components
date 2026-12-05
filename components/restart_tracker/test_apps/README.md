@@ -129,3 +129,9 @@ and 300 ms in the firmware, whose kept `sdkconfig` holds that value), and
 the fourth run, with 300 ms set in the app's generated `sdkconfig` for that
 run alone, read the same. Nothing is changed here: neither the step's
 expectation nor the tracker.
+
+**The same day, ESP-IDF 6.1.1 (released that week): the same.** A fifth
+run, the app built with 6.1.1 (`-Idf 6.1.1`, the app says `ESP-IDF:
+v6.1.1`): `RT TARGET FAIL (2 of 85 checks): step7_int_wdt_cpu1, summary`,
+the console `Core  0 panic'ed (Interrupt wdt timeout on CPU0)`, the note
+core 0. The patch release does not change which core is named.

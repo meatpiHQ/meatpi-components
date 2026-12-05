@@ -38,6 +38,7 @@
 #include <string.h>
 
 #include "driver/gpio.h"
+#include "esp_attr.h"
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
@@ -61,22 +62,22 @@ static const char *TAG = "first_setup";
 #define FS_STORED_HOLD_MS 3000u /* "stored" stays readable for the page    */
 #define FS_MINUTE_TICKS   (60000u / FS_TICK_MS)
 
-static first_setup_ops_t s_ops;
-static SemaphoreHandle_t s_lock;
+static first_setup_ops_t s_ops EXT_RAM_BSS_ATTR;
+static SemaphoreHandle_t s_lock EXT_RAM_BSS_ATTR;
 static StaticSemaphore_t s_lock_buf; /* internal: FreeRTOS object */
 
-/* under s_lock */
-static first_setup_phase_t s_phase = FIRST_SETUP_OFF;
-static fs_window_t s_window;
-static bool s_open_req;   /* the console asked for the window              */
-static bool s_press_req;  /* the console stood in for the press            */
-static char s_ap_pw[FS_AP_PW_MAX + 1];
-static char s_admin_pw[FS_ADMIN_PW_MAX + 1];
-static bool s_admin_given;
-static char s_error[96];
+/* under s_lock; zeroes at the start, and FIRST_SETUP_OFF is 0 */
+static first_setup_phase_t s_phase EXT_RAM_BSS_ATTR;
+static fs_window_t s_window EXT_RAM_BSS_ATTR;
+static bool s_open_req EXT_RAM_BSS_ATTR;  /* the console asked for the window */
+static bool s_press_req EXT_RAM_BSS_ATTR; /* the console stood in for the press */
+static char s_ap_pw[FS_AP_PW_MAX + 1] EXT_RAM_BSS_ATTR;
+static char s_admin_pw[FS_ADMIN_PW_MAX + 1] EXT_RAM_BSS_ATTR;
+static bool s_admin_given EXT_RAM_BSS_ATTR;
+static char s_error[96] EXT_RAM_BSS_ATTR;
 
 /* the sleep manager's task writes it once, the loop reads it */
-static volatile bool s_sleeping;
+static volatile bool s_sleeping EXT_RAM_BSS_ATTR;
 
 static uint32_t now_s(void)
 {
@@ -97,8 +98,8 @@ static void unlock(void)
 
 static void led(led_manager_mode_t mode, uint8_t r, uint8_t g, uint8_t b)
 {
-    static led_manager_state_t s_shown;
-    static bool s_any;
+    static led_manager_state_t s_shown EXT_RAM_BSS_ATTR;
+    static bool s_any EXT_RAM_BSS_ATTR;
     led_manager_state_t want = { .mode = mode, .r = r, .g = g, .b = b };
 
     /* the chip is written when the picture changes, not at every step */
@@ -441,7 +442,8 @@ esp_err_t first_setup_init(void)
     static const log_descriptor_t LOG_DESC = { "first_setup", ESP_LOG_INFO };
 
     log_manager_register(&LOG_DESC); /* per-TAG level control (§9.2) */
-    return ESP_OK;
+    /* {cli}: the settings' apply registers the console command (§6b) */
+    return fs_settings_register();
 }
 
 esp_err_t first_setup_start(const first_setup_ops_t *ops)
@@ -469,13 +471,6 @@ esp_err_t first_setup_start(const first_setup_ops_t *ops)
     if (err != ESP_OK)
     {
         return err; /* no page could send the passwords: no mode */
-    }
-
-    if (fs_register_cli() != ESP_OK)
-    {
-        /* the button does everything the command does */
-        ESP_LOGW(TAG, "the console command `setup` is not registered (the "
-                 "command table is full)");
     }
 
     lock();

@@ -99,12 +99,13 @@ typedef struct
     void (*minute)(void);
 } first_setup_ops_t;
 
-/** The log descriptor. Call with the other inits, in every boot. */
+/** The log descriptor and the settings descriptor ({cli}). Call with the
+ *  other inits, in every boot, before settings_manager_start(). */
 esp_err_t first_setup_init(void);
 
 /**
- * @brief Enter the factory default mode: the two routes, the console
- *        command, the button's pin. ONLY when the device is in that mode
+ * @brief Enter the factory default mode: the two routes and the button's
+ *        pin. ONLY when the device is in that mode
  *        (the composition root decides: wifi_manager_ap_password_is_factory()
  *        after the settings' boot apply), and before
  *        http_server_manager_start().
@@ -135,6 +136,10 @@ esp_err_t first_setup_status(first_setup_status_t *out);
 
 /** "off", "idle", "opening", "open", "pending", "stored". */
 const char *first_setup_phase_name(first_setup_phase_t phase);
+
+/** The `setup` console command. The component calls it itself from its
+ *  settings' apply, behind the `cli` setting. */
+esp_err_t first_setup_register_cli(void);
 
 #ifdef __cplusplus
 }

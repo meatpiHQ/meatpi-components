@@ -32,10 +32,10 @@ access point and the web server come up, are the composition root's
 
 ## API
 
-- `first_setup_init()`: the log descriptor. With the other inits, in every
-  boot.
-- `first_setup_start(ops)`: enter the mode: the two routes, the console
-  command, the button's pin. Only when the device is in the mode (the
+- `first_setup_init()`: the log descriptor and the settings descriptor.
+  With the other inits, in every boot, before the settings' apply pass.
+- `first_setup_start(ops)`: enter the mode: the two routes and the
+  button's pin. Only when the device is in the mode (the
   composition root asks `wifi_manager_ap_password_is_factory()` after the
   settings' boot apply), and before `http_server_manager_start()`. An error
   means the routes could not be registered: there is no mode then.
@@ -47,6 +47,8 @@ access point and the web server come up, are the composition root's
 - `first_setup_sleeping()`: for the sleep manager's prepare callback: the
   loop leaves the LED and the button alone from here on. A wake is a restart.
 - `first_setup_status(out)`, `first_setup_phase_name(phase)`.
+- `first_setup_register_cli()`: the console command. The component calls
+  it itself from its settings' apply, behind `cli`.
 
 `first_setup_ops_t`:
 
@@ -110,6 +112,12 @@ bench or a factory fixture. In the mode the console is the serial port alone
 server refuses the console's WebSocket like every other route), so the
 command proves the same thing as the button: somebody is at the device.
 
+The command registers itself at the settings' apply, behind the `cli`
+setting (the component standard, section 6b), so it is there in every boot
+of a build that has the mode. Outside the mode it prints `factory default
+mode: off` and gives no gesture: `first_setup_open()` and
+`first_setup_press()` refuse when the mode was never started.
+
 ## Log
 
 Tag `first_setup`. W: the mode was entered, the window opened, the window
@@ -130,15 +138,21 @@ its setup.
 
 ## Settings
 
-None. The mode's numbers are constants (`first_setup_private.h`): they are
-part of what was assessed, not something to tune.
+Component `first_setup`, version 1: `cli` (the console command, on by
+default, reboot-to-apply). Nothing about the mode itself is a setting: its
+numbers are constants (`first_setup_private.h`): they are part of what was
+assessed, not something to tune.
 
 ## Memory footprint
 
-No task of its own (the loop is the boot task's), one static mutex, and by
-its declarations about 260 bytes of static state (not measured on a unit):
-129 for the two passwords between the page's request and the press, zeroed
-when they are stored or replaced, and 96 for the last error's text.
+From the link map of 2026-12-05 (the build with the first-use rules). No
+task of its own (the loop is the boot task's). Internal RAM: 92 B, the
+control block of the one static mutex (a FreeRTOS object cannot live in
+external RAM). External RAM (`.bss`): 267 B of static state, of which 129
+for the two passwords between the page's request and the press, zeroed
+when they are stored or replaced, and 96 for the last error's text. Flash:
+4.5 KB of code. No flash write of its own: the two passwords are stored
+through `settings_manager` and `http_server_manager`, once, at the press.
 
 ## Tests
 

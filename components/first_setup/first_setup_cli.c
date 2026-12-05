@@ -24,11 +24,15 @@
  * @file first_setup_cli.c
  * @brief The console command `setup`: the mode as it is, and the button's
  *        two gestures for whoever has no finger on it (a bench, a factory
- *        test fixture). The command exists only in the factory default
- *        mode, where the console is the serial port: no network path
- *        reaches it before the window is open, and the window's web server
- *        refuses the console's WebSocket like every other route.
+ *        test fixture). Registered at the settings' apply behind `cli`
+ *        (standard 6b), so it is there in every boot; outside the mode it
+ *        says that the mode is off and gives no gesture. In the mode the
+ *        console is the serial port: no network path reaches it before
+ *        the window is open, and the window's web server refuses the
+ *        console's WebSocket like every other route.
  */
+#include "first_setup.h"
+
 #include <string.h>
 
 #include "esp_console.h"
@@ -39,6 +43,29 @@
 
 static int cmd_setup(int argc, char **argv)
 {
+    first_setup_status_t st;
+
+    if (first_setup_status(&st) != ESP_OK)
+    {
+        cmdline_printf("status unavailable\n");
+        return 1;
+    }
+
+    if (st.phase == FIRST_SETUP_OFF)
+    {
+        cmdline_printf("factory default mode: off (it runs only on a device "
+                       "that is not set up)\n");
+
+        if (argc >= 2)
+        {
+            cmdline_printf("nothing to open and nothing to confirm\n");
+            return 1;
+        }
+
+        cmdline_printf("OK\n");
+        return 0;
+    }
+
     if (argc >= 2 && strcmp(argv[1], "open") == 0)
     {
         if (first_setup_open("the console") != ESP_OK)
@@ -71,14 +98,6 @@ static int cmd_setup(int argc, char **argv)
         return 1;
     }
 
-    first_setup_status_t st;
-
-    if (first_setup_status(&st) != ESP_OK)
-    {
-        cmdline_printf("status unavailable\n");
-        return 1;
-    }
-
     cmdline_printf("factory default mode: %s\n",
                    first_setup_phase_name(st.phase));
 
@@ -102,7 +121,7 @@ static int cmd_setup(int argc, char **argv)
     return 0;
 }
 
-esp_err_t fs_register_cli(void)
+esp_err_t first_setup_register_cli(void)
 {
     static const esp_console_cmd_t CMD =
     {

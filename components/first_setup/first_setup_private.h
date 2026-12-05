@@ -108,4 +108,6 @@ const char *fs_take_passwords(const char *ap, const char *admin);
 void fs_page_request(void);
 
 esp_err_t fs_register_routes(void);
-esp_err_t fs_register_cli(void);
+
+/** The settings descriptor, {cli} (first_setup_settings.c). */
+esp_err_t fs_settings_register(void);

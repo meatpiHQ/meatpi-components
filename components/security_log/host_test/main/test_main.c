@@ -2,12 +2,12 @@
  * @file test_main.c
  * @brief Host tests for the security log's pure half: the stored record
  *        against bytes made apart from this code, what a damaged record
- *        does, the texts, the two classes, the ring and its overflow, the
- *        fold of a repeat and its limits, a file image in and out, the
- *        sequence number, the merge for a reader. The classes, the
- *        names and the time of a record filed before the clock was known
- *        are in test_more.c.
- *        Expected: 19 Tests 0 Failures 0 Ignored.
+ *        does, the texts, the ring and its overflow, the fold of a repeat
+ *        and its limits, a file image in and out. The classes, the names
+ *        and the time of a record filed before the clock was known are in
+ *        test_more.c; the sequence number, the start's number, the merge
+ *        for a reader, the floods and the write rule in test_reader.c.
+ *        Expected: 21 Tests 0 Failures 0 Ignored.
  */
 #include <stdio.h>
 #include <string.h>
@@ -502,177 +502,20 @@ static void test_image_longer_than_the_ring(void)
     TEST_ASSERT_EQUAL_UINT32(200, s_b.e[SECURITY_LOG_CAPACITY - 1].seq);
 }
 
-/* ---- the reader's side ------------------------------------------------------------- */
-
-static void test_next_seq(void)
-{
-    memset(&s_a, 0, sizeof(s_a));
-    memset(&s_b, 0, sizeof(s_b));
-
-    TEST_ASSERT_EQUAL_UINT32(1, sl_next_seq(&s_a, &s_b));
-    TEST_ASSERT_EQUAL_UINT32(1, sl_next_seq(NULL, NULL));
-
-    fill(&s_a, 3, 10);  /* 10, 11, 12 */
-    fill(&s_b, 2, 40);  /* 40, 41     */
-    TEST_ASSERT_EQUAL_UINT32(42, sl_next_seq(&s_a, &s_b));
-    TEST_ASSERT_EQUAL_UINT32(42, sl_next_seq(&s_b, &s_a));
-    TEST_ASSERT_EQUAL_UINT32(13, sl_next_seq(&s_a, NULL));
-
-    /* the highest counts, wherever it sits (a file that was put together) */
-    s_a.e[0].seq = 900;
-    TEST_ASSERT_EQUAL_UINT32(901, sl_next_seq(&s_a, &s_b));
-
-    /* the counter's end */
-    s_b.e[1].seq = 0xFFFFFFFFU;
-    TEST_ASSERT_EQUAL_UINT32(1, sl_next_seq(&s_a, &s_b));
-}
-
-static void test_next_boot(void)
-{
-    memset(&s_a, 0, sizeof(s_a));
-    memset(&s_b, 0, sizeof(s_b));
-
-    /* an empty log: the first start */
-    TEST_ASSERT_EQUAL_UINT16(1, sl_next_boot(&s_a, &s_b));
-    TEST_ASSERT_EQUAL_UINT16(1, sl_next_boot(NULL, NULL));
-
-    fill(&s_a, 3, 10);  /* 10, 11, 12: start 7 (ev()) */
-    TEST_ASSERT_EQUAL_UINT16(8, sl_next_boot(&s_a, &s_b));
-    TEST_ASSERT_EQUAL_UINT16(8, sl_next_boot(NULL, &s_a));
-
-    /* the NEWEST record's start counts, not the highest one: the other
-       class holds older records of a later number (a log that started over
-       at the counter's end) */
-    fill(&s_b, 2, 4);   /* 4, 5 */
-    s_b.e[0].boot = 900;
-    s_b.e[1].boot = 901;
-    TEST_ASSERT_EQUAL_UINT16(8, sl_next_boot(&s_a, &s_b));
-    TEST_ASSERT_EQUAL_UINT16(8, sl_next_boot(&s_b, &s_a));
-
-    s_b.e[1].seq = 13;  /* now the newest of both */
-    TEST_ASSERT_EQUAL_UINT16(902, sl_next_boot(&s_a, &s_b));
-
-    /* the counter's end: 1 again, never 0 */
-    s_b.e[1].boot = 0xFFFF;
-    TEST_ASSERT_EQUAL_UINT16(1, sl_next_boot(&s_a, &s_b));
-}
-
-static void test_merge(void)
-{
-    static security_log_entry_t out[2 * SECURITY_LOG_CAPACITY];
-    security_log_entry_t e;
-
-    memset(&s_a, 0, sizeof(s_a));
-    memset(&s_b, 0, sizeof(s_b));
-
-    /* access 1 3 4 7, change 2 5 6 */
-    const uint32_t acc[] = { 1, 3, 4, 7 };
-    const uint32_t chg[] = { 2, 5, 6 };
-
-    for (size_t i = 0; i < 4; i++)
-    {
-        char who[40];
-
-        snprintf(who, sizeof(who), "10.0.0.%u", (unsigned)acc[i]);
-        e = ev(SECURITY_LOG_LOGIN, who, "", acc[i]);
-        sl_ring_add(&s_a, &e, acc[i]);
-    }
-
-    for (size_t i = 0; i < 3; i++)
-    {
-        char detail[SECURITY_LOG_DETAIL_LEN];
-
-        snprintf(detail, sizeof(detail), "doc%u", (unsigned)chg[i]);
-        e = ev(SECURITY_LOG_SETTINGS, "", detail, chg[i]);
-        sl_ring_add(&s_b, &e, chg[i]);
-    }
-
-    TEST_ASSERT_EQUAL(7, sl_merge(&s_a, &s_b, out, 2 * SECURITY_LOG_CAPACITY));
-
-    for (size_t i = 0; i < 7; i++)
-    {
-        TEST_ASSERT_EQUAL_UINT32(7 - i, out[i].seq); /* newest first */
-    }
-
-    TEST_ASSERT_EQUAL(SECURITY_LOG_LOGIN, out[0].event);
-    TEST_ASSERT_EQUAL(SECURITY_LOG_SETTINGS, out[1].event);
-    TEST_ASSERT_EQUAL_STRING("doc6", out[1].detail);
-
-    /* a reader with room for three gets the three newest */
-    memset(out, 0, sizeof(out));
-    TEST_ASSERT_EQUAL(3, sl_merge(&s_a, &s_b, out, 3));
-    TEST_ASSERT_EQUAL_UINT32(7, out[0].seq);
-    TEST_ASSERT_EQUAL_UINT32(5, out[2].seq);
-    TEST_ASSERT_EQUAL_UINT32(0, out[3].seq);
-
-    /* one ring, none */
-    TEST_ASSERT_EQUAL(4, sl_merge(&s_a, NULL, out, 10));
-    TEST_ASSERT_EQUAL_UINT32(7, out[0].seq);
-    TEST_ASSERT_EQUAL(3, sl_merge(NULL, &s_b, out, 10));
-    TEST_ASSERT_EQUAL_UINT32(6, out[0].seq);
-    TEST_ASSERT_EQUAL(0, sl_merge(NULL, NULL, out, 10));
-    TEST_ASSERT_EQUAL(0, sl_merge(&s_a, &s_b, out, 0));
-
-    /* both rings full: 256 records, in order */
-    memset(&s_a, 0, sizeof(s_a));
-    memset(&s_b, 0, sizeof(s_b));
-
-    for (uint32_t i = 0; i < 2 * SECURITY_LOG_CAPACITY; i++)
-    {
-        char detail[SECURITY_LOG_DETAIL_LEN];
-
-        snprintf(detail, sizeof(detail), "n%u", (unsigned)i);
-        e = ev((i % 2) ? SECURITY_LOG_SETTINGS : SECURITY_LOG_LOGIN, "", detail, i);
-        sl_ring_add((i % 2) ? &s_b : &s_a, &e, i + 1);
-    }
-
-    TEST_ASSERT_EQUAL(2 * SECURITY_LOG_CAPACITY,
-                      sl_merge(&s_a, &s_b, out, 2 * SECURITY_LOG_CAPACITY));
-
-    for (size_t i = 0; i < 2 * SECURITY_LOG_CAPACITY; i++)
-    {
-        TEST_ASSERT_EQUAL_UINT32(2 * SECURITY_LOG_CAPACITY - i, out[i].seq);
-    }
-}
-
-static void test_flood_leaves_the_changes(void)
-{
-    /* the reason for two rings: 10,000 wrong passwords from changing peers
-       fill the access ring and push nothing out of the change ring */
-    memset(&s_a, 0, sizeof(s_a));
-    memset(&s_b, 0, sizeof(s_b));
-
-    security_log_entry_t e = ev(SECURITY_LOG_PASSWORD, "10.0.0.1", "changed", 1);
-    uint32_t seq = 1;
-    sl_ring_add(&s_b, &e, seq++);
-
-    for (uint32_t i = 0; i < 10000; i++)
-    {
-        char who[40];
-
-        snprintf(who, sizeof(who), "10.0.%u.%u", (unsigned)(i / 250), (unsigned)(i % 250));
-        e = ev(SECURITY_LOG_LOGIN_FAILED, who, "", 2 + i);
-        sl_ring_t *r = (sl_class_of(e.event) == SECURITY_LOG_CHANGE) ? &s_b : &s_a;
-
-        if (sl_ring_add(r, &e, seq) == SL_ADDED)
-        {
-            seq++;
-        }
-    }
-
-    TEST_ASSERT_EQUAL(SECURITY_LOG_CAPACITY, s_a.n);
-    TEST_ASSERT_EQUAL(1, s_b.n);
-    TEST_ASSERT_EQUAL(SECURITY_LOG_PASSWORD, s_b.e[0].event);
-    TEST_ASSERT_EQUAL_UINT32(1, s_b.e[0].seq);
-    TEST_ASSERT_EQUAL_UINT32(10002, sl_next_seq(&s_a, &s_b));
-}
-
 /* test_more.c */
 void test_classes(void);
 void test_names(void);
 void test_set_times_of_this_start(void);
 void test_set_times_leaves_the_rest(void);
 void test_set_times_and_the_file(void);
+
+/* test_reader.c */
+void test_next_seq(void);
+void test_next_boot(void);
+void test_merge(void);
+void test_flood_leaves_the_changes(void);
+void test_data_flood_leaves_the_rest(void);
+void test_write_within(void);
 
 void app_main(void)
 {
@@ -692,6 +535,8 @@ void app_main(void)
     RUN_TEST(test_next_boot);
     RUN_TEST(test_merge);
     RUN_TEST(test_flood_leaves_the_changes);
+    RUN_TEST(test_data_flood_leaves_the_rest);
+    RUN_TEST(test_write_within);
     RUN_TEST(test_names);
     RUN_TEST(test_set_times_of_this_start);
     RUN_TEST(test_set_times_leaves_the_rest);

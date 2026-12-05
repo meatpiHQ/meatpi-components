@@ -24,8 +24,8 @@
  * @file security_log_core.h
  * @brief The security log's pure half: the stored record, the ring of one
  *        class, the rule that folds a repeat into its first record, the
- *        merge of the two classes for a reader. No IDF: the host suite
- *        runs it.
+ *        merge of the classes for a reader. No IDF: the host suite runs
+ *        it.
  *
  * The file of a class is its records one after the other, oldest first,
  * 96 bytes each, at most SECURITY_LOG_CAPACITY of them. Every record ends
@@ -58,6 +58,11 @@
 /** A repeat within this many seconds of the last occurrence is the same
  *  record (its count goes up). */
 #define SL_FOLD_WINDOW_S 600U
+
+/** A file is behind its ring for this long at most (sl_write_within_ms()). */
+#define SL_NEW_ACCESS_MS 5000U   /* a new access record, a new data record  */
+#define SL_FOLD_MS       60000U  /* an access count that only went up       */
+#define SL_DATA_FOLD_MS  600000U /* a data count that only went up          */
 
 /** The ring of one class: the records in RAM, oldest first. */
 typedef struct
@@ -124,20 +129,29 @@ size_t sl_ring_set_times(sl_ring_t *r, uint16_t boot, uint32_t now,
  *  while it holds (developer mode is on), not something that happened. */
 bool sl_start_fact(uint8_t event);
 
-/** The next sequence number: one more than the highest in both rings. */
-uint32_t sl_next_seq(const sl_ring_t *a, const sl_ring_t *b);
+/** The next sequence number: one more than the highest in the @p n rings
+ *  of @p rings (a NULL array, or n 0, is an empty log). */
+uint32_t sl_next_seq(const sl_ring_t *rings, size_t n);
 
 /** The number of this start: one more than the start of the newest record
- *  (the highest sequence number in both rings), 1 for an empty log. The log
+ *  (the highest sequence number in all rings), 1 for an empty log. The log
  *  counts its own starts, because nothing else on the device counts them
  *  across a power cut. A start in which nothing was filed leaves no record,
  *  and its number is used again; after 65535 it starts over at 1. */
-uint16_t sl_next_boot(const sl_ring_t *a, const sl_ring_t *b);
+uint16_t sl_next_boot(const sl_ring_t *rings, size_t n);
 
-/** Both rings as one list, newest first (by sequence number). Returns the
- *  records written, at most @p max. */
-size_t sl_merge(const sl_ring_t *a, const sl_ring_t *b,
-                security_log_entry_t *out, size_t max);
+/** The @p n rings as one list, newest first (by sequence number). Returns
+ *  the records written, at most @p max. */
+size_t sl_merge(const sl_ring_t *rings, size_t n, security_log_entry_t *out,
+                size_t max);
+
+/** How soon the file of an event's class is due once the event is in its
+ *  ring, in milliseconds: a change at once; a new record of the access
+ *  class and of the data class within 5 s; a count that only went up
+ *  within 60 s (access) and within ten minutes (data: a reader that comes
+ *  every few seconds for hours is the ordinary case there, and ten writes
+ *  in ten minutes are what the firmware's flash watch reports). */
+uint32_t sl_write_within_ms(uint8_t event, sl_add_t how);
 
 /** An event's fields from the caller's words: texts cut to their fields
  *  and made printable (a byte below 0x20 or above 0x7E becomes '?'). */

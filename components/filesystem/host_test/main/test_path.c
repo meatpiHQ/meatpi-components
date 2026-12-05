@@ -255,6 +255,31 @@ void test_api_hidden_folders(void)
     TEST_ASSERT_FALSE(filesystem_api_hidden(NULL));
 }
 
+/* the folders whose files are a person's recorded data (2026-12-05): a
+   download, a removal or a replacement through /api/fs is filed in the
+   security log; the path is as reachable as before */
+void test_api_recorded_folders(void)
+{
+    TEST_ASSERT_TRUE(filesystem_api_recorded("/sd/logs"));
+    TEST_ASSERT_TRUE(filesystem_api_recorded("/sd/logs/dl_1764892800.db"));
+    TEST_ASSERT_TRUE(filesystem_api_recorded("/sd/logs/clock.jsonl"));
+    TEST_ASSERT_TRUE(filesystem_api_recorded("/sd/logs/old/params_1.jsonl"));
+    TEST_ASSERT_TRUE(filesystem_api_recorded("/SD/Logs/DL_1.DB"));  /* FAT folds case */
+    TEST_ASSERT_FALSE(filesystem_api_recorded("/sd/logsx"));
+    TEST_ASSERT_FALSE(filesystem_api_recorded("/sd/logs2/a.db"));
+    TEST_ASSERT_FALSE(filesystem_api_recorded("/sd"));
+    TEST_ASSERT_FALSE(filesystem_api_recorded("/sd/cache/x.js"));
+    TEST_ASSERT_FALSE(filesystem_api_recorded("/sd/backups/x"));
+    TEST_ASSERT_FALSE(filesystem_api_recorded("/data/logs/a.db"));  /* the card only */
+    TEST_ASSERT_FALSE(filesystem_api_recorded("/data/scripts/hello.be"));
+    TEST_ASSERT_FALSE(filesystem_api_recorded(""));
+    TEST_ASSERT_FALSE(filesystem_api_recorded(NULL));
+
+    /* the two rules are apart: a recorded path is not hidden */
+    TEST_ASSERT_FALSE(filesystem_api_hidden("/sd/logs/dl_1764892800.db"));
+    TEST_ASSERT_FALSE(filesystem_api_recorded("/data/seclog/data.bin"));
+}
+
 /* ---- the descriptors of the SD streams (2026-11-14) ---------------------- */
 
 void test_fdset_knows_only_what_it_was_told(void)

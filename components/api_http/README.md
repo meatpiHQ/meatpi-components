@@ -94,6 +94,14 @@ says it for the WiCAN PRO. Proof: the firmware's stage `fullreset`.
   address to the update session (`ota_manager_begin_from()`); the
   composition root files `firmware_installed` or `firmware_refused` with it
   when the session ends.
+- The file routes, for a file in a folder of recorded data
+  (`filesystem_api_recorded()`: `/sd/logs`), since 2026-12-05:
+  `GET /api/fs/download` files `data_read` before the first byte goes out
+  (a download that breaks off half way still handed data out),
+  `DELETE /api/fs/file` that removed the file files `data_deleted`, and so
+  does `POST /api/fs/upload` when it replaced a file that was there. The
+  detail is the file's name without its folder. An upload of a new file, a
+  listing and a file in any other folder file nothing.
 
 ## Reboot semantics
 

@@ -26,8 +26,8 @@
  *        own numbers. Read only: no route erases the log or writes to it.
  *        Behind the admin gate like every /api route.
  *
- *        `?limit=N` gives the N newest (default and most: all 256),
- *        `?class=access` or `?class=change` one class alone.
+ *        `?limit=N` gives the N newest (default and most: all 384),
+ *        `?class=access`, `?class=change` or `?class=data` one class alone.
  */
 #include "security_log.h"
 
@@ -114,7 +114,7 @@ static esp_err_t log_get_handler(httpd_req_t *req)
     char   query[64];
     char   val[16];
     size_t limit = SL_HTTP_MAX;
-    int    only = -1; /* a class, or -1 for both */
+    int    only = -1; /* a class, or -1 for all */
 
     if (httpd_req_get_url_query_str(req, query, sizeof(query)) == ESP_OK)
     {
@@ -138,17 +138,21 @@ static esp_err_t log_get_handler(httpd_req_t *req)
             {
                 only = SECURITY_LOG_CHANGE;
             }
+            else if (strcmp(val, "data") == 0)
+            {
+                only = SECURITY_LOG_DATA;
+            }
             else
             {
                 httpd_resp_set_status(req, "400 Bad Request");
                 httpd_resp_set_type(req, "application/json");
-                return httpd_resp_sendstr(req, "{\"error\":\"class is access "
-                                               "or change\"}");
+                return httpd_resp_sendstr(req, "{\"error\":\"class is access, "
+                                               "change or data\"}");
             }
         }
     }
 
-    /* external RAM: the records of both rings and one line of JSON */
+    /* external RAM: the records of all rings and one line of JSON */
     size_t                bytes = SL_HTTP_MAX * sizeof(security_log_entry_t);
     security_log_entry_t *recs = heap_caps_malloc(bytes + SL_HTTP_LINE,
                                                   MALLOC_CAP_SPIRAM);
@@ -177,14 +181,16 @@ static esp_err_t log_get_handler(httpd_req_t *req)
                        ",\"uptime_s\":%" PRIu32 ",\"boot\":%u,\"next_seq\":%" PRIu32
                        ",\"dropped\":%" PRIu32 ",\"write_fails\":%" PRIu32
                        ",\"bad_records\":%" PRIu32 ",\"loaded\":%s,"
-                       "\"counts\":{\"access\":%u,\"change\":%u},\"events\":[",
+                       "\"counts\":{\"access\":%u,\"change\":%u,\"data\":%u},"
+                       "\"events\":[",
                        (unsigned)SECURITY_LOG_CAPACITY, clock ? "true" : "false",
                        now, (uint32_t)(esp_timer_get_time() / 1000000LL),
                        (unsigned)st.boot, st.next_seq, st.dropped,
                        st.write_fails, st.bad_records,
                        st.loaded ? "true" : "false",
                        (unsigned)st.count[SECURITY_LOG_ACCESS],
-                       (unsigned)st.count[SECURITY_LOG_CHANGE]);
+                       (unsigned)st.count[SECURITY_LOG_CHANGE],
+                       (unsigned)st.count[SECURITY_LOG_DATA]);
     esp_err_t err = httpd_resp_send_chunk(req, line, len);
     size_t    sent = 0;
 

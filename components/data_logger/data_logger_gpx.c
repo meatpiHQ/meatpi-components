@@ -572,6 +572,11 @@ esp_err_t dl_gpx_get_handler(struct httpd_req *req)
     httpd_resp_send_chunk(req, NULL, 0);
 
     dl_export_note_read((uint32_t)points, 0, cur_epoch, off);
+
+    if (points > 0)
+    {
+        dl_audit(DATA_LOGGER_AUDIT_TRACK, req); /* where the car was left the device */
+    }
     ESP_LOGD(TAG, "gpx: %d points from %d row-points, %s more", points, s_npts,
              (more || full) ? "" : "no");
     s_busy = false;

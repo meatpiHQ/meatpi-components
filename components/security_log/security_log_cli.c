@@ -111,9 +111,13 @@ static int cmd_seclog(int argc, char **argv)
         {
             only = SECURITY_LOG_CHANGE;
         }
+        else if (strcmp(s_args.cls->sval[0], "data") == 0)
+        {
+            only = SECURITY_LOG_DATA;
+        }
         else
         {
-            cmdline_printf("class is access or change\n");
+            cmdline_printf("class is access, change or data\n");
             return 1;
         }
     }
@@ -128,10 +132,11 @@ static int cmd_seclog(int argc, char **argv)
     security_log_stats_t st;
 
     security_log_stats(&st);
-    cmdline_printf("security log: %u access, %u change (each %u at most), "
-                   "start %u, next number %" PRIu32 "\n",
+    cmdline_printf("security log: %u access, %u change, %u data (each %u at "
+                   "most), start %u, next number %" PRIu32 "\n",
                    (unsigned)st.count[SECURITY_LOG_ACCESS],
                    (unsigned)st.count[SECURITY_LOG_CHANGE],
+                   (unsigned)st.count[SECURITY_LOG_DATA],
                    (unsigned)SECURITY_LOG_CAPACITY, (unsigned)st.boot,
                    st.next_seq);
     cmdline_printf("  dropped %" PRIu32 ", write fails %" PRIu32
@@ -145,7 +150,7 @@ static int cmd_seclog(int argc, char **argv)
         want = (size_t)s_args.count->ival[0];
     }
 
-    /* external RAM: both rings' records */
+    /* external RAM: the records of all rings */
     security_log_entry_t *recs = heap_caps_malloc(
         SL_CLI_MAX * sizeof(security_log_entry_t), MALLOC_CAP_SPIRAM);
 
@@ -177,16 +182,16 @@ static int cmd_seclog(int argc, char **argv)
 esp_err_t security_log_register_cli(void)
 {
     s_args.count = arg_int0("n", "count", "<n>", "records to print (20)");
-    s_args.cls = arg_str0("c", "class", "<access|change>", "one class alone");
+    s_args.cls = arg_str0("c", "class", "<access|change|data>", "one class alone");
     s_args.flush = arg_lit0(NULL, "flush", "write the files now");
     s_args.end = arg_end(3);
 
     static const esp_console_cmd_t CMD =
     {
         .command = "seclog",
-        .help = "The security log: logins, refusals and changes kept across "
-                "a power cut; -n = how many, -c = one class, --flush = write "
-                "the files now",
+        .help = "The security log: logins, refusals, changes and who read "
+                "the recorded data, kept across a power cut; -n = how many, "
+                "-c = one class, --flush = write the files now",
         .hint = NULL,
         .func = cmd_seclog,
         .argtable = &s_args,

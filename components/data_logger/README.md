@@ -273,6 +273,29 @@ Actions:
   the same stamps for the GPS track),
   `logger frametest <n>` synthetic frames (engine throughput without a bus).
 
+## What the logger tells about its data (2026-12-05)
+
+The recorded data is the owner's: where the car was, when, how it was
+driven. The firmware's security log files who took it off the device and
+when the logger removed some of it (`security_log/README.md`, the class
+`data`: `data_read`, `data_expired`). The logger does not know that log. It
+tells one listener
+(`data_logger_set_audit_cb()`, `data_logger_audit_cb_t`), which the
+composition root sets:
+
+| `data_logger_audit_t` | When | The peer |
+|---|---|---|
+| `DATA_LOGGER_AUDIT_EXPORT` | `GET /api/logger/export` answered with at least one row (also when the reader went away half way) | the reader's address |
+| `DATA_LOGGER_AUDIT_TRACK` | `GET /api/logger/gpx` answered with at least one point | the reader's address |
+| `DATA_LOGGER_AUDIT_RETENTION` | the writer removed a stream's oldest file because the stream holds more than `max_files` / `can_max_files` | `""` |
+
+The listener is called on the calling task (the web server's worker, the
+logger's writer) and must not block: the firmware's one queues a record.
+A read at the tail that carries no row (the dashboard's idle poll) is not
+reported. A log file fetched whole, replaced or deleted goes through the
+file routes, which file it themselves (`api_http/README.md`). Proof on a
+unit: the firmware's stage `seclog`, leg m.
+
 ## Time (2026-10-13, issue #984)
 
 Every stamp is **UTC epoch milliseconds from the system clock** at the

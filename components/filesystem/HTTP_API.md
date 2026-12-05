@@ -97,8 +97,18 @@ out (`filesystem_api_hidden()`). Certificates go through `/api/certs`, the
 copies through the backup routes.
 
 `/data/seclog` is treated the same way since 2026-12-04: it holds the
-security log's two files, which no route may read, replace or delete
+security log's files, which no route may read, replace or delete
 (`GET /api/security/log` reads the log; nothing erases it).
+
+## Folders whose files are recorded data (2026-12-05)
+
+`/sd/logs` holds what the data logger wrote: the logged values, CAN frames,
+GPS positions. `filesystem_api_recorded()` says so for a path in it, and
+the routes of `api_http` file a record in the security log with the
+file's name and the sender's address: `data_read` (its class `data`) for a
+download, `data_deleted` (a change) for a delete and for an upload that
+replaced a file. The routes answer as before; an upload that replaces no
+file and a file in any other folder file nothing.
 
 Until 2026-12-03 the upload route did not ask: `POST
 /api/fs/upload?path=/data/certs/<set>/client.crt` stored the file, and the

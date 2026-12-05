@@ -1,6 +1,6 @@
 /**
  * @file test_more.c
- * @brief Host tests for the security log's pure half, second file: the two
+ * @brief Host tests for the security log's pure half, second file: the
  *        classes and the stored numbers, the names, and the time of a
  *        record that was filed before the clock was known
  *        (sl_ring_set_times()). Run from test_main.c.
@@ -26,7 +26,19 @@ void test_classes(void)
     TEST_ASSERT_EQUAL(SECURITY_LOG_CHANGE, sl_class_of(SECURITY_LOG_PASSWORD));
     TEST_ASSERT_EQUAL(SECURITY_LOG_CHANGE, sl_class_of(SECURITY_LOG_FACTORY_RESET));
     TEST_ASSERT_EQUAL(SECURITY_LOG_CHANGE, sl_class_of(SECURITY_LOG_FW_ROLLBACK));
-    TEST_ASSERT_EQUAL(SECURITY_LOG_CHANGE, sl_class_of(255));
+    /* a log file that somebody removed and a format of the card are
+       changes (2026-12-05): no reader of the data pushes them out */
+    TEST_ASSERT_EQUAL(SECURITY_LOG_CHANGE, sl_class_of(SECURITY_LOG_DATA_DELETED));
+    TEST_ASSERT_EQUAL(SECURITY_LOG_CHANGE, sl_class_of(SECURITY_LOG_CARD_FORMAT));
+    TEST_ASSERT_EQUAL(SECURITY_LOG_CHANGE, sl_class_of(63));
+
+    /* who read the recorded data, and the logger's own removal
+       (2026-12-05): 64 and up */
+    TEST_ASSERT_EQUAL(SECURITY_LOG_DATA, sl_class_of(64));
+    TEST_ASSERT_EQUAL(SECURITY_LOG_DATA, sl_class_of(SECURITY_LOG_DATA_READ));
+    TEST_ASSERT_EQUAL(SECURITY_LOG_DATA, sl_class_of(SECURITY_LOG_DATA_EXPIRED));
+    TEST_ASSERT_EQUAL(SECURITY_LOG_DATA, sl_class_of(255));
+    TEST_ASSERT_EQUAL(3, SECURITY_LOG_CLASSES);
 
     /* the stored numbers: a renumbering would misread every file in the field */
     TEST_ASSERT_EQUAL(1, SECURITY_LOG_LOGIN);
@@ -35,6 +47,13 @@ void test_classes(void)
     TEST_ASSERT_EQUAL(32, SECURITY_LOG_PASSWORD);
     TEST_ASSERT_EQUAL(38, SECURITY_LOG_FACTORY_RESET);
     TEST_ASSERT_EQUAL(44, SECURITY_LOG_FW_ROLLBACK);
+    TEST_ASSERT_EQUAL(45, SECURITY_LOG_DATA_DELETED);
+    TEST_ASSERT_EQUAL(46, SECURITY_LOG_CARD_FORMAT);
+    TEST_ASSERT_EQUAL(64, SECURITY_LOG_DATA_READ);
+    TEST_ASSERT_EQUAL(65, SECURITY_LOG_DATA_EXPIRED);
+    TEST_ASSERT_EQUAL(0, SECURITY_LOG_ACCESS);
+    TEST_ASSERT_EQUAL(1, SECURITY_LOG_CHANGE);
+    TEST_ASSERT_EQUAL(2, SECURITY_LOG_DATA);
     TEST_ASSERT_EQUAL(4, SECURITY_LOG_VIA_BUTTON);
 }
 
@@ -49,6 +68,8 @@ void test_names(void)
         SECURITY_LOG_FW_REFUSED, SECURITY_LOG_FACTORY_RESET, SECURITY_LOG_BACKUP_EXPORT,
         SECURITY_LOG_BACKUP_RESTORE, SECURITY_LOG_BLE_PASSKEY,
         SECURITY_LOG_DEVELOPER_MODE, SECURITY_LOG_SETUP, SECURITY_LOG_FW_ROLLBACK,
+        SECURITY_LOG_DATA_DELETED, SECURITY_LOG_CARD_FORMAT, SECURITY_LOG_DATA_READ,
+        SECURITY_LOG_DATA_EXPIRED,
     };
     const size_t n = sizeof(known) / sizeof(known[0]);
 
@@ -69,7 +90,14 @@ void test_names(void)
     TEST_ASSERT_EQUAL_STRING("login_failed", security_log_event_name(SECURITY_LOG_LOGIN_FAILED));
     TEST_ASSERT_EQUAL_STRING("factory_reset", security_log_event_name(SECURITY_LOG_FACTORY_RESET));
     TEST_ASSERT_EQUAL_STRING("unknown", security_log_event_name(SECURITY_LOG_NONE));
+    TEST_ASSERT_EQUAL_STRING("data_read", security_log_event_name(SECURITY_LOG_DATA_READ));
+    TEST_ASSERT_EQUAL_STRING("data_deleted", security_log_event_name(SECURITY_LOG_DATA_DELETED));
+    TEST_ASSERT_EQUAL_STRING("card_format", security_log_event_name(SECURITY_LOG_CARD_FORMAT));
+    TEST_ASSERT_EQUAL_STRING("data_expired", security_log_event_name(SECURITY_LOG_DATA_EXPIRED));
     TEST_ASSERT_EQUAL_STRING("unknown", security_log_event_name(31));
+    TEST_ASSERT_EQUAL_STRING("unknown", security_log_event_name(48));
+    TEST_ASSERT_EQUAL_STRING("unknown", security_log_event_name(63));
+    TEST_ASSERT_EQUAL_STRING("unknown", security_log_event_name(66));
     TEST_ASSERT_EQUAL_STRING("unknown", security_log_event_name(255));
 
     TEST_ASSERT_EQUAL_STRING("device", security_log_via_name(SECURITY_LOG_VIA_DEVICE));
@@ -81,6 +109,7 @@ void test_names(void)
 
     TEST_ASSERT_EQUAL_STRING("access", security_log_class_name(SECURITY_LOG_ACCESS));
     TEST_ASSERT_EQUAL_STRING("change", security_log_class_name(SECURITY_LOG_CHANGE));
+    TEST_ASSERT_EQUAL_STRING("data", security_log_class_name(SECURITY_LOG_DATA));
 }
 
 /* ---- the time of a record filed before the clock was known ----------------------- */

@@ -23,8 +23,8 @@
 /**
  * @file security_log.c
  * @brief The security log's device half: the queue every caller writes to,
- *        the two rings in external RAM, and the one task that puts an event
- *        into its ring and the ring into its file.
+ *        the three rings in external RAM, and the one task that puts an
+ *        event into its ring and the ring into its file.
  *
  *        A file is written whole through filesystem_write() (a temp file,
  *        fsync, rename): after a power cut it is the old file or the new
@@ -33,10 +33,12 @@
  *
  *        How often a file is written is bounded, because every write is a
  *        few flash blocks: a change at once, a new access record at most
- *        every 5 s, a count that only went up at most every 60 s. Wrong
- *        passwords tried around the clock from changing addresses come to
- *        17,280 writes a day, which the data partition's wear levelling
- *        carries for years.
+ *        every 5 s, a count that only went up at most every 60 s, and
+ *        of the data class a new record at most every 5 s and a count at
+ *        most every ten minutes (sl_write_within_ms()). Wrong passwords
+ *        tried around the clock from changing addresses come to 17,280
+ *        writes a day, which the data partition's wear levelling carries
+ *        for years.
  *
  *        A record filed before the clock is known (the start's own records
  *        are filed before the clock chip is read) gets its time as soon as
@@ -70,8 +72,6 @@ static const char *TAG = "security_log";
 #define SL_DIR           "/data/seclog"
 #define SL_QUEUE_LEN     24
 #define SL_TASK_STACK    6144
-#define SL_NEW_ACCESS_MS 5000U  /* a new access record is in its file within */
-#define SL_FOLD_MS       60000U /* a count that only went up, within         */
 #define SL_RETRY_MS      60000U /* a write that failed is tried again after  */
 #define SL_FLUSH_HOOK_MS 1500U  /* a planned restart waits this long at most */
 #define SL_CLOCK_POLL_MS 2000U  /* a record without a time: look at the clock */
@@ -84,9 +84,10 @@ static const char *const FILES[SECURITY_LOG_CLASSES] =
 {
     SL_DIR "/access.bin",
     SL_DIR "/change.bin",
+    SL_DIR "/data.bin",
 };
 
-/* external RAM: 2 x 11.8 KB of rings, the file image, the queue, the stack */
+/* external RAM: 3 x 11.8 KB of rings, the file image, the queue, the stack */
 static sl_ring_t   s_ring[SECURITY_LOG_CLASSES] EXT_RAM_BSS_ATTR;
 static uint8_t     s_image[SECURITY_LOG_CAPACITY * SL_REC_LEN] EXT_RAM_BSS_ATTR;
 static uint8_t     s_q_store[SL_QUEUE_LEN * sizeof(security_log_entry_t)]
@@ -227,14 +228,9 @@ static void take_event(const security_log_entry_t *in)
 
     xSemaphoreGive(s_lock);
 
-    uint32_t in_ms = 0; /* a change: at once */
-
-    if (c == SECURITY_LOG_ACCESS)
-    {
-        in_ms = (how == SL_ADDED) ? SL_NEW_ACCESS_MS : SL_FOLD_MS;
-    }
-
-    TickType_t due = xTaskGetTickCount() + pdMS_TO_TICKS(in_ms);
+    /* a change at once, the rest by its rule */
+    TickType_t due = xTaskGetTickCount() +
+                     pdMS_TO_TICKS(sl_write_within_ms(ev.event, how));
 
     if (!s_dirty[c] || (int32_t)(due - s_due[c]) < 0)
     {
@@ -270,8 +266,8 @@ static void set_times(void)
         }
 
         TickType_t due = xTaskGetTickCount() +
-                         pdMS_TO_TICKS((c == SECURITY_LOG_ACCESS)
-                                           ? SL_NEW_ACCESS_MS : 0U);
+                         pdMS_TO_TICKS((c == SECURITY_LOG_CHANGE)
+                                           ? 0U : SL_NEW_ACCESS_MS);
 
         if (!s_dirty[c] || (int32_t)(due - s_due[c]) < 0)
         {
@@ -418,8 +414,7 @@ size_t security_log_read(security_log_entry_t *out, size_t max)
 
     xSemaphoreTake(s_lock, portMAX_DELAY);
 
-    size_t n = sl_merge(&s_ring[SECURITY_LOG_ACCESS], &s_ring[SECURITY_LOG_CHANGE],
-                        out, max);
+    size_t n = sl_merge(s_ring, SECURITY_LOG_CLASSES, out, max);
 
     xSemaphoreGive(s_lock);
     return n;
@@ -543,10 +538,8 @@ esp_err_t security_log_start(void)
     }
 
     xSemaphoreTake(s_lock, portMAX_DELAY);
-    s_next_seq = sl_next_seq(&s_ring[SECURITY_LOG_ACCESS],
-                             &s_ring[SECURITY_LOG_CHANGE]);
-    s_boot = sl_next_boot(&s_ring[SECURITY_LOG_ACCESS],
-                          &s_ring[SECURITY_LOG_CHANGE]);
+    s_next_seq = sl_next_seq(s_ring, SECURITY_LOG_CLASSES);
+    s_boot = sl_next_boot(s_ring, SECURITY_LOG_CLASSES);
     s_loaded = true;
     xSemaphoreGive(s_lock);
 
@@ -567,9 +560,11 @@ esp_err_t security_log_start(void)
                  "the last access events", esp_err_to_name(err));
     }
 
-    ESP_LOGI(TAG, "started: %u access and %u change record(s), start %u, "
-             "next number %lu", (unsigned)s_ring[SECURITY_LOG_ACCESS].n,
-             (unsigned)s_ring[SECURITY_LOG_CHANGE].n, (unsigned)s_boot,
+    ESP_LOGI(TAG, "started: %u access, %u change and %u data record(s), "
+             "start %u, next number %lu",
+             (unsigned)s_ring[SECURITY_LOG_ACCESS].n,
+             (unsigned)s_ring[SECURITY_LOG_CHANGE].n,
+             (unsigned)s_ring[SECURITY_LOG_DATA].n, (unsigned)s_boot,
              (unsigned long)s_next_seq);
     return ESP_OK;
 }

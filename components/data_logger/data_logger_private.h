@@ -583,6 +583,9 @@ int dl_export_list_epochs(int64_t *out, int cap, const char *ext);
 FILE *dl_export_open_locked(const char *path, bool *gated_here);
 /* a read happened: the counters, the last cursor, the reader hook (rows > 0) */
 void dl_export_note_read(uint32_t rows, uint32_t bytes, int64_t epoch, long off);
+/* the audit listener (data_logger_set_audit_cb): what was done, and for a
+   request the peer's address (@p req NULL: the device itself) */
+void dl_audit(data_logger_audit_t what, struct httpd_req *req);
 
 /* ---- data_logger_gpx.c: GET /api/logger/gpx (the GPS track) -------------- */
 esp_err_t dl_gpx_get_handler(struct httpd_req *req);

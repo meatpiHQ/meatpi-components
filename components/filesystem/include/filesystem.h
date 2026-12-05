@@ -196,12 +196,23 @@ esp_err_t filesystem_list(const char *dir_path, filesystem_list_cb_t cb,
  * Paths the generic HTTP file surface (/api/fs, the Files page) must not
  * reach: the certificate sets and the device's own backup copies, which
  * hold key material (config_backup, 2026-10-11), and the security log's
- * two files, which nobody rewrites or erases over HTTP (2026-12-04). True
+ * files, which nobody rewrites or erases over HTTP (2026-12-04). True
  * for the folder
  * itself and anything under it; /sd compares without case (FAT). Pure:
  * the component's own API (and every other component) is unaffected.
  */
 bool filesystem_api_hidden(const char *path);
+
+/**
+ * Paths that hold what the device recorded about its user: the data
+ * logger's folder on the card (`/sd/logs`, the trip logs and what the
+ * tracks are made from). A route of the HTTP file surface that hands a file
+ * of it out, removes one or replaces one files that in the security log
+ * (api_http, 2026-12-05). True for the folder itself and anything under
+ * it, without case (FAT). Pure, like filesystem_api_hidden(); the path is
+ * as reachable as before.
+ */
+bool filesystem_api_recorded(const char *path);
 
 /**
  * Validated streaming open (for chunked serving: http_server_manager).

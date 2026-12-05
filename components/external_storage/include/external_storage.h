@@ -144,6 +144,18 @@ esp_err_t external_storage_format_request(void);
 /** Register the ONE mount-event callback (composition root). */
 esp_err_t external_storage_set_callback(external_storage_event_cb_t cb);
 
+/** A format was asked for and accepted: it erases whatever the card held.
+ *  @p console: typed at the console; else over HTTP by @p peer (the
+ *  requester's address as text). @p found: what the card was found to be
+ *  (the status' `reason`). The caller's task; the listener must not
+ *  block. */
+typedef void (*external_storage_format_cb_t)(bool console, const char *peer,
+                                             const char *found);
+
+/** Register the ONE listener for an accepted format (composition root: the
+ *  security log's record, 2026-12-05). NULL = nobody listens. */
+esp_err_t external_storage_set_format_cb(external_storage_format_cb_t cb);
+
 /** Register the `sdcard` CLI command with cmdline_manager. Called
  *  INTERNALLY on the settings boot apply when the `cli` setting is true
  *  (default): main no longer wires it. */

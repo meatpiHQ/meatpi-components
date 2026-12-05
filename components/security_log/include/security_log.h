@@ -23,20 +23,27 @@
 /**
  * @file security_log.h
  * @brief The security log (2026-12-04, EN 18031-2 logging): who logged in,
- *        who was refused, and what was changed that protects the device,
- *        kept across a power cut.
+ *        who was refused, what was changed that protects the device, and
+ *        what was done with the recorded data, kept across a power cut.
  *
  * The log ring of log_manager is 16 KB of RAM, counts its time from the
  * start and is gone at power-off. This log is the other kind: a short
  * record per event with the wall-clock time (or a mark that the clock was
- * not set), stored in two files under `/data/seclog`. No route erases it,
+ * not set), stored in three files under `/data/seclog`. No route erases it,
  * the file routes do not reach its folder (filesystem_api_hidden()), and a
- * flood of wrong passwords cannot push the record of a change out: the
- * two kinds of event live in two rings of their own.
+ * flood of wrong passwords cannot push the record of a change out: every
+ * kind of event lives in a ring of its own.
  *
  *   access  logins, wrong passwords, refused tokens, Bluetooth pairings
  *   change  the admin password, app tokens, settings, firmware, a factory
- *           reset, a backup, developer mode, the first setup
+ *           reset, a backup, developer mode, the first setup, and
+ *           (2026-12-05) a log file that somebody removed or replaced, a
+ *           format of the SD card
+ *   data    (2026-12-05) who took recorded data off the device: a log
+ *           file, the logged values or a track handed out; and the logger
+ *           removing its oldest file by its own rule. An app that reads
+ *           the export after every drive fills this ring and no other: it
+ *           cannot push a login, a change or a removal out.
  *
  * The same event from the same peer inside ten minutes is one record with
  * a count. A factory reset erases the log with everything else in /data:
@@ -48,9 +55,13 @@
  *
  * How soon an event is in its file: a change at once, a new access record
  * within 5 s, a repeat that only raises a count within 60 s, and all of it
- * before a planned restart (a pre-restart hook). A power cut can cost the
- * last seconds of the access class and nothing of the change class but an
- * event whose write was under way.
+ * before a planned restart (a pre-restart hook). A new record of the data
+ * class within 5 s, a count of it that only went up within ten minutes: a
+ * page that reads the logged values while the car drives raises one count
+ * for hours, and a write a minute for that would be what the firmware's
+ * flash watch calls churn. A power cut can cost the last seconds of the
+ * access class and of the data class (of a count there, ten minutes), and
+ * nothing of the changes but an event whose write was under way.
  */
 #pragma once
 
@@ -68,7 +79,7 @@ extern "C" {
 #define SECURITY_LOG_WHO_LEN    40 /* an IPv6 address written out in full */
 #define SECURITY_LOG_DETAIL_LEN 32
 
-/** Records kept per class. With both rings full the log holds 256. */
+/** Records kept per class. With all three rings full the log holds 384. */
 #define SECURITY_LOG_CAPACITY 128
 
 /** What happened. The numbers are stored: append, never renumber. */
@@ -96,10 +107,22 @@ typedef enum
     SECURITY_LOG_DEVELOPER_MODE = 42, /**< developer mode is on at this start   */
     SECURITY_LOG_SETUP = 43,          /**< the first setup (detail: what)       */
     SECURITY_LOG_FW_ROLLBACK = 44,    /**< the firmware went back to the previous one */
+    SECURITY_LOG_DATA_DELETED = 45,   /**< somebody removed or replaced a log file
+                                           (detail: its name)                   */
+    SECURITY_LOG_CARD_FORMAT = 46,    /**< a format of the SD card started: it
+                                           erases the card (detail: what the
+                                           card was found to be)                */
+    /* 47 to 63: kept for further changes */
+    SECURITY_LOG_DATA_READ = 64,      /**< recorded data handed out (detail: export,
+                                           track, or the log file's name)       */
+    SECURITY_LOG_DATA_EXPIRED = 65,   /**< the logger removed its oldest file by
+                                           its own rule (detail: why)           */
 } security_log_event_t;
 
-/** The first number of the change class (see the file comment). */
+/** The first number of the change class and of the data class (see the
+ *  file comment). */
 #define SECURITY_LOG_FIRST_CHANGE 32
+#define SECURITY_LOG_FIRST_DATA   64
 
 /** How the event reached the device. Stored: append only. */
 typedef enum
@@ -115,13 +138,14 @@ typedef enum
 {
     SECURITY_LOG_ACCESS = 0,
     SECURITY_LOG_CHANGE = 1,
-    SECURITY_LOG_CLASSES = 2,
+    SECURITY_LOG_DATA = 2,
+    SECURITY_LOG_CLASSES = 3,
 } security_log_class_t;
 
 /** One record as the readers get it. */
 typedef struct
 {
-    uint32_t seq;      /**< counts up over both classes, 1 = the first      */
+    uint32_t seq;      /**< counts up over all classes, 1 = the first       */
     uint32_t time;     /**< epoch seconds of the first occurrence; 0 = the
                             clock was not set (then boot + uptime_s order it) */
     uint32_t uptime_s; /**< seconds since the start, at the first occurrence */
@@ -152,7 +176,7 @@ typedef struct
  *  number of this start is stored with every record). */
 esp_err_t security_log_init(void);
 
-/** Read the two files and start the writer task. After filesystem_init()
+/** Read the three files and start the writer task. After filesystem_init()
  *  (the /data mount); events reported earlier are written now. */
 esp_err_t security_log_start(void);
 

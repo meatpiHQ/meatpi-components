@@ -225,7 +225,9 @@ level stays with the answer `ESP_FAIL`), and the firmware's stage
   streams (`fs_fdset_t`: only what it was told, a closed descriptor and its
   next owner, out of range = never a card stream), and the tree removal
   (`fs_tree_remove`, on the host's own filesystem: a tree goes whole,
-  nothing / a file / a bad path, the depth limit from both sides). 20 tests.
+  nothing / a file / a bad path, the depth limit from both sides), and
+  the folders whose files are recorded data (`filesystem_api_recorded()`,
+  2026-12-05). 21 tests.
   `idf.py --preview
   set-target linux && idf.py build` (Linux host required), run the ELF.
 - **On-target (`test_apps/`):** mounts the real `storage` partition and exercises

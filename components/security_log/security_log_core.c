@@ -115,8 +115,30 @@ static void put_text(char *dst, size_t cap, const char *src)
 
 security_log_class_t sl_class_of(uint8_t event)
 {
+    if (event >= SECURITY_LOG_FIRST_DATA)
+    {
+        return SECURITY_LOG_DATA;
+    }
+
     return (event >= SECURITY_LOG_FIRST_CHANGE) ? SECURITY_LOG_CHANGE
                                                 : SECURITY_LOG_ACCESS;
+}
+
+uint32_t sl_write_within_ms(uint8_t event, sl_add_t how)
+{
+    switch (sl_class_of(event))
+    {
+        case SECURITY_LOG_CHANGE:
+            return 0U;
+
+        case SECURITY_LOG_DATA:
+            return (how == SL_ADDED) ? SL_NEW_ACCESS_MS : SL_DATA_FOLD_MS;
+
+        default:
+            break;
+    }
+
+    return (how == SL_ADDED) ? SL_NEW_ACCESS_MS : SL_FOLD_MS;
 }
 
 void sl_make(security_log_entry_t *e, uint8_t event, uint8_t via,
@@ -351,18 +373,17 @@ size_t sl_ring_set_times(sl_ring_t *r, uint16_t boot, uint32_t now,
     return changed;
 }
 
-uint32_t sl_next_seq(const sl_ring_t *a, const sl_ring_t *b)
+uint32_t sl_next_seq(const sl_ring_t *rings, size_t n)
 {
     uint32_t top = 0;
-    const sl_ring_t *rings[2] = { a, b };
 
-    for (size_t k = 0; k < 2; k++)
+    for (size_t k = 0; rings != NULL && k < n; k++)
     {
-        for (size_t i = 0; rings[k] != NULL && i < rings[k]->n; i++)
+        for (size_t i = 0; i < rings[k].n; i++)
         {
-            if (rings[k]->e[i].seq > top)
+            if (rings[k].e[i].seq > top)
             {
-                top = rings[k]->e[i].seq;
+                top = rings[k].e[i].seq;
             }
         }
     }
@@ -372,20 +393,19 @@ uint32_t sl_next_seq(const sl_ring_t *a, const sl_ring_t *b)
     return (top == 0xFFFFFFFFU) ? 1U : top + 1U;
 }
 
-uint16_t sl_next_boot(const sl_ring_t *a, const sl_ring_t *b)
+uint16_t sl_next_boot(const sl_ring_t *rings, size_t n)
 {
     uint32_t top = 0;
     uint16_t boot = 0;
-    const sl_ring_t *rings[2] = { a, b };
 
-    for (size_t k = 0; k < 2; k++)
+    for (size_t k = 0; rings != NULL && k < n; k++)
     {
-        for (size_t i = 0; rings[k] != NULL && i < rings[k]->n; i++)
+        for (size_t i = 0; i < rings[k].n; i++)
         {
-            if (rings[k]->e[i].seq >= top)
+            if (rings[k].e[i].seq >= top)
             {
-                top = rings[k]->e[i].seq;
-                boot = rings[k]->e[i].boot;
+                top = rings[k].e[i].seq;
+                boot = rings[k].e[i].boot;
             }
         }
     }
@@ -394,35 +414,47 @@ uint16_t sl_next_boot(const sl_ring_t *a, const sl_ring_t *b)
     return (boot == 0xFFFFU) ? 1U : (uint16_t)(boot + 1U);
 }
 
-size_t sl_merge(const sl_ring_t *a, const sl_ring_t *b,
-                security_log_entry_t *out, size_t max)
+size_t sl_merge(const sl_ring_t *rings, size_t n, security_log_entry_t *out,
+                size_t max)
 {
-    /* both rings are oldest first: walk them from their ends */
-    size_t ia = (a != NULL) ? a->n : 0;
-    size_t ib = (b != NULL) ? b->n : 0;
-    size_t n = 0;
+    /* every ring is oldest first: walk them from their ends, and take the
+       highest number that is left each time */
+    size_t left[SECURITY_LOG_CLASSES] = { 0 };
+    size_t count = 0;
 
-    while (n < max && (ia > 0 || ib > 0))
+    if (rings == NULL || n > SECURITY_LOG_CLASSES)
     {
-        bool take_a;
-
-        if (ia == 0)
-        {
-            take_a = false;
-        }
-        else if (ib == 0)
-        {
-            take_a = true;
-        }
-        else
-        {
-            take_a = a->e[ia - 1].seq >= b->e[ib - 1].seq;
-        }
-
-        out[n++] = take_a ? a->e[--ia] : b->e[--ib];
+        return 0;
     }
 
-    return n;
+    for (size_t k = 0; k < n; k++)
+    {
+        left[k] = rings[k].n;
+    }
+
+    while (count < max)
+    {
+        size_t best = n; /* none */
+
+        for (size_t k = 0; k < n; k++)
+        {
+            if (left[k] > 0 &&
+                (best == n ||
+                 rings[k].e[left[k] - 1].seq > rings[best].e[left[best] - 1].seq))
+            {
+                best = k;
+            }
+        }
+
+        if (best == n)
+        {
+            break;
+        }
+
+        out[count++] = rings[best].e[--left[best]];
+    }
+
+    return count;
 }
 
 /* ---- the names ---------------------------------------------------------------------- */
@@ -451,6 +483,10 @@ const char *security_log_event_name(uint8_t event)
         case SECURITY_LOG_DEVELOPER_MODE: return "developer_mode";
         case SECURITY_LOG_SETUP:          return "setup";
         case SECURITY_LOG_FW_ROLLBACK:    return "firmware_rollback";
+        case SECURITY_LOG_DATA_DELETED:   return "data_deleted";
+        case SECURITY_LOG_CARD_FORMAT:    return "card_format";
+        case SECURITY_LOG_DATA_READ:      return "data_read";
+        case SECURITY_LOG_DATA_EXPIRED:   return "data_expired";
         default:                          return "unknown";
     }
 }
@@ -470,5 +506,10 @@ const char *security_log_via_name(uint8_t via)
 
 const char *security_log_class_name(security_log_class_t cls)
 {
-    return (cls == SECURITY_LOG_CHANGE) ? "change" : "access";
+    switch (cls)
+    {
+        case SECURITY_LOG_CHANGE: return "change";
+        case SECURITY_LOG_DATA:   return "data";
+        default:                  return "access";
+    }
 }

@@ -312,8 +312,9 @@ firmware before the change):
 
 Now a file from the card is not trusted:
 
-- **Every connection is hardened** (`sq_harden`: the writer's, and both
-  ends of the salvage copy) with the settings sqlite.org names for a file
+- **Every connection is hardened** (`dl_sq_harden` in
+  `data_logger_db_schema.c`: the writer's, and both ends of the salvage
+  copy) with the settings sqlite.org names for a file
   that is not trusted (`sqlite.org/security.html`): no trigger fires, no
   view opens, a function in a schema runs only if SQLite marks it
   harmless, the schema table cannot be written, and the limits (statement
@@ -321,7 +322,7 @@ Now a file from the card is not trusted:
   sized for the logger's own statements. The build options set the same
   as the floor (`sqlite3/config_ext.h`).
 - **A file is resumed only when its schema is the logger's own, word for
-  word** (`sq_file_verdict`: every row of `sqlite_master` must be one of
+  word** (`dl_sq_file_verdict`: every row of `sqlite_master` must be one of
   the seven objects the logger creates, with the SQL text the logger
   writes). Anything else makes the file a stranger. So does a schema that
   cannot be read, for example a file that asks for the write-ahead log,

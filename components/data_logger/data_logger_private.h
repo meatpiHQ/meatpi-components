@@ -517,8 +517,9 @@ bool     dl_recover_corrupt_counts(bool engine_says_corrupt,
  * needs, so nobody goes looking for a fault on a good card. Returns strlen */
 int      dl_recover_fault_detail(char *out, size_t cap, bool frames,
                                  bool no_mem);
-/* sqlite salvage (data_logger_db.c): copy what can still be read from @p src
- * into a fresh @p dst with the stream's schema; rows copied in *rows_out */
+/* sqlite salvage (data_logger_db_salvage.c): copy what can still be read
+ * from @p src into a fresh @p dst with the stream's schema; rows copied in
+ * *rows_out */
 esp_err_t dl_sq_salvage(const char *src, const char *dst, bool frames,
                         uint32_t budget_ms, uint32_t *rows_out);
 

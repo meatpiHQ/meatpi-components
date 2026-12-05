@@ -217,7 +217,7 @@ No other method is registered.
 ```json
 {"capacity":128,"clock_set":true,"now":1796332987,"uptime_s":23,"boot":2,
  "next_seq":3,"dropped":0,"write_fails":0,"bad_records":0,"loaded":true,
- "counts":{"access":0,"change":2,"data":0},
+ "you":"10.42.1.1","counts":{"access":0,"change":2,"data":0},
  "events":[{"seq":2,"class":"change","event":"firmware_refused","via":"http",
             "who":"10.42.1.1","detail":"not an application image",
             "time":1796332984,"iso":"2026-12-03T21:23:04Z","boot":2,
@@ -226,7 +226,10 @@ No other method is registered.
 
 `events` is newest first. `iso` is `time` in UTC, `""` when the clock was
 not set: then `boot` and `uptime_s` say when (the answer's own `boot` and
-`uptime_s` are the present start's).
+`uptime_s` are the present start's). `you` (2026-12-05) is the address of
+the one who asks, written and cut as a record of his carries it in `who`:
+a reader tells its own records from the others' by it (the page's chip
+"changes since your last visit", `web_ui_v2/README.md`).
 
 The folder `/data/seclog` is hidden from the file routes
 (`filesystem_api_hidden()`): not listed, 404 for a download, an upload and a

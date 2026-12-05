@@ -28,6 +28,10 @@
  *
  *        `?limit=N` gives the N newest (default and most: all 384),
  *        `?class=access`, `?class=change` or `?class=data` one class alone.
+ *
+ *        `you` is the address of the one who asks, written as a record of
+ *        his would name him (`who`): a page can then tell the changes it
+ *        made itself from the ones that came from elsewhere.
  */
 #include "security_log.h"
 
@@ -172,6 +176,11 @@ static esp_err_t log_get_handler(httpd_req_t *req)
 
     bool     clock = rtc_manager_time_valid();
     uint32_t now = clock ? (uint32_t)time(NULL) : 0U;
+    char     peer[SECURITY_LOG_WHO_LEN]; /* cut as a record's `who` is */
+    char     you[2 * SECURITY_LOG_WHO_LEN];
+
+    http_server_manager_peer_text(req, peer, sizeof(peer));
+    json_text(peer, you, sizeof(you));
 
     httpd_resp_set_type(req, "application/json");
     httpd_resp_set_hdr(req, "Cache-Control", "no-store");
@@ -181,13 +190,14 @@ static esp_err_t log_get_handler(httpd_req_t *req)
                        ",\"uptime_s\":%" PRIu32 ",\"boot\":%u,\"next_seq\":%" PRIu32
                        ",\"dropped\":%" PRIu32 ",\"write_fails\":%" PRIu32
                        ",\"bad_records\":%" PRIu32 ",\"loaded\":%s,"
+                       "\"you\":\"%s\","
                        "\"counts\":{\"access\":%u,\"change\":%u,\"data\":%u},"
                        "\"events\":[",
                        (unsigned)SECURITY_LOG_CAPACITY, clock ? "true" : "false",
                        now, (uint32_t)(esp_timer_get_time() / 1000000LL),
                        (unsigned)st.boot, st.next_seq, st.dropped,
                        st.write_fails, st.bad_records,
-                       st.loaded ? "true" : "false",
+                       st.loaded ? "true" : "false", you,
                        (unsigned)st.count[SECURITY_LOG_ACCESS],
                        (unsigned)st.count[SECURITY_LOG_CHANGE],
                        (unsigned)st.count[SECURITY_LOG_DATA]);

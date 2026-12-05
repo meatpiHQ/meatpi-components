@@ -1203,9 +1203,94 @@ it: All Settings > Security log has one row, "Records"
 - the group's own setting (`cli`, the console command) is an advanced one
 
 Probe: the firmware checkout's `tools/webui_preview/probe_security_log.mjs`
-(`SECURITY LOG PROBE PASS`, 47 checks, in Chrome through playwright because
+(`SECURITY LOG PROBE PASS`, 48 checks, in Chrome through playwright because
 the button's place and the list's scrolling on a phone are part of the
 claim; the mock's `securityLog` and `securityLogReads`).
+
+## What a change means for the owner's data (2026-12-05)
+
+EN 18031 asks that the user is told about a change that affects the
+protection or the privacy of personal information, with what changes and
+how it affects that protection (UNM-1, UNM-2). The page does it in two
+places.
+
+**At Submit.** `store.apply()` asks `protectNotes(pending)` before its
+dialog. `PROTECT` has one rule per settings group that can affect the
+data. A rule compares the stored document (read at that moment) with the
+staged one and adds a note per change: what changes, what that means, and
+whether the change opens something or records or sends more (`lower`).
+The dialog shows the notes under "What this changes for your data"
+(`protectList()`, a `lower` note in the warning colours) between the
+restart sentence and the buttons. With no note the dialog is the plain one
+it was. With sleep off, the dialog with the tick carries the notes too.
+Nothing has to be ticked for a note: it informs, the buttons stay Cancel
+and Continue.
+
+| Group | A note for |
+|---|---|
+| `http_server_manager` | "Require a password" on or off (not where the password is mandatory: the switch has no say there) |
+| `socket_manager`, `j2534_server` | a port switched on or off, opened to every network or taken back to WiCAN's own WiFi and USB (`protectPort()`) |
+| `log_sinks` | the device log over TCP (on, off, its reach), over UDP (on, another address, off), to the SD card (on, off) |
+| `ble_manager` | Bluetooth on or off, a new passkey, "Secure connections only" on or off |
+| `wifi_manager` | a new access point password; a network made trusted or untrusted; a new network to join when the page asks for no password |
+| `vpn_manager` | the VPN on or off |
+| `data_logger` | the logger on or off; while it is on, the polled values and the CAN frames each on or off |
+| `data_destinations` | a destination that is new, switched on or has another address; one that is gone or switched off |
+| `mqtt_manager` | a broker to connect to (new, or another address), none any more |
+| `ha_webhooks` | the pushes on (or to another address), off |
+| `fw_update` | developer mode on or off (only in a firmware that checks signatures: `signing` of `/api/ota/status`); the automatic check off or on |
+
+Rules of the texts: a name that came from outside (a network's name, a
+destination's name, an address) goes onto the page as text; an address is
+shown as its host, never whole (a webhook's id and a key in a query stay
+out); a password or a passkey is never shown; a hidden value, which the
+device serves as `""` or `null`, counts as changed when the staged one is
+not empty. A group the device does not answer for adds nothing: its save
+fails a moment later and says why.
+
+Changes that do not go through Submit say it in their own dialog: the
+admin password (who is signed out), an app token revoked, the factory
+reset (what goes), the SD card's format, a backup restored. Quick Setup
+saves without the Submit dialog; its review screen has the two lines that
+apply there: "The car's values go to this broker" (with "not encrypted on
+the way (mqtt://)" when so) and, under a new home network on a device
+that asks for no password, "This page asks for no password".
+
+**At the next visit.** A change the owner did not make at this page (an
+app that took a token, another computer, the console, the device itself
+installing a firmware) is in the security log's change class. At its start
+the page asks for the newest change (`changesCheck()`,
+`GET /api/security/log?class=change&limit=1`) and compares its number with
+the mark this browser keeps for this device (`localStorage`,
+`wican-seen-<device id>`). Newer changes whose sender is not this browser
+(`who` is not the answer's `you`) are counted in a chip in the header, "3
+changes since your last visit" (`#chgnote`). A click opens the security log
+on Changes with those records marked "new" and, under each, what it means
+for the data (`seclogEffect()`: `SECLOG_EFFECT` per event, and for a
+settings change of a group of the table above "This group decides ...",
+`PROTECT_GROUPS`). Then the mark is the newest change and the chip goes.
+
+- a browser's first visit sets the mark and shows nothing
+- changes that came from this browser's own address move the mark without
+  a word: they were announced when they were made
+- a record without a sender (the console, the button, the device itself)
+  always counts
+- a log that started over (its next number is not above the mark: a
+  factory reset) counts all of its changes
+- a firmware whose answer has no `you`, or that has no security log, gets
+  no chip
+- a list that cannot be read when the chip is pressed is a toast; the chip
+  and the mark stay
+
+Limits: the mark is the browser's (another browser, or one whose storage
+was emptied, starts anew and shows nothing); two computers behind one
+address look alike to the device, so a change from the other one moves the
+mark like an own one; a settings record names the group, not the key, so
+the list says what the group decides and not which switch moved.
+
+Probe: the firmware checkout's `tools/webui_preview/probe_change_notice.mjs`
+(`CHANGE NOTICE PROBE PASS`, 57 checks, in Chrome through playwright; the
+mock's `securityLogYou`).
 
 ## The factory reset's dialog (2026-12-04)
 

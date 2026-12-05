@@ -51,15 +51,20 @@ FAMILY one=200:one other=200:family
 METHOD route=405 unknown=405
 LATE reg=ESP_OK status=200 body=late
 LATEWS reg=ESP_ERR_INVALID_STATE
-TABLE used=7 cap=160
+TABLE used=11 cap=176
 TEST DONE
 ```
 
 `Failed to post esp_http_server event` log lines are benign (no default event
-loop in this app; tracked in CHECKLIST). Last verified green: 2026-12-03 on
-WiCAN Pro with the manager's own route matching (every marker above,
-`errors=0`; `test-reports/2026-12-03_2013_target_http_server_manager.md` in
-the firmware repository).
+loop in this app; tracked in CHECKLIST). Last verified green: 2026-12-05 on
+WiCAN Pro (every marker above, `errors=0`; six W lines, all of them the
+HTTP server's own for the requests this app has refused on purpose: one
+404, one 400, two 405 with their "uri handler execution failed";
+`test-reports/2026-12-05_1349_target_http_server_manager.md` in the firmware
+repository). `TABLE` read `used=7 cap=160` until 2026-12-04: the page's own
+login added four routes of the manager (`/api/auth/login`, `logout`, `state`,
+`password`) and the table's room went to 176, and this page and the pytest
+file were brought in line a day later, when the app was run again.
 
 **The runner's judge is not the markers' judge.** `.\test.ps1 target` passes a
 run that reaches `TEST DONE` without a crash; it does not compare the markers

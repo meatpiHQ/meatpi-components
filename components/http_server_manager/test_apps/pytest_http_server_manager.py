@@ -38,11 +38,15 @@ def test_http_server_manager(dut):
     # decides inside a family, a method no route has is 405, a route
     # registered after the start is served, a WebSocket route after the
     # start is refused, and the table holds the routes that were accepted
-    # (ping, the family's two, the late one, the three token routes).
+    # (ping, the family's two, the late one, the three token routes and,
+    # since 2026-12-04, the four of the page's own login: login, logout,
+    # state, password; the table's room went from 160 to 176 that day).
+    # Read on the unit on 2026-12-05: until then this line still expected
+    # used=7 cap=160, and the stage does not compare markers.
     dut.expect_exact("FAMILY one=200:one other=200:family")
     dut.expect_exact("METHOD route=405 unknown=405")
     dut.expect_exact("LATE reg=ESP_OK status=200 body=late")
     dut.expect_exact("LATEWS reg=ESP_ERR_INVALID_STATE")
-    dut.expect_exact("TABLE used=7 cap=160")
+    dut.expect_exact("TABLE used=11 cap=176")
 
     dut.expect_exact("TEST DONE")

@@ -45,6 +45,12 @@ session compares it before anything is activated. Malformed = 400
 
 A failed upload leaves the RUNNING firmware untouched; simply retry.
 
+A client that sends nothing for 30 s in the middle of the image counts as
+gone (2026-12-06): 400, the session aborted, and the server closes the
+connection; the next upload starts from a clean session. Until then the
+server waited for as long as the connection lived, and one request holds
+the whole web server (`api_http`'s README).
+
 ## GET /api/ota/status
 
 Progress/diagnostics (the UI polls this from a second connection for a

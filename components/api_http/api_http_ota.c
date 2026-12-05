@@ -299,17 +299,15 @@ static esp_err_t ota_upload_handler(httpd_req_t *req)
 
         while (remaining > 0 && err == ESP_OK)
         {
-            int r = httpd_req_recv(req, buf,
-                                   (remaining > OTA_RX_BUF) ? OTA_RX_BUF
-                                                            : remaining);
+            int r = api_recv_body(req, buf,
+                                  (remaining > OTA_RX_BUF) ? OTA_RX_BUF
+                                                           : remaining);
 
             if (r <= 0)
             {
-                if (r == HTTPD_SOCK_ERR_TIMEOUT)
-                {
-                    continue;
-                }
-
+                /* the client closed, the connection broke, or nothing came
+                   for 30 s (api_recv_body): the session is given up and
+                   the next upload starts from a clean one */
                 err = ESP_FAIL;
                 break;
             }

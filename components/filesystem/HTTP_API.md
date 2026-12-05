@@ -78,6 +78,11 @@ are created.
 API never reaches (below); 413 over the 2 MB limit; 503 backend
 unavailable.
 
+A client that sends nothing for 30 s in the middle of the body counts as
+interrupted (2026-12-06): 400, nothing is kept, and the server closes the
+connection. Until then the server waited for as long as the connection
+lived, and one request holds the whole web server.
+
 ## DELETE /api/fs/file?path={file-or-empty-dir}
 
 **Response 200** `{"ok":true}`; 404 when missing.

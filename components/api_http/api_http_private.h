@@ -101,6 +101,20 @@ esp_err_t api_send_error(struct httpd_req *req, const char *status,
  *  NULL when missing/too large/receive error. */
 char *api_read_body(struct httpd_req *req, size_t max_len);
 
+/** How many reads of an upload's body in a row may time out (5 s each, the
+ *  server's read timeout) before the client counts as gone: 30 s. */
+#define API_BODY_SILENT_READS 6
+
+/** One read of an upload's body, as httpd_req_recv() gives it, asked again
+ *  while the client is only slow: API_BODY_SILENT_READS reads in a row may
+ *  time out. Returns the last read's result: > 0 the bytes read, 0 the
+ *  client closed, < 0 an error (HTTPD_SOCK_ERR_TIMEOUT: nothing came for
+ *  that long). The upload handlers repeated a timed-out read without a
+ *  limit until 2026-12-06: a client that stopped in the middle of an upload
+ *  held the web server for as long as its connection lived (17 minutes on
+ *  the bench), and since HTTPS both servers wait behind one request. */
+int api_recv_body(struct httpd_req *req, char *buf, size_t len);
+
 /** Schedule restart_tracker_restart(reason, source, flags) after ~1 s so the
  *  HTTP response flushes first. Idempotent per boot (first wins). */
 void api_schedule_reboot(int planned_reason, int source, uint32_t flags);

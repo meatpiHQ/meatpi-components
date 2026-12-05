@@ -424,7 +424,7 @@ static esp_err_t fs_upload_handler(httpd_req_t *req)
 
             xSemaphoreTake(s_chunk_lock, portMAX_DELAY);
 
-            int r = httpd_req_recv(req, s_chunk, (int)want);
+            int r = api_recv_body(req, s_chunk, want);
 
             if (r > 0)
             {
@@ -432,8 +432,10 @@ static esp_err_t fs_upload_handler(httpd_req_t *req)
                                                    (size_t)r);
                 ctx.len += (size_t)r;
             }
-            else if (r != HTTPD_SOCK_ERR_TIMEOUT)
+            else
             {
+                /* the client closed, the connection broke, or nothing came
+                   for 30 s (api_recv_body): the file is not kept */
                 err = ESP_FAIL;
             }
 

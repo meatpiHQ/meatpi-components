@@ -31,6 +31,23 @@ glue depends **down** on them (Architecture §10). Feature components
   multipart (`firmware`/`ota_file`) or raw-body upload → deferred reboot;
   plus the legacy alias `POST /upload/ota.bin` (the HA-integration
   migration bridge, same handler).
+- **A client that stops in the middle of an upload** (2026-12-06): the body
+  of `/api/ota/upload` and of `/api/fs/upload` is read in pieces, and a
+  read that times out (5 s, the server's read timeout) is asked again while
+  the client is only slow: six in a row, 30 s of silence, then the request
+  is given up (400, the update session aborted, the file not kept) and the
+  server closes the connection. One helper, `api_recv_body()`
+  (`API_BODY_SILENT_READS`); `multipart_upload` has the same limit for a
+  form. Until then a timed-out read was repeated without a limit, and one
+  request holds the web server (both servers since HTTPS): a phone that
+  left the Wi-Fi in the middle of a firmware upload held the unit's page
+  and API for as long as its connection lived, 17 minutes on the bench of
+  2026-12-05. Bench: `.\test.ps1 https`, legs T1 to T6.
+  The same rule over https and in clear: the HTTPS server reports a
+  timed-out read the way the server in clear does
+  (`http_server_manager`'s README, "A read that timed out"; without that
+  an upload over https was ended by a pause of 5 s). T5 holds it: a file
+  whose sender pauses for 12 s arrives whole on both.
 - **`/api/restart/history` + `POST /api/restart`**
   (`restart_tracker/HTTP_API.md`): forensics ring newest-first with
   `*_to_str` names; reboot responds `{"ok":true}` first, then

@@ -116,6 +116,20 @@ char *api_read_body(httpd_req_t *req, size_t max_len)
     return buf;
 }
 
+int api_recv_body(httpd_req_t *req, char *buf, size_t len)
+{
+    int r;
+    int silent = 0;
+
+    do
+    {
+        r = httpd_req_recv(req, buf, len);
+    }
+    while (r == HTTPD_SOCK_ERR_TIMEOUT && ++silent < API_BODY_SILENT_READS);
+
+    return r;
+}
+
 /* ---- delayed reboot (response must flush first) ------------------------------- */
 
 typedef struct

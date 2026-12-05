@@ -29,6 +29,8 @@
  *        `?limit=N` gives the N newest (default and most: all 256),
  *        `?class=access` or `?class=change` one class alone.
  */
+#include "security_log.h"
+
 #include <inttypes.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -43,7 +45,6 @@
 #include "http_server_manager.h"
 #include "rtc_manager.h"
 
-#include "security_log.h"
 #include "security_log_core.h"
 #include "security_log_private.h"
 

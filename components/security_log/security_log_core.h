@@ -45,8 +45,7 @@
  *  92  reserved 2 bytes, written 0
  *  94  crc      u16 LE   CRC-16/CCITT-FALSE of bytes 0 to 93
  */
-#ifndef SECURITY_LOG_CORE_H
-#define SECURITY_LOG_CORE_H
+#pragma once
 
 #include <stdbool.h>
 #include <stddef.h>
@@ -145,5 +144,3 @@ size_t sl_merge(const sl_ring_t *a, const sl_ring_t *b,
 void sl_make(security_log_entry_t *e, uint8_t event, uint8_t via,
              const char *who, const char *detail, uint32_t time,
              uint32_t uptime_s, uint16_t boot);
-
-#endif /* SECURITY_LOG_CORE_H */

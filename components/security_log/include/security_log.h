@@ -52,8 +52,7 @@
  * last seconds of the access class and nothing of the change class but an
  * event whose write was under way.
  */
-#ifndef SECURITY_LOG_H
-#define SECURITY_LOG_H
+#pragma once
 
 #include <stdbool.h>
 #include <stddef.h>
@@ -190,5 +189,3 @@ esp_err_t security_log_register_cli(void);
 #ifdef __cplusplus
 }
 #endif
-
-#endif /* SECURITY_LOG_H */

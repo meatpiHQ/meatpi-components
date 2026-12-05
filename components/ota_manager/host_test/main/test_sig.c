@@ -318,7 +318,8 @@ static void test_sig_without_primitives_nothing_passes(void)
 
 static void test_sig_names_and_texts(void)
 {
-    static const ota_sig_verdict_t ALL[] = {
+    static const ota_sig_verdict_t ALL[] =
+    {
         OTA_SIG_UNCHECKED, OTA_SIG_TRUSTED, OTA_SIG_NONE, OTA_SIG_DAMAGED,
         OTA_SIG_UNKNOWN_KEY,
     };

@@ -24,8 +24,7 @@
  * @file security_log_private.h
  * @brief What the component's files share and nobody else sees.
  */
-#ifndef SECURITY_LOG_PRIVATE_H
-#define SECURITY_LOG_PRIVATE_H
+#pragma once
 
 #include <stdint.h>
 
@@ -36,5 +35,3 @@ esp_err_t sl_settings_register(void);
 
 /** "YYYY-MM-DDTHH:MM:SSZ" of @p epoch, "" for 0 (the clock was not set). */
 void sl_iso(uint32_t epoch, char out[24]);
-
-#endif /* SECURITY_LOG_PRIVATE_H */

@@ -40,7 +40,8 @@ void test_classes(void)
 
 void test_names(void)
 {
-    static const uint8_t known[] = {
+    static const uint8_t known[] =
+    {
         SECURITY_LOG_LOGIN, SECURITY_LOG_LOGIN_FAILED, SECURITY_LOG_LOGOUT,
         SECURITY_LOG_TOKEN_REFUSED, SECURITY_LOG_CROSS_SITE, SECURITY_LOG_BLE_PAIRED,
         SECURITY_LOG_BLE_PAIR_FAILED, SECURITY_LOG_PASSWORD, SECURITY_LOG_TOKEN_CREATED,

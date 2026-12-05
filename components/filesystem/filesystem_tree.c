@@ -34,6 +34,8 @@
  * changed under the read leaves it for the next pass: a directory that is
  * not empty is read again as long as the pass before removed something.
  */
+#include "filesystem.h"
+
 #include <dirent.h>
 #include <errno.h>
 #include <stdlib.h>

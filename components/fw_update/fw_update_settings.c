@@ -28,7 +28,7 @@
  *        and the console command behind `cli`).
  *
  *        2026-12-04: `developer_mode`, off by default (a new key with a
- *        default: no version bump, standard 4.5). On, an uploaded image is
+ *        default: no version bump, standard 5). On, an uploaded image is
  *        taken without MeatPi's signature (ota_manager asks through
  *        fw_update_developer_mode()); an update from the manifest never is.
  *        Reboot-to-apply like every setting, and off again after a factory

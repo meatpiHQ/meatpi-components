@@ -35,6 +35,8 @@
  * SM_JSON_MAX_DEPTH (the deepest real one has 4 levels), and the manager
  * compares with sm_json_equal(), which visits every member once.
  */
+#include "settings_manager.h"
+
 #include <float.h>
 #include <math.h>
 #include <string.h>

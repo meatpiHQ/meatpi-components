@@ -44,6 +44,8 @@
  *        and holds the copy. The reset erased NVS before that boot, so a
  *        note found there is never an older reset's.
  */
+#include "config_backup.h"
+
 #include <stdbool.h>
 #include <stdint.h>
 
@@ -53,7 +55,6 @@
 #include "flash_jobs.h"
 #include "restart_tracker.h"
 
-#include "config_backup.h"
 #include "config_backup_private.h"
 
 static const char *TAG = "config_backup";

@@ -147,7 +147,7 @@ static esp_err_t login_post_handler(httpd_req_t *req)
              hex);
     memset(hex, 0, sizeof(hex));
     hsm_gate_peer_text(req, text, sizeof(text));
-    ESP_LOGI(TAG, "login from %s", text);
+    ESP_LOGD(TAG, "login from %s", text); /* the security log has the record */
     hsm_security_note(HTTP_SECURITY_LOGIN, text, "");
     httpd_resp_set_hdr(req, "Set-Cookie", cookie);
 
@@ -162,7 +162,7 @@ static esp_err_t logout_post_handler(httpd_req_t *req)
 {
     if (hsm_gate_session_end(req))
     {
-        ESP_LOGI(TAG, "logout");
+        ESP_LOGD(TAG, "logout");
         hsm_security_note_req(HTTP_SECURITY_LOGOUT, req, "");
     }
 

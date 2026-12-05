@@ -47,7 +47,7 @@ template with an optional last character, a route for every method.
 | empty table, bad arguments | nothing registered: GET to the assets, POST 405; the index is optional |
 | a route that could never be reached | the same path and method again, a path behind a wildcard of its method; another method, a wildcard after a specific route and a new path are free |
 
-## The admin password (21 tests, 2026-12-04)
+## The admin password (23 tests, 2026-12-04)
 
 The pure half of the password's gate: what a request presents, where it
 comes from, the logins and the delay (the clock is handed in), the two
@@ -61,6 +61,8 @@ between its versions.
 | cookies by name | the cookie of a name among others; a name that is only the tail of another's is not it; a second cookie of the name is found too |
 | flat compare | equal and unequal, a difference at the first and at the last byte |
 | the rule for a new password | 8 to 64 bytes, no control character, each refusal with its reason |
+| what the device asks for | the owner's choice: nothing until the switch is on and a password is stored; a build with the first-use rules: the switch has no say, a stored password is asked for, and without one the device waits for the first |
+| the setup window | only the routes under `/api/setup/` pass, the prefix with its slash; `/api/setup`, `/api/setups/state`, another route, the console's socket do not; no prefix or no route: nothing passes |
 | an address as text | IPv4 as `a.b.c.d`, IPv6 in full |
 | the Origin names this host | with and without a port, the scheme's own port, upper case, IPv6 in brackets; another host, another port, `null` |
 | behind a reverse proxy | the first `X-Forwarded-Host` stands for the Host |
@@ -93,10 +95,12 @@ README's "The link credential").
 ## Expected result
 
 ```
-54 Tests 0 Failures 0 Ignored
+56 Tests 0 Failures 0 Ignored
 OK
 ```
 
-Last verified green: 2026-12-04 on rpi001 (54 tests). Serving, ETag/304,
+Last verified green: 2026-12-05 on rpi001 (56 tests; the two rows "what the
+device asks for" and "the setup window" were missing from the table until
+that day). Serving, ETag/304,
 fetch-on-miss and traversal-over-HTTP are covered on-target by
 `../test_apps`.

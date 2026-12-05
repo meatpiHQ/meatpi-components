@@ -28,16 +28,18 @@
  *        Self-registered on the settings apply behind the `cli` setting
  *        (standard 6b).
  */
+#include "security_log.h"
+
 #include <inttypes.h>
 #include <stdio.h>
 #include <string.h>
 
 #include "argtable3/argtable3.h"
+#include "esp_attr.h"
 #include "esp_heap_caps.h"
 
 #include "cmdline_manager.h"
 
-#include "security_log.h"
 #include "security_log_core.h"
 #include "security_log_private.h"
 
@@ -49,7 +51,7 @@ static struct
     struct arg_str *cls;
     struct arg_lit *flush;
     struct arg_end *end;
-} s_args;
+} s_args EXT_RAM_BSS_ATTR;
 
 static void print_entry(const security_log_entry_t *e)
 {

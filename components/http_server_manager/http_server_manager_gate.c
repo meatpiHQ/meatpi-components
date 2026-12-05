@@ -58,13 +58,13 @@ static const char *TAG = "http_server_manager";
 
 static hsm_session_t  s_sessions[HSM_SESSION_MAX] EXT_RAM_BSS_ATTR;
 static hsm_throttle_t s_throttle[HSM_THROTTLE_MAX] EXT_RAM_BSS_ATTR;
-static SemaphoreHandle_t s_lock;
+static SemaphoreHandle_t s_lock EXT_RAM_BSS_ATTR;
 static StaticSemaphore_t s_lock_buf;       /* internal: FreeRTOS object */
-static uint32_t s_site_refused;            /* since boot, for the log's pace */
-static uint32_t s_token_refused;           /* the same for tokens that are none */
-static uint32_t s_link_refused;            /* ... and for link credentials */
+static uint32_t s_site_refused EXT_RAM_BSS_ATTR;  /* since boot, for the log's pace */
+static uint32_t s_token_refused EXT_RAM_BSS_ATTR; /* ... for tokens that are none */
+static uint32_t s_link_refused EXT_RAM_BSS_ATTR;  /* ... and for link credentials */
 /* the link credential of this boot (private.h); "" until the boot apply */
-static char s_link_secret[HSM_LINK_LEN + 1];
+static char s_link_secret[HSM_LINK_LEN + 1] EXT_RAM_BSS_ATTR;
 
 void hsm_login_boot(void)
 {

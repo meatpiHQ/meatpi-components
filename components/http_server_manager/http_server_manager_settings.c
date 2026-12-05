@@ -44,6 +44,7 @@
  */
 #include <string.h>
 
+#include "esp_attr.h"
 #include "esp_log.h"
 
 #include "settings_manager.h"
@@ -59,8 +60,10 @@ static const settings_field_t FIELDS[] =
 };
 
 static bool s_enabled;
-static bool s_mandatory; /* the product's rule, set once before the start */
-static char s_only[24];  /* the setup window: the one prefix that answers   */
+/* the product's rule, set once before the start */
+static bool s_mandatory EXT_RAM_BSS_ATTR;
+/* the setup window: the one prefix that answers */
+static char s_only[24] EXT_RAM_BSS_ATTR;
 static bool s_applied;   /* the boot apply ran: a later migration is a
                             backup being restored, not the boot pass */
 

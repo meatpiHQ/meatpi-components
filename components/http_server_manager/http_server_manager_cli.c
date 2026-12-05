@@ -37,6 +37,8 @@
  */
 #include <string.h>
 
+#include "esp_attr.h"
+
 #include "cmdline_manager.h"
 
 #include "http_server_manager.h"
@@ -69,8 +71,8 @@ static int cmd_http_tokens(void)
 /* `http auth`: the admin password's state, never a secret */
 static int cmd_http_auth(void)
 {
-    static hsm_session_t sessions[HSM_SESSION_MAX];
-    static hsm_throttle_t throttle[HSM_THROTTLE_MAX];
+    static hsm_session_t sessions[HSM_SESSION_MAX] EXT_RAM_BSS_ATTR;
+    static hsm_throttle_t throttle[HSM_THROTTLE_MAX] EXT_RAM_BSS_ATTR;
     char text[HSM_ADDR_TEXT];
     uint32_t iterations = 0;
     uint32_t last_ms = 0;

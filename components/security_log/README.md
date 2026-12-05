@@ -212,19 +212,30 @@ that it is on are part of what was assessed.
 
 ## Memory footprint
 
-From the link map of 2026-12-04 (the plain build):
+From the link map of 2026-12-05 (the plain build):
 
 | Where | What | Size |
 |---|---|---|
-| Flash, code | the component | 6.1 KB |
-| Internal RAM | the task's control block, the queue's and the semaphores' control blocks, the counters | 0.7 KB |
-| PSRAM `.bss` | the two rings 23,560 B, a file's image 12,288 B, the task's stack 6,144 B, the queue's 24 events 2,208 B | 44.2 KB |
+| Flash, code | the component | 6.4 KB |
+| Internal RAM | the task's control block 360 B, the control blocks of the queue and of the two semaphores 92 B each, a spinlock 8 B: FreeRTOS objects and a spinlock cannot live in external RAM | 644 B |
+| PSRAM `.bss` | the two rings 23,560 B, a file's image 12,288 B, the task's stack 6,144 B, the queue's 24 events 2,208 B, the counters, the handles and the command's argument table about 60 B (in internal RAM until 2026-12-05) | 44.3 KB |
 | PSRAM heap | `GET /api/security/log`, for the request: both rings and a line of JSON | 24.1 KB |
 | `/data` | the two files | 24.6 KB at most |
 
 One task, `security_log`, priority 3, on a static PSRAM stack: it sleeps on
 its queue and writes through `filesystem_write()`, which does the flash work
 on an internal stack.
+
+**Flash writes at a start** (the component standard, section 11). A start
+by itself writes nothing: the two files are read, and a start in which
+nothing is filed leaves no record. Three facts about a start are records,
+and the start that has one writes `change.bin` (12 KB) once, and once more
+if a new record gets its time a moment later: the start behind a factory
+reset, the start after a firmware went back, and every start while
+developer mode is on. The first two happen once per event. Developer mode
+is off unless the owner turned it on, and that write per start is what the
+record of it costs (its count is raised in place, it takes no new record).
+A file that held a damaged record is written once more without it.
 
 ## Tests
 

@@ -43,6 +43,8 @@
  *        the clock is known, in the same start: the task looks every 2 s
  *        while such a record waits, and at no other time.
  */
+#include "security_log.h"
+
 #include <string.h>
 #include <time.h>
 
@@ -60,7 +62,6 @@
 #include "restart_tracker.h"
 #include "rtc_manager.h"
 
-#include "security_log.h"
 #include "security_log_core.h"
 #include "security_log_private.h"
 
@@ -92,27 +93,29 @@ static uint8_t     s_q_store[SL_QUEUE_LEN * sizeof(security_log_entry_t)]
     EXT_RAM_BSS_ATTR;
 static StackType_t s_stack[SL_TASK_STACK] EXT_RAM_BSS_ATTR;
 
-static StaticTask_t      s_tcb;         /* internal: FreeRTOS objects */
-static StaticQueue_t     s_q_buf;
-static StaticSemaphore_t s_lock_buf;
-static StaticSemaphore_t s_flushed_buf;
-static QueueHandle_t     s_q;
-static SemaphoreHandle_t s_lock;    /* the rings, s_next_seq, the counters   */
-static SemaphoreHandle_t s_flushed; /* given once per flush mark             */
-static TaskHandle_t      s_task;
-static portMUX_TYPE      s_mux = portMUX_INITIALIZER_UNLOCKED;
+static StaticTask_t      s_tcb;         /* internal: FreeRTOS object */
+static StaticQueue_t     s_q_buf;       /* internal: FreeRTOS object */
+static StaticSemaphore_t s_lock_buf;    /* internal: FreeRTOS object */
+static StaticSemaphore_t s_flushed_buf; /* internal: FreeRTOS object */
+static portMUX_TYPE      s_mux = portMUX_INITIALIZER_UNLOCKED; /* internal: spinlock */
 
-static uint16_t s_boot;
-static uint32_t s_next_seq = 1;
-static uint32_t s_dropped;     /* under s_mux: any task counts here          */
-static uint32_t s_write_fails; /* under s_lock                               */
-static uint32_t s_bad_records; /* under s_lock                               */
-static bool     s_loaded;
+static QueueHandle_t     s_q EXT_RAM_BSS_ATTR;
+static SemaphoreHandle_t s_lock EXT_RAM_BSS_ATTR;    /* the rings, the counters */
+static SemaphoreHandle_t s_flushed EXT_RAM_BSS_ATTR; /* given once per flush mark */
+static TaskHandle_t      s_task EXT_RAM_BSS_ATTR;
+
+static uint16_t s_boot EXT_RAM_BSS_ATTR;
+static uint32_t s_next_seq EXT_RAM_BSS_ATTR;    /* 1 from security_log_init() on */
+static uint32_t s_dropped EXT_RAM_BSS_ATTR;     /* under s_mux: any task counts here */
+static uint32_t s_write_fails EXT_RAM_BSS_ATTR; /* under s_lock */
+static uint32_t s_bad_records EXT_RAM_BSS_ATTR; /* under s_lock */
+static bool     s_loaded EXT_RAM_BSS_ATTR;
 
 /* the writer task's own: which file is behind its ring, and until when */
-static bool       s_dirty[SECURITY_LOG_CLASSES];
-static TickType_t s_due[SECURITY_LOG_CLASSES];
-static bool       s_untimed; /* a record of this start waits for the clock */
+static bool       s_dirty[SECURITY_LOG_CLASSES] EXT_RAM_BSS_ATTR;
+static TickType_t s_due[SECURITY_LOG_CLASSES] EXT_RAM_BSS_ATTR;
+/* a record of this start waits for the clock */
+static bool       s_untimed EXT_RAM_BSS_ATTR;
 
 /* ---- the files ---------------------------------------------------------------------- */
 
@@ -505,6 +508,7 @@ esp_err_t security_log_init(void)
 
     log_manager_register(&LOG_DESC);
 
+    s_next_seq = 1U;
     s_lock = xSemaphoreCreateMutexStatic(&s_lock_buf);
     s_flushed = xSemaphoreCreateBinaryStatic(&s_flushed_buf);
     s_q = xQueueCreateStatic(SL_QUEUE_LEN, sizeof(security_log_entry_t),

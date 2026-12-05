@@ -57,12 +57,12 @@ static const char *TAG = "http_server_manager";
 #define CRED_NVS_NS  "hsm_auth"
 #define CRED_NVS_KEY "admin"
 
-static hsm_cred_t s_cred;            /* version 0 = no record              */
-static hsm_cred_t s_write;           /* what save_job stores               */
-static uint8_t    s_fast_key[HSM_SHA256_LEN];
-static uint8_t    s_fast[HSM_SHA256_LEN];
-static bool       s_fast_set;
-static uint32_t   s_last_ms;
+static hsm_cred_t s_cred EXT_RAM_BSS_ATTR;  /* version 0 = no record */
+static hsm_cred_t s_write EXT_RAM_BSS_ATTR; /* what save_job stores  */
+static uint8_t    s_fast_key[HSM_SHA256_LEN] EXT_RAM_BSS_ATTR;
+static uint8_t    s_fast[HSM_SHA256_LEN] EXT_RAM_BSS_ATTR;
+static bool       s_fast_set EXT_RAM_BSS_ATTR;
+static uint32_t   s_last_ms EXT_RAM_BSS_ATTR;
 
 static bool cred_sane(const hsm_cred_t *c)
 {

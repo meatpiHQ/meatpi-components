@@ -57,11 +57,11 @@ static const char *TAG = "ble_manager";
    free tries: a parked car's unit wakes and sleeps all night. */
 static RTC_NOINIT_ATTR blm_pg_record_t s_record;
 
-static portMUX_TYPE s_mux = portMUX_INITIALIZER_UNLOCKED;
-static blm_pg_t s_pg;
-static bool s_ready;       /* blm_pair_boot ran                          */
-static bool s_in_play;     /* the passkey is in play for a pairing       */
-static uint32_t s_refused; /* pairings turned away, since boot (the log) */
+static portMUX_TYPE s_mux = portMUX_INITIALIZER_UNLOCKED; /* internal: spinlock */
+static blm_pg_t s_pg EXT_RAM_BSS_ATTR;
+static bool s_ready EXT_RAM_BSS_ATTR;       /* blm_pair_boot ran */
+static bool s_in_play EXT_RAM_BSS_ATTR;     /* the passkey is in play for a pairing */
+static uint32_t s_refused EXT_RAM_BSS_ATTR; /* turned away since boot (the log) */
 
 static uint32_t now_s(void)
 {

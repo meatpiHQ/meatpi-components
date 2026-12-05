@@ -35,6 +35,7 @@
 #include <string.h>
 #include <time.h>
 
+#include "esp_attr.h"
 #include "esp_bootloader_desc.h"
 #include "esp_log.h"
 #include "esp_ota_ops.h"
@@ -232,7 +233,7 @@ void fwu_slots_read_fn(void *arg)
 /* ---- the boot check ---------------------------------------------------------------- */
 
 /* a rollback that this start is the first to see */
-static fw_update_rollback_t s_rollback;
+static fw_update_rollback_t s_rollback EXT_RAM_BSS_ATTR;
 
 fw_update_rollback_t fw_update_boot_rollback(void)
 {

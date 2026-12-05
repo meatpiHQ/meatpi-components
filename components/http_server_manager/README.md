@@ -275,7 +275,7 @@ numbers **estimated**: replace with **measured** before release.
 | App tokens `s_store`, `s_undo`  | PSRAM `.bss`    | 600 B + 576 B | `EXT_RAM_BSS_ATTR`: the record as it is in NVS, and its copy for a save that fails (2026-11-29) |
 | App tokens: uses, the lock      | internal `.bss` | about 120 B | the counters and the mutex (`// internal: FreeRTOS object`) |
 | Logins `s_sessions[8]`, wrong passwords `s_throttle[8]` | PSRAM `.bss` | 352 B + 224 B | `EXT_RAM_BSS_ATTR` (2026-12-04): 44 B a login, 28 B an address |
-| The password's record, its copy for the write, the digest of the right password | internal `.bss` | about 190 B | `s_cred`, `s_write` (56 B each), the boot's key and the digest (32 B each) |
+| The password's record, its copy for the write, the digest of the right password | PSRAM `.bss` | about 190 B | `EXT_RAM_BSS_ATTR` (in internal RAM until 2026-12-05): `s_cred`, `s_write` (56 B each), the boot's key and the digest (32 B each) |
 | The logins' lock                | internal `.bss` | about 90 B  | the mutex (`// internal: FreeRTOS object`) |
 | A request's `Cookie` header     | heap            | its own length, transient | read whole for the session's cookie: a browser sends every cookie it holds for the address |
 | Chunk buffer (per active file)  | internal heap   | 4 KB transient | `// internal: DMA / cache-off during FS read` |

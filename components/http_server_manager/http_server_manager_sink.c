@@ -28,12 +28,15 @@
  *        cannot depend on it). Without a listener the events are the log
  *        lines they always were and nothing else.
  */
+#include "http_server_manager.h"
+
 #include <stddef.h>
 
-#include "http_server_manager.h"
+#include "esp_attr.h"
+
 #include "http_server_manager_private.h"
 
-static http_security_sink_fn_t s_sink;
+static http_security_sink_fn_t s_sink EXT_RAM_BSS_ATTR;
 
 void http_server_manager_set_security_sink(http_security_sink_fn_t fn)
 {

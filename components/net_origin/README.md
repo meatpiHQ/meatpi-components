@@ -103,12 +103,13 @@ interface numbers). All private. Used by `socket_manager` and `log_sinks`.
 
 None. The switch that lets a server answer elsewhere belongs to that server.
 
-## Memory footprint (measured 2026-12-04, the sections of `libnet_origin.a`)
+## Memory footprint (measured 2026-12-05, the sections of `libnet_origin.a`)
 
 | Where | What | Size |
 |---|---|---|
 | Flash | code and constants | 1,325 B |
-| Internal RAM | the two kept interface numbers, their age, a flag, a spinlock | 25 B |
+| Internal RAM | a spinlock (it cannot live in external RAM) | 8 B |
+| PSRAM `.bss` | the two kept interface numbers, their age, a flag (in internal RAM until 2026-12-05) | 17 B |
 | Heap | none | 0 |
 
 No task. `CONFIG_LWIP_NETBUF_RECVINFO` itself makes lwIP keep the destination

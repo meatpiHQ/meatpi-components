@@ -38,6 +38,7 @@
  */
 #include <string.h>
 
+#include "esp_attr.h"
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "lwip/sockets.h"
@@ -51,8 +52,8 @@ static const char *TAG = "socket_manager";
 
 #define SM_REFUSAL_LINE_GAP_S 10
 
-static int64_t s_said_us[SOCKET_MANAGER_MAX_SERVERS];
-static bool    s_said[SOCKET_MANAGER_MAX_SERVERS];
+static int64_t s_said_us[SOCKET_MANAGER_MAX_SERVERS] EXT_RAM_BSS_ATTR;
+static bool    s_said[SOCKET_MANAGER_MAX_SERVERS] EXT_RAM_BSS_ATTR;
 
 static void set_nonblock(int fd)
 {

@@ -26,16 +26,18 @@
  *        are now (esp_netif), a socket's addresses, a datagram's arrival
  *        interface. The rule itself is net_origin_core.c.
  */
+#include "net_origin.h"
+
 #include <string.h>
 
 #include "sdkconfig.h"
 
+#include "esp_attr.h"
 #include "esp_netif.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "lwip/sockets.h"
 
-#include "net_origin.h"
 #include "net_origin_private.h"
 
 /* The interface keys of the two local links: the SoftAP (esp_netif's own
@@ -100,11 +102,11 @@ net_origin_t net_origin_of_socket(int fd)
 
 #if CONFIG_LWIP_NETBUF_RECVINFO
 
-static portMUX_TYPE s_mux = portMUX_INITIALIZER_UNLOCKED;
-static int64_t s_index_at;
-static int     s_index_ap;
-static int     s_index_usb;
-static bool    s_index_set;
+static portMUX_TYPE s_mux = portMUX_INITIALIZER_UNLOCKED; /* internal: spinlock */
+static int64_t s_index_at EXT_RAM_BSS_ATTR;
+static int     s_index_ap EXT_RAM_BSS_ATTR;
+static int     s_index_usb EXT_RAM_BSS_ATTR;
+static bool    s_index_set EXT_RAM_BSS_ATTR;
 
 /* the stack's number of the interface behind @p ifkey; -1: none, or down */
 static int index_of(const char *ifkey)

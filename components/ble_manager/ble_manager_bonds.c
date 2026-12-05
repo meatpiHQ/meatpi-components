@@ -41,6 +41,7 @@
 
 #include <stdio.h>
 
+#include "esp_attr.h"
 #include "esp_log.h"
 #include "nvs.h"
 
@@ -52,9 +53,9 @@ static const char *TAG = "ble_manager";
 #define BONDS_NVS_NS  "blm_bonds"
 #define BONDS_NVS_KEY "key_tag"
 
-static bool s_forget;     /* the stored pairings are of another passkey  */
-static bool s_tag_due;    /* this boot's tag is not the stored one        */
-static uint32_t s_tag;    /* blm_bond_key_tag of this boot's passkey      */
+static bool s_forget EXT_RAM_BSS_ATTR;  /* the stored pairings are of another passkey */
+static bool s_tag_due EXT_RAM_BSS_ATTR; /* this boot's tag is not the stored one */
+static uint32_t s_tag EXT_RAM_BSS_ATTR; /* blm_bond_key_tag of this boot's passkey */
 
 typedef struct
 {

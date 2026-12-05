@@ -27,13 +27,16 @@
  *        page that an attacker may have reached. `cli` decides whether the
  *        `seclog` console command is registered (standard 6b).
  */
+#include "security_log.h"
+
 #include <stdbool.h>
+
+#include "esp_attr.h"
 
 #include "cJSON.h"
 
 #include "settings_manager.h"
 
-#include "security_log.h"
 #include "security_log_private.h"
 
 static const settings_field_t FIELDS[] =
@@ -45,7 +48,7 @@ static esp_err_t on_apply(const cJSON *settings)
 {
     if (!cJSON_IsFalse(cJSON_GetObjectItemCaseSensitive(settings, "cli")))
     {
-        static bool s_cli_registered;
+        static bool s_cli_registered EXT_RAM_BSS_ATTR;
 
         if (!s_cli_registered && security_log_register_cli() == ESP_OK)
         {

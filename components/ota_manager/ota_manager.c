@@ -77,12 +77,13 @@ static uint8_t s_expect[32];
 /* the signature (2026-12-04): the keys main named, the sector that waits
    while the digest runs behind (external RAM: 4 KB, touched by the session
    alone), and what the last judged session found */
-static ota_manager_signing_t s_signing;
+static ota_manager_signing_t s_signing EXT_RAM_BSS_ATTR;
 static uint8_t s_sig_buf[OTA_SIG_SECTOR_LEN] EXT_RAM_BSS_ATTR;
-static ota_sig_result_t s_sig_result;
-static uint32_t s_sig_ms; /* what the last check took */
-static ota_sig_verdict_t s_last_verdict; /* of the last session that ended */
-static char s_origin[40];                /* who sent this session's image  */
+static ota_sig_result_t s_sig_result EXT_RAM_BSS_ATTR;
+static uint32_t s_sig_ms EXT_RAM_BSS_ATTR; /* what the last check took */
+/* of the last session that ended */
+static ota_sig_verdict_t s_last_verdict EXT_RAM_BSS_ATTR;
+static char s_origin[40] EXT_RAM_BSS_ATTR; /* who sent this session's image */
 
 /** Fire the state-change callback (outside s_lock: the callback may do
  *  I/O, e.g. main's LED-indication glue). */

@@ -116,8 +116,8 @@ static tx_backlog_pool_t s_pool =
 
 static int s_listen_fd = -1;
 static volatile int s_clients;
-static volatile uint32_t s_refused_lan;
-static int64_t s_refusal_said_us;       /* 0: no line yet               */
+static volatile uint32_t s_refused_lan EXT_RAM_BSS_ATTR;
+static int64_t s_refusal_said_us EXT_RAM_BSS_ATTR; /* 0: no line yet */
 static TickType_t s_accept_at;          /* the listener's next look          */
 static TickType_t s_ask_at;             /* a stalled client's next attempt   */
 

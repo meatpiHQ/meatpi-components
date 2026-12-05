@@ -56,6 +56,8 @@ static const char *TAG = "http_server_manager";
    server's task, which walks the table for every request, never reads half
    a row. One writer at a time (the composition root, or one task). */
 static httpd_uri_t         s_uris[HSM_MAX_BUFFERED_URIS] EXT_RAM_BSS_ATTR;
+/* internal: an atomic (the compare-and-swap instruction does not work on
+   an address in external RAM, esp_hw_support/cpu.c) */
 static atomic_size_t       s_uri_count;
 static const http_asset_t *s_tables[HSM_MAX_ASSET_TABLES] EXT_RAM_BSS_ATTR;
 static size_t              s_table_count;

@@ -43,8 +43,12 @@
 /* 40: the 33rd registrant (iperf_manager, 2026-07-11) silently pushed
    the LAST registrants (ha_webhooks, data_logger) off the 32-slot
    table: register() ESP_ERR_NO_MEM → degraded every boot. The
-   registry is PSRAM .bss, so headroom is effectively free. */
-#define SM_MAX_COMPONENTS 48
+   registry is PSRAM .bss, so headroom is effectively free.
+   64 since 2026-12-05: the plain build registers 45, a build with the
+   first-use rules 46 (first_setup's {cli}), two short of the 48 it
+   was, which is the line where the boot latches registry_headroom.
+   About 1 KB more of external RAM. */
+#define SM_MAX_COMPONENTS 64
 #define SM_NAME_MAX       32
 /* SM_ERR_LEN + sm_entry_t live in settings_manager_private.h (shared with
    the boot pass and backup/restore files) */

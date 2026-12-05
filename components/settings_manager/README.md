@@ -223,7 +223,7 @@ HTTP server task since that day). All numbers **estimated**: replace with
 
 | Region                         | Where         | Size (est.) | Notes                                  |
 |--------------------------------|---------------|-------------|----------------------------------------|
-| Registry `s_registry[32]`      | PSRAM `.bss`  | ~1.2 KB     | `EXT_RAM_BSS_ATTR`; 32 × ~36 B entry   |
+| Registry `s_registry[64]`      | PSRAM `.bss`  | 3,584 B, **measured** (the link map of 2026-12-05) | `EXT_RAM_BSS_ATTR`; 64 entries of 56 B (`SM_MAX_COMPONENTS`; 48 until 2026-12-05, when a plain build registered 45 components and a build with the first-use rules 46, at the line the standard's section 12 draws: a headroom of 2. 16 entries more cost 896 B of external RAM) |
 | `s_last_error[128]` + mutex    | internal `.bss` | ~0.25 KB  | small, lock-held; off PSRAM            |
 | FS write scratch               | internal heap | = file size, transient | `// internal: cache-off during FS write` |
 | Per-op cJSON (get/set/start)   | heap          | a few KB transient | freed after each call           |

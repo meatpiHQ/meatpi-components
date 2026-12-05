@@ -28,6 +28,7 @@
  *        http_server_manager_gate.c.
  */
 #include "http_server_manager_private.h"
+#include "http_server_manager_tls.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -87,7 +88,9 @@ static bool json_string(const cJSON *doc, const char *key, char *out,
     return true;
 }
 
-#define COOKIE_ATTRS "; Path=/; HttpOnly; SameSite=Strict"
+#define COOKIE_ATTRS  "; Path=/; HttpOnly; SameSite=Strict"
+/* a login over HTTPS: the browser never sends this cookie in clear */
+#define COOKIE_SECURE "; Secure"
 
 /* POST /api/auth/login {"password":"..."}: a session for the page. Only
  * the password itself logs in: an app token is an app's, not a browser's. */
@@ -95,8 +98,8 @@ static esp_err_t login_post_handler(httpd_req_t *req)
 {
     char body[256];
     char password[HSM_PW_MAX + 1];
-    char cookie[sizeof(HSM_SESSION_COOKIE) + HSM_SESSION_HEX +
-                sizeof(COOKIE_ATTRS) + 4];
+    char cookie[sizeof(HSM_SESSION_COOKIE_TLS) + HSM_SESSION_HEX +
+                sizeof(COOKIE_ATTRS) + sizeof(COOKIE_SECURE) + 4];
     char hex[HSM_SESSION_HEX + 1];
     char text[HSM_ADDR_TEXT];
     uint32_t wait = 0;
@@ -143,8 +146,17 @@ static esp_err_t login_post_handler(httpd_req_t *req)
     }
 
     hsm_gate_session_new(req, hex);
-    snprintf(cookie, sizeof(cookie), HSM_SESSION_COOKIE "=%s" COOKIE_ATTRS,
-             hex);
+    if (http_server_manager_req_is_secure(req))
+    {
+        snprintf(cookie, sizeof(cookie), HSM_SESSION_COOKIE_TLS "=%s"
+                 COOKIE_ATTRS COOKIE_SECURE, hex);
+    }
+    else
+    {
+        snprintf(cookie, sizeof(cookie), HSM_SESSION_COOKIE "=%s" COOKIE_ATTRS,
+                 hex);
+    }
+
     memset(hex, 0, sizeof(hex));
     hsm_gate_peer_text(req, text, sizeof(text));
     ESP_LOGD(TAG, "login from %s", text); /* the security log has the record */
@@ -167,7 +179,10 @@ static esp_err_t logout_post_handler(httpd_req_t *req)
     }
 
     httpd_resp_set_hdr(req, "Set-Cookie",
-                       HSM_SESSION_COOKIE "=; Max-Age=0" COOKIE_ATTRS);
+                       http_server_manager_req_is_secure(req)
+                       ? HSM_SESSION_COOKIE_TLS "=; Max-Age=0" COOKIE_ATTRS
+                         COOKIE_SECURE
+                       : HSM_SESSION_COOKIE "=; Max-Age=0" COOKIE_ATTRS);
     return hsm_send_json(req, "200 OK", "{\"ok\":true}");
 }
 
@@ -178,12 +193,15 @@ static esp_err_t state_get_handler(httpd_req_t *req)
 {
     static const char *const HOW[] =
         { "none", "open", "password", "token", "session", "link" };
-    char body[240];
+    char body[520];
     int token_slot = -1;
     int session_slot = -1;
     uint32_t wait = 0;
+    hsm_tls_state_t tls;
     hsm_auth_kind_t kind = hsm_gate_judge(req, &token_slot, &session_slot,
                                           &wait);
+
+    hsm_tls_state(&tls);
 
     /* how long this address has to wait before a password of its is judged
        again: asked after the judge, so a wrong password this very request
@@ -192,13 +210,25 @@ static esp_err_t state_get_handler(httpd_req_t *req)
     wait = hsm_gate_peer_wait(req);
     snprintf(body, sizeof(body), "{\"required\":%s,\"password_set\":%s,"
              "\"authenticated\":%s,\"how\":\"%s\",\"min_length\":%d,"
-             "\"retry_after\":%lu,\"mandatory\":%s,\"setup\":%s}",
+             "\"retry_after\":%lu,\"mandatory\":%s,\"setup\":%s,"
+             "\"https\":{\"enabled\":%s,\"running\":%s,\"port\":%u,"
+             "\"secure\":%s,\"plain_http\":\"%s\","
+             "\"fingerprint\":\"%s\",\"not_after\":\"%s\"}}",
              (hsm_auth_enabled() || hsm_auth_first()) ? "true" : "false",
              hsm_cred_present() ? "true" : "false",
              kind != HSM_AUTH_NONE ? "true" : "false", HOW[kind],
              HSM_PW_MIN, (unsigned long)wait,
              hsm_auth_mandatory() ? "true" : "false",
-             hsm_only_prefix() != NULL ? "true" : "false");
+             hsm_only_prefix() != NULL ? "true" : "false",
+             /* the certificate's fingerprint is no secret (the handshake
+                shows the certificate to anybody): whoever wants to trust
+                this unit over https reads it here over a link it already
+                trusts, and compares */
+             tls.enabled ? "true" : "false", tls.running ? "true" : "false",
+             (unsigned)tls.port,
+             http_server_manager_req_is_secure(req) ? "true" : "false",
+             tls.redirect ? "redirect" : "serve", tls.fingerprint,
+             tls.fingerprint[0] != '\0' ? tls.not_after : "");
     return hsm_send_json(req, "200 OK", body);
 }
 
@@ -347,6 +377,9 @@ static void setup_job(void *arg)
 {
     setup_job_t *job = arg;
 
+    /* on the server's task, but not inside a request: the other server may
+       be serving one */
+    hsm_request_lock();
     job->err = hsm_cred_set(job->password);
 
     if (job->err == ESP_OK)
@@ -358,6 +391,8 @@ static void setup_job(void *arg)
                  "%d app token(s) revoked, %d login(s) ended", revoked, ended);
         hsm_security_note(HTTP_SECURITY_PASSWORD_SET, "", "setup");
     }
+
+    hsm_request_unlock();
 
     if (job->done != NULL)
     {

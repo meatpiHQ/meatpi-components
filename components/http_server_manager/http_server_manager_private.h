@@ -247,6 +247,10 @@ bool hsm_addr_is_loopback(const uint8_t addr[HSM_ADDR_LEN]);
 #define HSM_SESSION_HEX    (2 * HSM_SESSION_ID_LEN)
 #define HSM_SESSION_IDLE_S 3600u    /* unused this long: gone             */
 #define HSM_SESSION_COOKIE "wican_session"
+/* a login over HTTPS: a cookie of its own name, marked Secure. A browser
+   does not let a page in clear replace a Secure cookie, so one name for
+   both would lock the page in clear out after a login over HTTPS */
+#define HSM_SESSION_COOKIE_TLS "wican_session_tls"
 
 typedef struct
 {
@@ -625,6 +629,22 @@ void hsm_audit_note(size_t idx, const hsm_flash_ops_t *before);
 
 /** The table (HSM_AUDIT_ROWS rows; read without a lock: counters). */
 const hsm_audit_row_t *hsm_audit_rows(size_t *count_out);
+
+/* ---- one request at a time, the end of a session (http_server_manager_lock.c) -- */
+
+void hsm_request_lock_init(void);
+/** A request is served under this lock on both servers; so is everything
+ *  else that touches what a handler touches. Recursive. */
+void hsm_request_lock(void);
+void hsm_request_unlock(void);
+
+/** Both servers' close_fn: the close listeners, then the socket. */
+void hsm_session_close(httpd_handle_t hd, int sockfd);
+
+/** The WebSocket routes and the dispatcher onto @p server (the server in
+ *  clear and the HTTPS server hold the same); *@p held_out the WebSocket
+ *  routes installed (may be NULL). */
+esp_err_t hsm_install_routes(httpd_handle_t server, unsigned *held_out);
 
 /* ---- the `http` console command (http_server_manager_cli.c) --------------- */
 

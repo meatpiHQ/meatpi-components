@@ -3,8 +3,8 @@
 The component's pure logic (no running httpd, no VFS), IDF `linux` target:
 the asset match (`http_server_manager_match.c`), the admin password
 (`_auth.c`, `_session.c`, `_crypto.c`, `_migrate.c`), the flash audit
-(`_audit_core.c`), the app tokens (`_token_core.c`) and the route matching
-(`_route.c`). Run via `.\test.ps1 host http_server_manager` or manually per
+(`_audit_core.c`), the app tokens (`_token_core.c`), the route matching
+(`_route.c`) and HTTPS (`_tls_core.c`). Run via `.\test.ps1 host http_server_manager` or manually per
 `components/TESTBENCH.md` §4. cJSON (the settings document of
 `_migrate.c`) comes from the registry (`main/idf_component.yml`), mbedtls
 (the PSA calls of `_crypto.c`) from the IDF.
@@ -92,14 +92,28 @@ README's "The link credential").
 | the unit itself (`test_auth.c`) | `127.0.0.1` and any `127.x.y.z` as an IPv4-mapped address and `::1` are the unit itself; a client's address on the access point, `128.0.0.1`, an IPv6 address that only ends in `127.0.0.1`, an address that could not be read (all zero) and none at all are not |
 | the credential's form (`test_token.c`) | `wcl_` and 32 lowercase hex digits made from 16 bytes; an app token is not one and it is no app token; too short, too long, upper case, a password, nothing: not one |
 
+## HTTPS (6 tests, 2026-12-05, `test_tls.c`)
+
+The pure part of the HTTPS server (`http_server_manager_tls_core.c`; the
+README's "HTTPS").
+
+| Case | What it proves |
+|---|---|
+| when a request in clear is sent on | only when the owner wants it, the HTTPS server runs, the request came in clear and from the home network or the VPN; never with the setting `serve`, never without a server to go to, never an encrypted request, never the unit itself, its access point or the USB link |
+| the address from the Host header | `https://` with the request's host and its path and query; the port of the server in clear is dropped whatever it was; an HTTPS port other than 443 is named; an IPv6 host keeps its brackets; a target that is no path (`*`, an absolute address) goes to the page |
+| what is no host | an empty header, a host with a blank, a slash, a line end, a user part, a port that is no number, brackets that do not close or a zone name: no address (the caller answers 403); a target with a blank or a control character; no room for the whole address gives nothing, never a part of it; missing arguments |
+| the fingerprint as people compare it | 32 pairs of upper case hex digits with 31 colons (95 characters), from the 32 bytes of the SHA-256 |
+| an address among the names | `192.168.80.1` as its four bytes; a name, three or five parts, a part above 255, an empty part, a blank behind it are no address |
+| the names a certificate may hold | letters, digits, `-`, `.`, `_`, 63 characters at most, no dot or hyphen at either end; a comma, an equals sign, a blank, a star and a colon are refused (they would end a name in the certificate's subject, or are no name) |
+
 ## Expected result
 
 ```
-56 Tests 0 Failures 0 Ignored
+62 Tests 0 Failures 0 Ignored
 OK
 ```
 
-Last verified green: 2026-12-05 on rpi001 (56 tests; the two rows "what the
+Last verified green: 2026-12-05 on rpi001 (62 tests; the two rows "what the
 device asks for" and "the setup window" were missing from the table until
 that day). Serving, ETag/304,
 fetch-on-miss and traversal-over-HTTP are covered on-target by

@@ -118,7 +118,10 @@ maxItems went 4→6 in the same change (`WEBSOCKET_MANAGER_MAX_CHANNELS`,
 - `websocket_manager_tx.c`: the send side: one frame to every client of a
   channel without waiting, the backlogs (`tx_backlog`), the `ws_tx` task
   that pushes them, the 10 s rule.
-- `websocket_manager_internal.h`: what those two share (the channel table,
+- `websocket_manager_secure.c`: the send side for a client that came over
+  HTTPS (2026-12-05): its frames wait in a backlog of a pool of their own,
+  and the HTTPS server's task writes them ("Clients over https").
+- `websocket_manager_internal.h`: what those share (the channel table,
   its lock); not for the host tests.
 - `websocket_manager_policy.c`: PURE parse/validate and the frame header
   (host-testable).
@@ -131,6 +134,8 @@ maxItems went 4→6 in the same change (`WEBSOCKET_MANAGER_MAX_CHANNELS`,
   the three length forms). Run: `.\test.ps1 host websocket_manager`.
 - Bench (firmware repo, `.\test.ps1 slcan`, leg W): see "A client that
   stalls".
+- Bench (firmware repo, `.\test.ps1 https`, legs W1 to W4): a channel over
+  wss: see "Clients over https".
 - Live (2026-07-04, DUT COM2030 + rpi001 via `ws://10.42.0.62/ws/obd`,
   bridge `br_obd = obd <-raw-> ws_obd`, live MIC3624 + ECU sim): `ATI` →
   `ELM327 v2.3`, `VTVERS` → `MIC3624 V2.3.22`, `0100` → `41 00 FF FF FF FF`;
@@ -204,11 +209,78 @@ What the send path does now (`websocket_manager_tx.c`):
 `tx_drops` therefore changed its meaning: it counted clients reaped on a
 failed send and counts frames dropped for a client that was behind.
 
-Memory: the pool is 4 x 64 KB = 256 KB of PSRAM `.bss`, the task's stack
+Memory: the pool is 4 x 64 KB = 256 KB of PSRAM `.bss` (and a second pool
+of the same size for clients over https since 2026-12-05), the task's stack
 3 KB of PSRAM; 48 bytes of state per client slot. What clients write waits
 in another 128 KB of PSRAM `.bss` (one buffer, see above). Not a setting:
 external RAM is cheap, so it is sized with room instead, up to the floor
 of free external RAM the unit keeps.
+
+## Clients over https (2026-12-05)
+
+`http_server_manager` runs a second server on port 443 with the same
+WebSocket routes (its README, "HTTPS"). A client that came that way
+(`wss://`) is a client of the same channel, with the same slot, the same
+counters and the same rules. One thing differs, the way its frames leave
+(`websocket_manager_secure.c`):
+
+- A client in clear gets its frames pushed to its socket from the sender's
+  task. Here the bytes have to go through the client's TLS session, and a
+  TLS session is the HTTPS server's task's alone: a frame written to the
+  socket directly would leave unencrypted in the middle of the TLS stream.
+- So a frame for such a client only ever goes into its backlog, and the
+  HTTPS server's own task empties the backlogs. The flush task `ws_tx` asks
+  for that on its 5 ms tick (`httpd_queue_work`), one request on its way at
+  a time. The write there never waits
+  (`http_server_manager_session_write()`: one TLS record of 2 KB at most
+  when the socket has room for the whole of it).
+- The rules are the ones of a client in clear: what a client does not take
+  stays, a frame that no longer fits is dropped whole and counted in
+  `tx_drops`, a client that took nothing for 10 s is closed with the same W
+  line.
+- The backlogs come from a pool of their own, 4 x 64 KB of PSRAM `.bss`,
+  one for every session the HTTPS server can hold: a client in clear
+  borrows a buffer only while it is behind, a client over https has one
+  whenever a frame is on its way.
+- Which server a client belongs to is asked per client
+  (`http_server_manager_fd_is_secure()`), and the control frames and the
+  "in use" report go to that server (`http_server_manager_server_of()`).
+
+**The answer to a client's close frame.** A client that leaves politely
+sends a close frame and waits for one back. The answer is queued like any
+frame, and the client's slot and buffer were then given back at once: over
+https the answer never left (found by the `https` bench: a close frame came
+back in clear and not over wss). The frame handler now writes what waits
+for that client before the client is forgotten (`wsm_secure_flush()`; it
+runs on the HTTPS server's task, which is where a frame handler of such a
+client runs).
+
+Measured on the bench (2026-12-05, `.\test.ps1 https`): a console command
+over wss is answered with the same 145 bytes as in clear; 300 numbered log
+lines arrive in order, none missing; a client that stops reading is closed
+after 10 s with about 1,900 frames counted as dropped while the HTTPS
+server and the server in clear keep answering; a client torn away (its
+connection reset) while lines flow is forgotten.
+
+**What this way of sending costs, and where it is weaker than in clear.**
+
+- The pool is `.bss`: its 256 KB are taken with the setting `https` off
+  too. With it the unit's lowest free external RAM in the `live` stage
+  (behind the parse of a real DBC) is 536 KB, where it was 887 KB on
+  2026-12-03 and where that stage's stack audit asks for 1 MB (the audit
+  alone reads 1.87 MB). This is the floor the section above sized the
+  128 KB buffer by. One pool for both kinds of client would give the
+  256 KB back; four busy clients over https would then leave no buffer for
+  a client in clear that falls behind. Open, the owner's call.
+- While the HTTPS server's task serves a request, it empties no backlog. A
+  long request on either server (a firmware upload takes 48 s, and both
+  servers serve one request at a time) therefore pauses every client over
+  https for that long: frames wait in the client's 64 KB, what does not fit
+  is dropped and counted, and the flow goes on behind the request. The
+  10 s rule does not close such a client: its clock starts at a write the
+  socket refused, and no write is tried meanwhile. A client in clear is
+  written from the flush task and is not paused. NOT measured on the bench
+  (read from the code).
 
 ## HTTP observability (endpoint reference: `components/HTTP_API.md` §6e3)
 

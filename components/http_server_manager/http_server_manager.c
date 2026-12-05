@@ -31,7 +31,6 @@
  */
 #include <stdatomic.h>
 #include <string.h>
-#include <unistd.h>
 
 #include "esp_attr.h"
 #include "esp_heap_caps.h"
@@ -41,6 +40,7 @@
 #include "log_manager.h"
 
 #include "http_server_manager_private.h"
+#include "http_server_manager_tls.h"
 
 static const char *TAG = "http_server_manager";
 
@@ -134,7 +134,7 @@ static esp_err_t gate_reject(httpd_req_t *req)
 
 static const httpd_uri_t s_catchall; /* the asset server, defined below */
 
-static esp_err_t hsm_gate_trampoline(httpd_req_t *req)
+static esp_err_t serve_gated(httpd_req_t *req)
 {
     const httpd_uri_t *orig = req->user_ctx;
     int fd = httpd_req_to_sockfd(req);
@@ -144,14 +144,22 @@ static esp_err_t hsm_gate_trampoline(httpd_req_t *req)
        headers to look at, and an HTTP answer has no place in its stream.
        Until 2026-11-18 the password check ran here for every frame, found
        no Authorization header and wrote "HTTP/1.1 401 Unauthorized" into
-       the WebSocket stream of a client that had given the password. */
-    bool ws_frame = orig->is_websocket &&
-                    httpd_ws_get_fd_info(req->handle, fd) ==
-                        HTTPD_WS_CLIENT_WEBSOCKET;
+       the WebSocket stream of a client that had given the password; until
+       2026-12-05 it still did so for a session's last frame (the record
+       asked here is this component's own: http_server_manager_lock.c). */
+    bool ws_frame = orig->is_websocket && hsm_ws_session_is(fd);
 
     if (s_gate != NULL && !s_gate(fd))
     {
         return ws_frame ? ESP_FAIL : gate_reject(req); /* end it, no HTTP */
+    }
+
+    /* a request in clear from the home network or the VPN where the owner
+       wants https only (the setting `plain_http`): sent on to https before
+       anything of it is judged (2026-12-05) */
+    if (!ws_frame && hsm_tls_must_redirect(req))
+    {
+        return hsm_tls_redirect(req);
     }
 
     if (!ws_frame)
@@ -192,13 +200,33 @@ static esp_err_t hsm_gate_trampoline(httpd_req_t *req)
     return err;
 }
 
-static esp_err_t hsm_gate_ws_pre_handshake(httpd_req_t *req)
+/* every request of both servers comes through here, one at a time
+   (http_server_manager_lock.c) */
+static esp_err_t hsm_gate_trampoline(httpd_req_t *req)
+{
+    hsm_request_lock();
+
+    esp_err_t err = serve_gated(req);
+
+    hsm_request_unlock();
+    return err;
+}
+
+static esp_err_t ws_pre_gated(httpd_req_t *req)
 {
     const httpd_uri_t *orig = req->user_ctx;
 
     if (s_gate != NULL && !s_gate(httpd_req_to_sockfd(req)))
     {
         return ESP_FAIL; /* refuse before the 101 upgrade */
+    }
+
+    if (hsm_tls_must_redirect(req))
+    {
+        /* the upgrade has not happened yet: the answer every other route
+           gives in clear on this network, then the connection ends */
+        (void)hsm_tls_redirect(req);
+        return ESP_FAIL;
     }
 
     uint32_t retry_s = 0;
@@ -217,22 +245,38 @@ static esp_err_t hsm_gate_ws_pre_handshake(httpd_req_t *req)
         return ESP_FAIL;
     }
 
+    esp_err_t err = ESP_OK;
+
     if (orig->ws_pre_handshake_cb != NULL)
     {
         req->user_ctx = orig->user_ctx;
-
-        esp_err_t err = orig->ws_pre_handshake_cb(req);
-
+        err = orig->ws_pre_handshake_cb(req);
         req->user_ctx = (void *)orig; /* the data trampoline needs it back */
-        return err;
     }
 
-    return ESP_OK;
+    if (err == ESP_OK)
+    {
+        /* from here on what comes on this session are frames */
+        hsm_ws_session_note(httpd_req_to_sockfd(req));
+    }
+
+    return err;
 }
 
-/** Install @p orig on the live server wrapped in the gate trampoline. Only
- *  a WebSocket route is installed there (the dispatcher has the others). */
-static esp_err_t install_wrapped(const httpd_uri_t *orig)
+static esp_err_t hsm_gate_ws_pre_handshake(httpd_req_t *req)
+{
+    hsm_request_lock();
+
+    esp_err_t err = ws_pre_gated(req);
+
+    hsm_request_unlock();
+    return err;
+}
+
+/** Install @p orig on @p server wrapped in the gate trampoline. Only a
+ *  WebSocket route is installed there (the dispatcher has the others). */
+static esp_err_t install_wrapped(httpd_handle_t server,
+                                 const httpd_uri_t *orig)
 {
     httpd_uri_t wrapped = *orig;
 
@@ -244,7 +288,7 @@ static esp_err_t install_wrapped(const httpd_uri_t *orig)
         wrapped.ws_pre_handshake_cb = hsm_gate_ws_pre_handshake;
     }
 
-    return httpd_register_uri_handler(s_server, &wrapped);
+    return httpd_register_uri_handler(server, &wrapped);
 }
 
 /* ---- the dispatcher (2026-12-03) ------------------------------------------
@@ -320,6 +364,7 @@ esp_err_t http_server_manager_init(void)
     static const log_descriptor_t LOG_DESC = { "http_server_manager", ESP_LOG_INFO };
 
     log_manager_register(&LOG_DESC); /* per-TAG level control (§9.2) */
+    hsm_request_lock_init();
     hsm_settings_register();         /* admin password (2026-07-19)    */
 
     atomic_store(&s_uri_count, 0);
@@ -460,50 +505,59 @@ esp_err_t http_server_manager_set_asset_fetcher(http_asset_fetch_fn_t fn)
     return ESP_OK;
 }
 
-/* ---- the end of a session -----------------------------------------------------
- * Installed as the server's close_fn, which the server calls INSTEAD of
- * close(): the listeners first, then the socket. */
-static http_session_close_fn_t s_close_hooks[HTTP_SERVER_MANAGER_CLOSE_HOOKS];
-
-esp_err_t http_server_manager_register_close_hook(http_session_close_fn_t fn)
+/* ---- what a server holds itself ------------------------------------------------
+ * The same for the server in clear and for the HTTPS server
+ * (http_server_manager_tls.c): both serve the one table. */
+esp_err_t hsm_install_routes(httpd_handle_t server, unsigned *held_out)
 {
-    if (fn == NULL)
-    {
-        return ESP_ERR_INVALID_ARG;
-    }
+    /* The WebSocket routes first, in registration order (each behind the
+       gate trampoline): the handshake is the server's own work, so these
+       it must hold itself... */
+    size_t count = atomic_load(&s_uri_count);
+    unsigned held = 0;
 
-    for (int i = 0; i < HTTP_SERVER_MANAGER_CLOSE_HOOKS; i++)
+    for (size_t i = 0; i < count; i++)
     {
-        if (s_close_hooks[i] == fn)
+        if (!s_uris[i].is_websocket)
         {
-            return ESP_OK;
+            continue;
         }
 
-        if (s_close_hooks[i] == NULL)
+        esp_err_t err = install_wrapped(server, &s_uris[i]);
+
+        if (err != ESP_OK)
         {
-            s_close_hooks[i] = fn;
-            return ESP_OK;
+            ESP_LOGE(TAG, "register '%s' failed: %s",
+                     s_uris[i].uri, esp_err_to_name(err));
+            return err;
         }
+
+        held++;
     }
 
-    ESP_LOGE(TAG, "no room for one more session close hook (%d)",
-             HTTP_SERVER_MANAGER_CLOSE_HOOKS);
-    return ESP_ERR_NO_MEM;
-}
-
-static void session_close(httpd_handle_t hd, int sockfd)
-{
-    (void)hd;
-
-    for (int i = 0; i < HTTP_SERVER_MANAGER_CLOSE_HOOKS; i++)
+    /* ...then the one route for everything else, strictly last: its handler
+       matches the request against the table, the asset catch-all behind it. */
+    static const httpd_uri_t dispatch =
     {
-        if (s_close_hooks[i] != NULL)
-        {
-            s_close_hooks[i](sockfd);
-        }
+        .uri     = "/*",
+        .method  = HTTP_ANY,
+        .handler = hsm_dispatch,
+    };
+
+    esp_err_t err = httpd_register_uri_handler(server, &dispatch);
+
+    if (err != ESP_OK)
+    {
+        ESP_LOGE(TAG, "dispatcher install failed: %s", esp_err_to_name(err));
+        return err;
     }
 
-    close(sockfd);
+    if (held_out != NULL)
+    {
+        *held_out = held;
+    }
+
+    return ESP_OK;
 }
 
 esp_err_t http_server_manager_start(void)
@@ -521,7 +575,7 @@ esp_err_t http_server_manager_start(void)
        routes: a slot is one pointer */
     config.max_uri_handlers = HSM_MAX_BUFFERED_URIS + 1;
     config.lru_purge_enable = true;
-    config.close_fn         = session_close;
+    config.close_fn         = hsm_session_close;
 #if !CONFIG_FREERTOS_UNICORE
     /* The server's task on core 1, always. Left without a core it ended up
        pinned all the same: a task that uses the FPU is pinned by the IDF to
@@ -574,47 +628,12 @@ esp_err_t http_server_manager_start(void)
         return err;
     }
 
-    /* The WebSocket routes first, in registration order (each behind the
-       gate trampoline): the handshake is the server's own work, so these
-       it must hold itself... */
-    size_t count = atomic_load(&s_uri_count);
     unsigned held = 0;
 
-    for (size_t i = 0; i < count; i++)
-    {
-        if (!s_uris[i].is_websocket)
-        {
-            continue;
-        }
-
-        err = install_wrapped(&s_uris[i]);
-
-        if (err != ESP_OK)
-        {
-            ESP_LOGE(TAG, "register '%s' failed: %s",
-                     s_uris[i].uri, esp_err_to_name(err));
-            httpd_stop(s_server);
-            s_server = NULL;
-            return err;
-        }
-
-        held++;
-    }
-
-    /* ...then the one route for everything else, strictly last: its handler
-       matches the request against the table, the asset catch-all behind it. */
-    static const httpd_uri_t dispatch =
-    {
-        .uri     = "/*",
-        .method  = HTTP_ANY,
-        .handler = hsm_dispatch,
-    };
-
-    err = httpd_register_uri_handler(s_server, &dispatch);
+    err = hsm_install_routes(s_server, &held);
 
     if (err != ESP_OK)
     {
-        ESP_LOGE(TAG, "dispatcher install failed: %s", esp_err_to_name(err));
         httpd_stop(s_server);
         s_server = NULL;
         return err;
@@ -622,7 +641,17 @@ esp_err_t http_server_manager_start(void)
 
     ESP_LOGI(TAG, "listening on :%d (%u routes, %u of them WebSocket routes "
              "held by the server, %u asset tables)", HTTP_SERVER_MANAGER_PORT,
-             (unsigned)count, held, (unsigned)s_table_count);
+             (unsigned)atomic_load(&s_uri_count), held,
+             (unsigned)s_table_count);
+
+    /* HTTPS beside it (2026-12-05): the same routes behind the same gates
+       on port 443. The server in clear runs whether or not that one starts */
+    if (hsm_tls_start(&config) != ESP_OK)
+    {
+        ESP_LOGE(TAG, "https did not start: the page and the API are served "
+                 "in clear only");
+    }
+
     return ESP_OK;
 }
 
@@ -632,6 +661,8 @@ esp_err_t http_server_manager_stop(void)
     {
         return ESP_OK;
     }
+
+    hsm_tls_stop();
 
     esp_err_t err = httpd_stop(s_server);
     s_server = NULL;

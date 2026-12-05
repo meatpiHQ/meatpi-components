@@ -15,6 +15,7 @@ idf_component_register(
          "test_audit.c"
          "test_token.c"
          "test_route.c"
+         "test_tls.c"
          "${comp_dir}/http_server_manager_match.c"
          "${comp_dir}/http_server_manager_route.c"
          "${comp_dir}/http_server_manager_auth.c"
@@ -23,6 +24,7 @@ idf_component_register(
          "${comp_dir}/http_server_manager_migrate.c"
          "${comp_dir}/http_server_manager_token_core.c"
          "${comp_dir}/http_server_manager_audit_core.c"
+         "${comp_dir}/http_server_manager_tls_core.c"
     INCLUDE_DIRS "${comp_dir}/include" "${comp_dir}"
     # mbedtls: the PSA calls of http_server_manager_crypto.c, against the
     # published vectors. cJSON (the settings document of

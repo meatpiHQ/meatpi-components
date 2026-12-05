@@ -50,6 +50,20 @@ connected network on that network even when a VPN route names it. An
 accepted socket therefore never has such a peer. Read from the code, not
 provoked on the bench.
 
+**A listener for both families.** The web server (ESP-IDF's `esp_http_server`)
+listens on one IPv6 socket that also takes IPv4 clients. The stack then names
+such a client, and the unit's address it connected to, as an IPv6 address
+that carries the IPv4 one: `::ffff:192.168.0.11`. `net_origin_of_socket`
+takes the IPv4 address out of that form and judges it by the same rule. Until
+2026-12-05 it read every socket that was not plain IPv4 as elsewhere, so the
+first web server user of this component (the rule of `http_server_manager`
+that the unit's own access point is always answered in clear) sent a client
+of the access point on to https. Found by the `https` bench's access point
+leg. The form cannot be forged over IPv6: lwIP's `ip6_input` drops a packet
+that names such an address as its source or its destination, so a socket
+only ever shows it for a connection that came in over IPv4. Any other IPv6
+address (link-local, global) stays elsewhere.
+
 **Why a datagram is judged by the interface it arrived on.** A UDP sender
 writes any source address it likes and needs no answer, so the two addresses
 prove nothing. lwIP records the interface a packet arrived on, and with
@@ -70,7 +84,7 @@ UDP has to set it too.
 | `net_origin_is_local(origin)` | true for self, the access point and the USB link |
 | `net_origin_name(origin)` | `"elsewhere"`, `"self"`, `"ap"`, `"usb"` for a log line or a status field |
 | `net_origin_of_addrs(local_ip4, peer_ip4)` | the rule for a TCP connection, both addresses in network byte order |
-| `net_origin_of_socket(fd)` | the same for a connected or accepted TCP socket; elsewhere when the socket's addresses cannot be read or are not IPv4 |
+| `net_origin_of_socket(fd)` | the same for a connected or accepted TCP socket, of an IPv4 listener or of one for both families (see below); elsewhere when the socket's addresses cannot be read, and for a real IPv6 connection |
 | `net_origin_udp_enable(fd)` | ask the stack for the arrival interface of a UDP socket's datagrams, once after `socket()`; `ESP_ERR_NOT_SUPPORTED` in a build without the option |
 | `net_origin_recvfrom(fd, buf, len, &from, &origin)` | `recvfrom` that also says where the datagram came from; returns what `recvmsg` returns |
 
@@ -79,7 +93,9 @@ it wraps.
 
 ## Limits
 
-- IPv4 only. The servers that use it bind IPv4 sockets.
+- IPv4 only: a connection that really came in over IPv6 is elsewhere. The
+  socket servers and the log tail bind IPv4 sockets; the web server's socket
+  is for both families and its IPv4 clients are judged (see above).
 - A task of the unit that connects to one of the unit's own addresses on the
   home network (not to 127.0.0.1) reads as elsewhere.
 - The stack's number of an interface is asked for in the network stack's own
@@ -97,7 +113,8 @@ it wraps.
 
 `esp_netif` (the two links: address, mask, state, the stack's interface
 number), `lwip` (the socket calls), `esp_timer` (the age of the kept
-interface numbers). All private. Used by `socket_manager` and `log_sinks`.
+interface numbers). All private. Used by `socket_manager`, `log_sinks` and
+`http_server_manager` (which origin is sent on from plain http to https).
 
 ## Settings
 
@@ -118,14 +135,17 @@ memory, not measured).
 
 ## Testing
 
-`host_test/` (Unity, linux target, 10 tests): the pure rule
-(`net_origin_core.c`) with the links given as numbers. A connection from the
-unit itself, from the access point, from the USB link, with a link that is
-down, and from the home network with the access point's numbers (to its
-address from outside its network, and from inside its network to another
-address); a datagram by the link it arrived on, with a false sender, and from
-the unit itself.
+`host_test/` (Unity, linux target, 11 tests): the pure rule
+(`net_origin_core.c`) with the links given as numbers. The IPv4 address
+inside an IPv6 one of a listener for both families (and the IPv6 addresses
+that carry none); a connection from the unit itself, from the access point,
+from the USB link, with a link that is down, and from the home network with
+the access point's numbers (to its address from outside its network, and
+from inside its network to another address); a datagram by the link it
+arrived on, with a false sender, and from the unit itself.
 
-On the device the rule is exercised through its two users: the bench of the
+On the device the rule is exercised through its users: the bench of the
 socket servers and the log tail (`.\test.ps1 reach`, firmware repo
-`testing/reach.md`).
+`testing/reach.md`), and the web server's bench, whose access point leg
+joins the unit's own access point and asks it in clear while every other
+network is sent on to https (`.\test.ps1 https`, `testing/https.md`).

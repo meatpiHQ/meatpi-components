@@ -53,6 +53,15 @@ typedef struct
 bool net_origin_on_link(const net_origin_link_t *link, uint32_t addr);
 
 /**
+ * The IPv4 address inside an IPv6 one (@p addr6: its 16 bytes as they are on
+ * the wire) of the form ::ffff:a.b.c.d, in HOST byte order into @p ip4. That
+ * is how a listener for both families names its IPv4 clients, and its own
+ * address they connected to. false, and @p ip4 untouched, for any other
+ * IPv6 address: a real IPv6 connection is not judged by this component.
+ */
+bool net_origin_ip4_of_mapped(const uint8_t *addr6, uint32_t *ip4);
+
+/**
  * A TCP connection, by the address it was made to (@p local) and its
  * client's (@p peer): the rule in net_origin.h.
  */

@@ -2,7 +2,7 @@
  * @file test_main.c
  * @brief Host tests for net_origin's pure rule: which of the unit's local
  *        links a TCP connection or a datagram belongs to.
- *        Expected output: 10 Tests 0 Failures 0 Ignored.
+ *        Expected output: 11 Tests 0 Failures 0 Ignored.
  */
 #include <string.h>
 
@@ -72,6 +72,56 @@ static void test_on_link(void)
     TEST_ASSERT_FALSE(net_origin_on_link(&down, IP(0, 0, 0, 7)));
     TEST_ASSERT_FALSE(net_origin_on_link(&no_mask, IP(192, 168, 0, 11)));
     TEST_ASSERT_FALSE(net_origin_on_link(NULL, IP(192, 168, 0, 11)));
+}
+
+/* a listener for both families (the web server's) names an IPv4 client
+   ::ffff:a.b.c.d: the address inside is what the rule judges (2026-12-05: a
+   client of the unit's own access point read as elsewhere) */
+static void test_ip4_inside_a_mapped_address(void)
+{
+    static const uint8_t ap_client[16] =
+    { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xFF, 0xFF, 192, 168, 0, 11 };
+    static const uint8_t ap_itself[16] =
+    { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xFF, 0xFF, 192, 168, 0, 10 };
+    static const uint8_t loop4[16] =
+    { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xFF, 0xFF, 127, 0, 0, 1 };
+    /* real IPv6 addresses: link-local, the IPv6 loopback, the old
+       "compatible" form without the 0xFFFF, a global one that ends like
+       the access point's client */
+    static const uint8_t link_local[16] =
+    { 0xFE, 0x80, 0, 0, 0, 0, 0, 0, 0, 0, 0xFF, 0xFF, 192, 168, 0, 11 };
+    static const uint8_t loop6[16] =
+    { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1 };
+    static const uint8_t compatible[16] =
+    { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 192, 168, 0, 11 };
+    static const uint8_t global[16] =
+    { 0x20, 0x01, 0x0D, 0xB8, 0, 0, 0, 0, 0, 0, 0, 0, 192, 168, 0, 11 };
+    static const uint8_t half_prefix[16] =
+    { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xFF, 0x00, 192, 168, 0, 11 };
+    uint32_t local = 0;
+    uint32_t peer = 0;
+    uint32_t kept = 0x12345678u;
+
+    TEST_ASSERT_TRUE(net_origin_ip4_of_mapped(ap_client, &peer));
+    TEST_ASSERT_EQUAL_HEX32(IP(192, 168, 0, 11), peer);
+    TEST_ASSERT_TRUE(net_origin_ip4_of_mapped(ap_itself, &local));
+    TEST_ASSERT_EQUAL_HEX32(AP_IP, local);
+    /* and the two together are the access point's */
+    TEST_ASSERT_EQUAL_INT(NET_ORIGIN_AP,
+                          net_origin_classify(&s_links, local, peer));
+
+    TEST_ASSERT_TRUE(net_origin_ip4_of_mapped(loop4, &local));
+    TEST_ASSERT_EQUAL_HEX32(LOOP, local);
+
+    TEST_ASSERT_FALSE(net_origin_ip4_of_mapped(link_local, &kept));
+    TEST_ASSERT_FALSE(net_origin_ip4_of_mapped(loop6, &kept));
+    TEST_ASSERT_FALSE(net_origin_ip4_of_mapped(compatible, &kept));
+    TEST_ASSERT_FALSE(net_origin_ip4_of_mapped(global, &kept));
+    TEST_ASSERT_FALSE(net_origin_ip4_of_mapped(half_prefix, &kept));
+    TEST_ASSERT_FALSE(net_origin_ip4_of_mapped(NULL, &kept));
+    TEST_ASSERT_FALSE(net_origin_ip4_of_mapped(ap_client, NULL));
+    /* a refusal leaves the caller's value alone */
+    TEST_ASSERT_EQUAL_HEX32(0x12345678u, kept);
 }
 
 static void test_tcp_from_the_unit_itself(void)
@@ -226,6 +276,7 @@ void app_main(void)
     UNITY_BEGIN();
     RUN_TEST(test_names_and_what_is_local);
     RUN_TEST(test_on_link);
+    RUN_TEST(test_ip4_inside_a_mapped_address);
     RUN_TEST(test_tcp_from_the_unit_itself);
     RUN_TEST(test_tcp_from_the_access_point);
     RUN_TEST(test_tcp_from_the_usb_link);

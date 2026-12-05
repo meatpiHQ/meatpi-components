@@ -27,6 +27,7 @@
  *        host byte order.
  */
 #include <stddef.h>
+#include <string.h>
 
 #include "net_origin_private.h"
 
@@ -69,6 +70,23 @@ bool net_origin_on_link(const net_origin_link_t *link, uint32_t addr)
     }
 
     return ((addr ^ link->ip) & link->mask) == 0;
+}
+
+bool net_origin_ip4_of_mapped(const uint8_t *addr6, uint32_t *ip4)
+{
+    /* ::ffff:a.b.c.d: ten zero bytes, two of 0xFF, the IPv4 address */
+    static const uint8_t prefix[12] =
+    { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xFF, 0xFF };
+
+    if (addr6 == NULL || ip4 == NULL ||
+        memcmp(addr6, prefix, sizeof(prefix)) != 0)
+    {
+        return false;
+    }
+
+    *ip4 = ((uint32_t)addr6[12] << 24) | ((uint32_t)addr6[13] << 16) |
+           ((uint32_t)addr6[14] << 8) | (uint32_t)addr6[15];
+    return true;
 }
 
 /* made to the link's own address, from inside the link's network */

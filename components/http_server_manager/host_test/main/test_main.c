@@ -15,6 +15,12 @@ void test_resolve_prefix_requires_remainder(void);
 void test_resolve_second_table_reachable(void);
 void test_resolve_no_match_is_null(void);
 void test_mime_inference(void);
+void test_tls_when_a_request_in_clear_is_sent_on(void);
+void test_tls_location_from_the_host_header(void);
+void test_tls_location_refuses_what_is_no_host(void);
+void test_tls_fingerprint_as_people_compare_it(void);
+void test_tls_an_address_among_the_names(void);
+void test_tls_names_a_certificate_may_hold(void);
 void test_auth_header_bearer_and_basic(void);
 void test_auth_header_nothing_presented(void);
 void test_auth_cookies_by_name(void);
@@ -120,5 +126,11 @@ void app_main(void)
     RUN_TEST(test_route_behind_the_table);
     RUN_TEST(test_route_empty_table_and_bad_arguments);
     RUN_TEST(test_route_taken_by_an_earlier_route);
+    RUN_TEST(test_tls_when_a_request_in_clear_is_sent_on);
+    RUN_TEST(test_tls_location_from_the_host_header);
+    RUN_TEST(test_tls_location_refuses_what_is_no_host);
+    RUN_TEST(test_tls_fingerprint_as_people_compare_it);
+    RUN_TEST(test_tls_an_address_among_the_names);
+    RUN_TEST(test_tls_names_a_certificate_may_hold);
     UNITY_END();
 }

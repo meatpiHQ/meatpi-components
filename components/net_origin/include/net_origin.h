@@ -92,8 +92,10 @@ const char *net_origin_name(net_origin_t origin);
  */
 net_origin_t net_origin_of_addrs(uint32_t local_ip4, uint32_t peer_ip4);
 
-/** The same for a connected TCP socket. NET_ORIGIN_ELSEWHERE when the
- *  socket's addresses cannot be read. */
+/** The same for a connected TCP socket, of an IPv4 listener or of one for
+ *  both families (an IPv4 client is then named ::ffff:a.b.c.d and judged by
+ *  the address inside). NET_ORIGIN_ELSEWHERE when the socket's addresses
+ *  cannot be read, and for a real IPv6 connection. */
 net_origin_t net_origin_of_socket(int fd);
 
 /**

@@ -1,6 +1,7 @@
 /**
  * @file test_main.c
- * @brief Host test entry point for the log_manager crash-ring core.
+ * @brief Host test entry point for the log_manager pure cores: the crash
+ *        ring and the matcher of a named line.
  */
 #include "unity.h"
 
@@ -13,6 +14,10 @@ void test_read_into_small_buffer_gets_newest(void);
 void test_header_tamper_detected(void);
 void test_size_mismatch_invalid(void);
 void test_tuning_guard_clobber_is_harmless(void);
+void test_mute_the_named_line(void);
+void test_mute_the_tag_is_whole(void);
+void test_mute_the_text_after_the_tag_only(void);
+void test_mute_what_is_no_log_line(void);
 
 void app_main(void)
 {
@@ -26,5 +31,9 @@ void app_main(void)
     RUN_TEST(test_header_tamper_detected);
     RUN_TEST(test_size_mismatch_invalid);
     RUN_TEST(test_tuning_guard_clobber_is_harmless);
+    RUN_TEST(test_mute_the_named_line);
+    RUN_TEST(test_mute_the_tag_is_whole);
+    RUN_TEST(test_mute_the_text_after_the_tag_only);
+    RUN_TEST(test_mute_what_is_no_log_line);
     UNITY_END();
 }

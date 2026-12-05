@@ -36,6 +36,11 @@
  *        record from the stored password and takes the password out of the
  *        file.
  *
+ *        Version 3 (2026-12-05): `https` (the HTTPS server, on) and
+ *        `plain_http` (what a request in clear from the home network gets:
+ *        `serve` or `redirect`). Two new keys that take their defaults in
+ *        a stored file of version 2: nothing to carry over.
+ *
  *        Where the product makes the password mandatory
  *        (http_server_manager_set_password_mandatory()) the switch has no
  *        say. A stored `auth_enabled` false is still read and written
@@ -50,6 +55,7 @@
 #include "settings_manager.h"
 
 #include "http_server_manager_private.h"
+#include "http_server_manager_tls.h"
 
 static const char *TAG = "http_server_manager";
 
@@ -57,6 +63,12 @@ static const settings_field_t FIELDS[] =
 {
     /* the gate switch: off = open device (the historic behavior) */
     SETTINGS_BOOL("auth_enabled", false),
+    /* version 3 (2026-12-05): the HTTPS server beside the one in clear */
+    SETTINGS_BOOL("https", true),
+    /* a request in clear from the home network or the VPN: served, or sent
+       on to https. The unit itself, its own access point and the USB link
+       are served in clear whatever this says */
+    SETTINGS_STR_ENUM("plain_http", "serve,redirect", "serve"),
 };
 
 static bool s_enabled;
@@ -173,6 +185,15 @@ static esp_err_t on_apply(const cJSON *settings)
         cJSON_GetObjectItemCaseSensitive(settings, "auth_enabled"));
     s_applied = true;
 
+    const cJSON *https = cJSON_GetObjectItemCaseSensitive(settings, "https");
+    const cJSON *plain = cJSON_GetObjectItemCaseSensitive(settings,
+                                                          "plain_http");
+
+    /* read at the server's start, which follows the boot's apply pass */
+    hsm_tls_configure(!cJSON_IsFalse(https),
+                      cJSON_IsString(plain) && plain->valuestring != NULL &&
+                          strcmp(plain->valuestring, "redirect") == 0);
+
     /* the password's record, then the app tokens (2026-11-29, issue
        #1106): tokens made under another password are dropped there */
     hsm_cred_boot();
@@ -207,7 +228,7 @@ esp_err_t hsm_settings_register(void)
     static const settings_descriptor_t DESC =
     {
         .name = "http_server_manager",
-        .version = 2,
+        .version = 3,
         .fields = FIELDS,
         .field_count = sizeof(FIELDS) / sizeof(FIELDS[0]),
         .on_apply = on_apply,

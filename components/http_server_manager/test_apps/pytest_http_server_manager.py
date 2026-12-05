@@ -47,6 +47,14 @@ def test_http_server_manager(dut):
     dut.expect_exact("METHOD route=405 unknown=405")
     dut.expect_exact("LATE reg=ESP_OK status=200 body=late")
     dut.expect_exact("LATEWS reg=ESP_ERR_INVALID_STATE")
-    dut.expect_exact("TABLE used=11 cap=176")
+    dut.expect_exact("TABLE used=12 cap=176")
+
+    # The request lock leaves the server task's priority alone (2026-12-06):
+    # a handler takes a mutex, a task 10 above waits for it (the kernel lends
+    # the handler's task that priority), the handler gives the mutex back,
+    # and its priority is its own again while the request is still served.
+    # With a mutex as the request lock this line read "lent=+10 after=+10",
+    # and the app then ends with "TEST FAILED" in place of "TEST DONE".
+    dut.expect_exact("PRIO status=200 lent=+10 after=+0")
 
     dut.expect_exact("TEST DONE")

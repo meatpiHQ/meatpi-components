@@ -43,6 +43,7 @@
 
 #include "http_server_manager.h"
 #include "http_server_manager_private.h"
+#include "http_server_manager_tls.h"
 
 /* `http tokens`: who holds an app token, never a secret */
 static int cmd_http_tokens(void)
@@ -77,6 +78,33 @@ static int cmd_http_auth(void)
     uint32_t iterations = 0;
     uint32_t last_ms = 0;
     uint32_t now = hsm_login_snapshot(sessions, throttle);
+
+    hsm_tls_state_t tls;
+
+    hsm_tls_state(&tls);
+    cmdline_printf("https: %s, port %u; sessions %lu opened, %lu ended, "
+                   "%lu handshake(s) that did not end; a request in clear "
+                   "from the home network is %s\n",
+                   tls.running ? "running" : tls.enabled ? "NOT running"
+                                                         : "off (the setting)",
+                   (unsigned)tls.port, (unsigned long)tls.opened,
+                   (unsigned long)tls.ended, (unsigned long)tls.failed,
+                   tls.redirect ? "sent on to https" : "served");
+
+    if (tls.fingerprint[0] != '\0')
+    {
+        uint32_t stack = 0;
+        bool made = false;
+        uint32_t left = hsm_cert_task_stack_left(&stack, &made);
+
+        cmdline_printf("  certificate (made on this unit, to %s), SHA-256 "
+                       "fingerprint:\n  %s\n", tls.not_after,
+                       tls.fingerprint);
+        cmdline_printf("  at this start it was %s: %lu of %lu bytes of "
+                       "that task's stack never used\n",
+                       made ? "made new" : "read from the store",
+                       (unsigned long)left, (unsigned long)stack);
+    }
 
     hsm_cred_info(&iterations, &last_ms);
     cmdline_printf("admin password: %s, %s%s\n",

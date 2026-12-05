@@ -257,6 +257,55 @@ void http_server_manager_capacity(size_t *used, size_t *cap);
  */
 httpd_handle_t http_server_manager_handle(void);
 
+/* ---- HTTPS (2026-12-05) ---------------------------------------------------------
+ * A second server on port 443 with the same routes behind the same gates,
+ * on by default (the setting `https`), with a certificate the unit makes
+ * for itself at its first start (README "HTTPS"). A handler does not have
+ * to know which server called it. */
+#define HTTP_SERVER_MANAGER_TLS_PORT 443
+
+/**
+ * The names the unit's certificate holds: @p common_name as its subject
+ * (the unit's own name, "wican_0123456789ab") and up to four more as its
+ * alternative names, each a DNS name ("wican_0123456789ab.local") or an
+ * IPv4 address ("192.168.80.1"). Before the start; used when a certificate
+ * is made, so a later change shows only in the next certificate (after a
+ * factory reset).
+ * @return ESP_ERR_INVALID_ARG for a name that is not letters, digits, '-',
+ *         '.', '_' (63 characters at most), or for more than four.
+ */
+esp_err_t http_server_manager_set_tls_names(const char *common_name,
+                                            const char *const *alt_names,
+                                            size_t count);
+
+/** This request came over HTTPS. */
+bool http_server_manager_req_is_secure(httpd_req_t *req);
+
+/** This socket is a session of the HTTPS server (its handshake is done and
+ *  it has not closed). Any task. */
+bool http_server_manager_fd_is_secure(int fd);
+
+/** The server a session's socket belongs to: the HTTPS server's handle for
+ *  one of its sessions, the handle of the server in clear otherwise. For
+ *  the httpd calls that take a handle and a socket. Any task. */
+httpd_handle_t http_server_manager_server_of(int fd);
+
+/** The HTTPS server's handle, NULL while it does not run. The same warning
+ *  as for http_server_manager_handle(). */
+httpd_handle_t http_server_manager_secure_handle(void);
+
+/**
+ * Write to a session of the HTTPS server from outside a request (a
+ * WebSocket frame). ONLY on the HTTPS server's own task (httpd_queue_work
+ * with http_server_manager_secure_handle()): the TLS session is not made
+ * for two tasks. Never waits.
+ * @return the bytes taken (at most 2048 a call, the caller comes again for
+ *         the rest), 0 when the client has no room now (the same bytes
+ *         again later), -1 when the session is over or not one of this
+ *         server's: the caller ends it.
+ */
+int http_server_manager_session_write(int fd, const uint8_t *data, size_t len);
+
 /**
  * A listener for the end of a session (2026-11-18): called on the server's
  * task with the session's socket BEFORE that socket is closed. For a

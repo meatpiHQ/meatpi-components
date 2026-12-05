@@ -1467,6 +1467,51 @@ is gone in either step, one missed read, and that a device in normal use
 and one that waits for its first password show none of it; the mock's
 preset `setup`).
 
+## HTTPS: two settings, the way over, the fingerprint (2026-12-05)
+
+The device also answers at `https://` with a certificate it made for itself
+(`http_server_manager/README.md` "HTTPS"). The page's part sits in All
+Settings > Web server, above "Admin password":
+
+- **Two settings**, staged and sent with Submit like any other: "HTTPS"
+  (a switch, on) and "Plain http from the home network" (`Answered` or
+  `Sent on to https`). Their help texts say what each does and that WiCAN's
+  own Wi-Fi and the USB link are always answered in clear.
+- **A row "Encrypted connection"** (`httpsFoot()`, read from
+  `GET /api/auth/state`, its member `https`): one line that says which of
+  four states holds ("HTTPS is off: the page and the API are served in
+  clear only.", "HTTPS is on and did not start. The device log says why.",
+  "This page is on an encrypted connection.", "HTTPS is on. This page was
+  opened in clear."), and in the last case a button "Open over https" at
+  the right edge: a link to the same address with `https://` (and the port
+  when it is not 443), which keeps the page's place.
+- **A row "Certificate fingerprint"**: the SHA-256 fingerprint in a code
+  box that wraps, a Copy button at the right edge, and a bubble ("Is this
+  really my WiCAN?") that says why the browser warns once and what to
+  compare. No row without a fingerprint, and neither row on a firmware
+  without HTTPS (the state has no `https`). Looking stages nothing.
+- **The Submit dialog says what a change means** (`PROTECT`, the notes
+  above the list of changes): HTTPS switched off (a warning: the admin
+  password can be read on the home network), switched on (the browser
+  warns once, compare the fingerprint), plain http sent on to https (an app
+  that only speaks http stops working there), plain http answered again (a
+  warning).
+- **A page in clear that the device sends on moves by itself**
+  (`followToHttps()`). With "Sent on to https" every request of a page that
+  was opened in clear fails, because a page may not follow a redirect to
+  another scheme. The reconnect path asks `/api/auth/state` without
+  following; an answer that is a redirect moves the page to the same
+  address with `https://`. Once in 15 s at most, never while the device
+  answers, never in the preview.
+
+Probe: `tools/webui_preview/probe_https.mjs` (`HTTPS PROBE PASS`, in Chrome
+over the mock API on a local http server, a desktop and a phone: where the
+two rows sit, that the link and the Copy button end at the right edge and
+the group adds nothing to the page's width, the four states of the line, a
+port other than 443 in the link, no fingerprint row without a fingerprint,
+no row on a firmware without HTTPS, nothing staged by looking, the four
+Submit notes with their colours, and the move to https).
+
 ## Secrets the device does not return (2026-12-03)
 
 The settings route hides four keys besides the passwords since 2026-12-03

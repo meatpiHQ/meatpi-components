@@ -298,6 +298,21 @@ static int session_of(httpd_req_t *req)
                 unlock();
             }
         }
+
+        /* a login made over HTTPS has a cookie of its own name
+           (HSM_SESSION_COOKIE_TLS), which a browser sends over HTTPS only */
+        cursor = cookies;
+
+        while (slot < 0 && hsm_cookie_next(&cursor, HSM_SESSION_COOKIE_TLS,
+                                           value, sizeof(value)))
+        {
+            if (hsm_session_id_parse(value, id))
+            {
+                lock();
+                slot = hsm_session_find(s_sessions, id, now_s());
+                unlock();
+            }
+        }
     }
 
     free(cookies);

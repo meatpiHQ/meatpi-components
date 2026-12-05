@@ -6,7 +6,8 @@
  *
  * Covers: API route beats catch-all, embedded serving + MIME + ETag/304,
  * filesystem serving, fetch-on-miss via an injected stub fetcher, 404, and
- * traversal rejection.
+ * traversal rejection; the manager's own route matching; and that the
+ * request lock leaves the server task's priority alone.
  */
 #include <stdio.h>
 #include <string.h>
@@ -15,6 +16,9 @@
 #include "esp_http_client.h"
 #include "esp_log.h"
 #include "esp_netif.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/semphr.h"
+#include "freertos/task.h"
 #include "nvs_flash.h"
 
 #include "filesystem.h"
@@ -62,6 +66,54 @@ static esp_err_t ws_none(httpd_req_t *req)
     return ESP_OK;
 }
 #endif
+
+/* ---- the request lock and the server task's priority (2026-12-06) -------------
+ * A handler runs under the manager's request lock. This one takes a mutex of
+ * its own, as a handler does that writes a setting or a file; a task above
+ * it waits for that mutex, so the kernel lends the handler's task that
+ * task's priority; then the handler gives the mutex back. The question is
+ * its priority from there to the end of the request. The kernel takes a lent
+ * priority back only when the task holds no mutex at all, so while the
+ * request lock was a mutex (2026-12-05) the server's task kept the lent
+ * priority for the rest of the request: on the unit, the second half of a
+ * firmware upload at the Wi-Fi task's priority (23, its own is 5). */
+#define PRIO_ABOVE 10
+
+static SemaphoreHandle_t s_prio_mutex;
+static SemaphoreHandle_t s_prio_done;
+static bool s_prio_ok;
+
+static void prio_waiter(void *arg)
+{
+    (void)arg;
+    xSemaphoreTake(s_prio_mutex, portMAX_DELAY);
+    xSemaphoreGive(s_prio_mutex);
+    xSemaphoreGive(s_prio_done);
+    vTaskDelete(NULL);
+}
+
+static esp_err_t api_prio(httpd_req_t *req)
+{
+    char out[64];
+    UBaseType_t own = uxTaskPriorityGet(NULL);
+
+    xSemaphoreTake(s_prio_mutex, portMAX_DELAY);
+    xTaskCreatePinnedToCore(prio_waiter, "prio_waiter", 3072, NULL,
+                            own + PRIO_ABOVE, NULL, xPortGetCoreID());
+    vTaskDelay(pdMS_TO_TICKS(50)); /* it runs, and waits for the mutex */
+
+    UBaseType_t lent = uxTaskPriorityGet(NULL);
+
+    xSemaphoreGive(s_prio_mutex);
+    xSemaphoreTake(s_prio_done, portMAX_DELAY);
+
+    UBaseType_t after = uxTaskPriorityGet(NULL);
+
+    s_prio_ok = (lent == own + PRIO_ABOVE) && (after == own);
+    snprintf(out, sizeof(out), "lent=+%d after=+%d", (int)(lent - own),
+             (int)(after - own));
+    return httpd_resp_sendstr(req, out);
+}
 
 /* ---- injected stub fetcher: "downloads" by writing a known payload ----------- */
 
@@ -147,6 +199,13 @@ void app_main(void)
                                   .handler = api_text, .user_ctx = "family" };
     ESP_ERROR_CHECK(http_server_manager_register_uri(&fam_one));
     ESP_ERROR_CHECK(http_server_manager_register_uri(&fam_all));
+
+    s_prio_mutex = xSemaphoreCreateMutex();
+    s_prio_done = xSemaphoreCreateBinary();
+
+    const httpd_uri_t prio = { .uri = "/api/prio", .method = HTTP_GET,
+                               .handler = api_prio };
+    ESP_ERROR_CHECK(http_server_manager_register_uri(&prio));
 
     /* Two routes that could never be reached are refused, each with an E
        line. Those lines are the product's (a fault of the composition); this
@@ -238,6 +297,18 @@ void app_main(void)
     size_t cap = 0;
     http_server_manager_capacity(&used, &cap);
     printf("TABLE used=%u cap=%u\n", (unsigned)used, (unsigned)cap);
+
+    /* ---- the request lock and the server task's priority (2026-12-06) ------- */
+    s = http_get("/api/prio", body, sizeof(body));
+    printf("PRIO status=%d %s\n", s, body);
+
+    /* the stage that runs this app looks for the last line and for a crash
+       and compares no marker, so this check withholds the last line */
+    if (!s_prio_ok)
+    {
+        printf("TEST FAILED: the server's task kept a lent priority (PRIO)\n");
+        return;
+    }
 
     printf("TEST DONE\n");
 }

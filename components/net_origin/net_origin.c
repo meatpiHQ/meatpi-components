@@ -83,21 +83,52 @@ net_origin_t net_origin_of_addrs(uint32_t local_ip4, uint32_t peer_ip4)
     return net_origin_classify(&links, ntohl(local_ip4), ntohl(peer_ip4));
 }
 
+/* A socket address as an IPv4 address in host byte order. An IPv4 one as it
+ * is. An IPv6 one only when it carries an IPv4 address (::ffff:a.b.c.d): the
+ * web server listens for both families on one socket, and the stack then
+ * names every IPv4 client, and the address it connected to, that way
+ * (found 2026-12-05: a client of the unit's own access point read as
+ * elsewhere). Such an address never comes from an IPv6 packet: lwIP's
+ * ip6_input drops a packet that names one as its source or destination. */
+static bool ip4_of(const struct sockaddr_storage *sa, uint32_t *ip4)
+{
+    if (sa->ss_family == AF_INET)
+    {
+        *ip4 = ntohl(((const struct sockaddr_in *)sa)->sin_addr.s_addr);
+        return true;
+    }
+
+#if LWIP_IPV6
+    if (sa->ss_family == AF_INET6)
+    {
+        const struct sockaddr_in6 *a6 = (const struct sockaddr_in6 *)sa;
+
+        return net_origin_ip4_of_mapped((const uint8_t *)&a6->sin6_addr, ip4);
+    }
+#endif
+
+    return false;
+}
+
 net_origin_t net_origin_of_socket(int fd)
 {
-    struct sockaddr_in local;
-    struct sockaddr_in peer;
+    struct sockaddr_storage local;
+    struct sockaddr_storage peer;
     socklen_t llen = sizeof(local);
     socklen_t plen = sizeof(peer);
+    uint32_t local_ip4;
+    uint32_t peer_ip4;
+    net_origin_links_t links;
 
     if (getsockname(fd, (struct sockaddr *)&local, &llen) != 0 ||
         getpeername(fd, (struct sockaddr *)&peer, &plen) != 0 ||
-        local.sin_family != AF_INET || peer.sin_family != AF_INET)
+        !ip4_of(&local, &local_ip4) || !ip4_of(&peer, &peer_ip4))
     {
         return NET_ORIGIN_ELSEWHERE;
     }
 
-    return net_origin_of_addrs(local.sin_addr.s_addr, peer.sin_addr.s_addr);
+    links_now(&links);
+    return net_origin_classify(&links, local_ip4, peer_ip4);
 }
 
 #if CONFIG_LWIP_NETBUF_RECVINFO

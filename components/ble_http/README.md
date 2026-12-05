@@ -133,6 +133,9 @@ stack can still drop, so the counter stays.
   v2: notify-mode PDU-aligned frames, the 16 KB OUT window waiting for
   app CREDITs, indicate mode needing none, `REQ_BODY` counter holes,
   credit timeout truncation, ABORT/busy while responding, MTU 23 frames).
+  Two files since 2026-12-05 (the file size rule): `test_main.c`, and
+  `test_link.c` for what follows the link (the v2 legs and whose link it
+  is); the fake HTTP side both use is declared in `test_support.h`.
   On rpi001 copy `managed_components/` + `dependencies.lock` from
   `event_manager/host_test` first (offline from the registry).
 - Bench: `tools/testbench/ble/ble_http_pi.py` on rpi001 (via

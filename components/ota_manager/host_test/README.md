@@ -4,20 +4,27 @@ Compiles ONLY the pure session state machine (`ota_session.c`: flash
 operations injected via a recorder backend, no esp_ota) on the IDF
 **linux** target. Runs on the bench Pi via `.\test.ps1 host`.
 
-## What is covered (9 tests)
+## What is covered (40 tests: 15 here, 25 for the signature below)
 
-Happy path with an announced size; write/end before begin rejected;
+`test_session.c`, 15 tests. Happy path with an announced size; write/end before begin rejected;
 double-begin rejected while receiving (backend untouched); overrun of the
 announced size → FAILED + flash session released; short image at end;
 empty image at end; backend write failure latches FAILED + aborts;
 validation failure at end does NOT double-abort (esp_ota_end releases the
 handle itself); retry from FAILED works and abort resets to IDLE with
-exact backend-call accounting.
+exact backend-call accounting. Six more that this page did not name until
+2026-12-05: the image head (our project names are taken, a foreign image
+is refused, the same with one-byte chunks, an image shorter than its
+head), the expected digest (match, mismatch, none given) and a session
+without a product name, where everything passes.
 
 ## The signature (2026-12-04, 25 more tests)
 
-`test_session.c` gained eight tests of the session with a recorder as the
-judge. `test_sig.c` runs `ota_sig.c` with the real primitives
+`test_session_sig.c` holds eight tests of the session with a recorder as
+the judge (in `test_session.c` until 2026-12-05, the file size rule; the
+recorder backend and the image maker both files use are declared in
+`test_session_support.h`). `test_sig.c`, 17 tests, runs `ota_sig.c` with
+the real primitives
 (`ota_sig_psa.c`, PSA from the linux target's mbedtls) on `sig_fixtures.h`:
 signature blocks the standard tool made.
 
@@ -32,8 +39,8 @@ again and every test must still hold.
 ## Expected result
 
 ```
-9 Tests 0 Failures 0 Ignored
+40 Tests 0 Failures 0 Ignored
 OK
 ```
 
-Last verified green: 2026-07-04 on rpi001.
+Last verified green: 2026-12-05 on rpi001.

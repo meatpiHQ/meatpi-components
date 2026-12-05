@@ -6,6 +6,7 @@ set(comp_dir "${CMAKE_CURRENT_LIST_DIR}/../..")
 idf_component_register(
     SRCS "test_main.c"
          "test_session.c"
+         "test_session_sig.c"
          "test_sig.c"
          "${comp_dir}/ota_session.c"
          "${comp_dir}/ota_sig.c"

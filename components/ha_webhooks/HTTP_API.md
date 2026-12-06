@@ -395,6 +395,20 @@ without the address (it carries the webhook id).
 URL/enable/interval, which the discovery push (`POST /api/webhook`) and a
 push's reply apply live. Passwords: none. v1→v2 migration adds `gzip:false`.
 
+`url` and `url2` are hidden in the settings answer (2026-12-03): the
+webhook id inside the address is the shared secret of the link (contract v2
+Security), so `GET /api/settings/ha_webhooks` serves both as `""`, like a
+password, and a redacted backup blanks them (it did before). On a PUT `""`
+keeps the stored address, a typed one replaces it, and a key left out
+removes it (`settings_manager/HTTP_API.md`). `GET /api/webhook` above is
+NOT changed by this: it is the contract's read-back and still returns the
+addresses whole, to whoever may call the API. Nothing of ours needs the
+address there (the Home Assistant integration posts its registration and
+reads only the status of the answer; the web page prints it under "Webhook
+stats"), but the route is the cross-product contract and the benches put a
+unit's registration back from it, so hiding the id there is a contract
+change of its own, not made here.
+
 `rev` and `rev_sum` (2026-11-14, added keys with a default: no version
 bump): the revision Home Assistant gave the webhook settings and the
 fingerprint of the settings it was given for (8 hex characters). Written

@@ -58,6 +58,44 @@ PSRAM ring already covers the common case without touching flash at all.
 | `log_manager_sinks_capacity(*used, *cap)` | Sink-registry occupancy (§12; `WICAN CAPS log_sinks=…`). |
 | `log_manager_dropped_count()` | Backpressure drops since boot. |
 | `log_manager_ring_read(buf, len, *n)` / `log_manager_ring_clear()` | Crash-ring access (chronological, spans reboots). |
+| `log_manager_mute(tag, text, task)` | Name an E or W line of a wrapped stack that reports what the OTHER side of a connection did (Lines that are the other side's doing). `ESP_ERR_NO_MEM` and an E line when the table of 12 is full. |
+| `log_manager_muted_count()` | The lines left out for it since boot. |
+
+## Lines that are the other side's doing (2026-12-05)
+
+The E count of the status (`health.log_errors`) is the net for this unit's
+own faults: every bench asks for it to stay where it was. A stack this
+firmware wraps writes an E line for some things a peer does: a browser that
+does not know the unit's certificate yet breaks the TLS handshake off, a tab
+closed in the middle of a page resets its connection. A level cannot quiet
+those: the same tag reports this unit's own failures at the same level.
+
+So the component that owns such connections names the line:
+`log_manager_mute(tag, text, task)` with the stack's tag (matched whole:
+`httpd` is not `httpd_txrx`), a part of the line's text (looked for behind
+the tag only), and the task that serves those peers (a `TaskHandle_t`; NULL
+means whichever task writes it). From then on an E or W line that matches,
+written by that task, is neither written to any sink nor counted as an
+error or a warning. It is counted on its own (`log_manager_muted_count()`,
+`health.log_muted` of `GET /api/status`), and the component that named it
+counts the event itself and says what there is to say in its own words.
+
+- Lines at I and below are never looked at, and neither is any line while
+  the table is empty.
+- Both strings must stay valid forever (literals). The same entry twice is
+  one entry. The table holds 12 (`LM_MAX_MUTES`; 8 until 2026-12-06); one
+  more is refused with an E line.
+- The task matters: `esp-tls` writes the same "read error" for one of the
+  unit's own outgoing connections (MQTT, a destination), on another task,
+  and that line stays.
+- In use: `http_server_manager` names nine lines for the task of its HTTPS
+  server (its README, "HTTPS"): six that a client causes, and three that
+  the network causes when it takes a connection away under a session, the
+  unit's own planned restart included.
+
+The matcher (`log_manager_mute.c`: is this formatted line the one named?)
+is pure and host-tested: with and without the colour prefix, the tag whole,
+the text behind the tag only, and what is no log line at all.
 
 ## Levels and quiet tags
 
@@ -126,13 +164,19 @@ defaults stay on `/api/settings/log_manager`.
 | PSRAM `.bss` | queue (64×258 B) + registries + log-task stack (4 KiB: `StackType_t` is bytes on xtensa, not words) | **24,160 B** (21,856 B measured, plus 2,304 B computed for the 64 level slots added 2026-11-14, 36 B each) |
 | PSRAM `.noinit` | crash ring + header + tuning guard | **16,472 B** |
 | Internal | spinlock, TCB, flags | **670 B** |
+| PSRAM `.bss` | the table of `log_manager_mute()`, 12 entries of 12 B (2026-12-06, computed; 8 entries and 96 B a day earlier) | 144 B |
+| Internal | its two counters (changed with atomic instructions, which do not work on an address in external RAM) | 8 B |
 | Producer cost | one 256 B line buffer on the caller's stack | per call |
 
 ## Tests
 
-- **Host (`host_test/`, 9 tests):** the pure ring core, garbage detection,
+- **Host (`host_test/`, 13 tests):** the pure ring core, garbage detection,
   reset, roundtrip, wrap-keeps-newest, oversized append, newest-window reads,
-  header tamper, size mismatch, tuning-guard clobber harmless.
+  header tamper, size mismatch, tuning-guard clobber harmless; since
+  2026-12-05 the matcher of `log_manager_mute()` (4 tests, `test_mute.c`).
+- **Bench (the composed firmware, in the firmware repo):** the legs C3 to
+  C5, W1 and W4 of `.\test.ps1 https` provoke the lines `http_server_manager`
+  named and check that the E count stays and `health.log_muted` rises.
 - **On-target (`test_apps/`):** ESP_LOGx → custom sink capture, runtime level
   gate, sink disable, drop-oldest under a priority-5 burst, and ring survival
   across a **real esp_restart()** (two-phase). Main partition table per

@@ -79,7 +79,29 @@ static bool milestone_reason(uint16_t reason)
 
 fwu_boot_action_t fwu_boot_decide(const fwu_boot_in_t *in)
 {
-    if (in == NULL || !in->have_record || in->rec_state != FW_JOB_REBOOTING)
+    if (in == NULL || !in->have_record)
+    {
+        return FWU_BOOT_NOTHING;
+    }
+
+    if (in->rec_state == FW_JOB_ROLLED_BACK && in->rec_by == FWU_BY_APP &&
+        (in->rec_flags & FWU_FLAG_ROLLBACK_SEEN) == 0U)
+    {
+        /* News only while the image that went back still sits in its slot,
+           marked invalid, and another slot runs: the firmware that crashed
+           three times wrote this and restarted into the one running now.
+           A record that an image written since has outlived is old (a
+           firmware from before 2026-12-04 never marked it): marked now,
+           so that no later start takes it for news. */
+        bool fresh = in->running_slot != in->rec_slot &&
+                     in->last_invalid_known &&
+                     in->last_invalid_slot == in->rec_slot;
+
+        return fresh ? FWU_BOOT_SEEN_ROLLED_BACK_APP
+                     : FWU_BOOT_MARK_ROLLBACK_OLD;
+    }
+
+    if (in->rec_state != FW_JOB_REBOOTING)
     {
         return FWU_BOOT_NOTHING;
     }

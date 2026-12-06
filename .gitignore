@@ -21,3 +21,7 @@ __pycache__/
 
 # test/bench run logs: never tracked
 *.log
+
+# a signing key never comes near a repository (2026-12-04: firmware images are
+# signed; the host test's fixtures hold public material alone)
+*.pem

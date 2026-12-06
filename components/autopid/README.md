@@ -129,7 +129,7 @@ same day.
 | File | Role |
 |---|---|
 | `autopid_send.h` / `autopid_send_core.c` / `autopid_send_reply.c` / `autopid_send.c` / `autopid_http_send.c` | can.send (2026-11-21, issue #1072, see "can.send" below): raw frames on any bus of the OBD connector. The pure core (host-tested): a request's JSON into frames and every refusal with its sentence, where the chip is taken for a frame (the key of `autopid_bus.h` with the id length and the single-wire wake mode), the words the chip is given and how its reply reads; `autopid_send_reply.c` (pure, host-tested, 2026-11-21): the reply as `reply` and `replies`. `autopid_send.c`: `autopid_can_send()`, WiCAN's own controller for `can`, the chip job for the rest. `autopid_http_send.c`: `POST /api/can/send` and the rule action |
-| `autopid.c` | lifecycle, the config tables and their lock, battery-pause watch, core query surface |
+| `autopid.c` | lifecycle, the config table in use and its lock, the ONE scratch table and its lock (a reload and the check before a save, `ap_core_config_check()`, 2026-12-06, see "The tables in memory"), battery-pause watch, core query surface |
 | `autopid_poller.c` / `autopid_poller.h` | the poller task (PSRAM stack, notify-driven): pauses, DTC due-check, scheduler -> runner -> bookkeeping (split out of autopid.c 2026-10-02) |
 | `autopid_bus_guard.c` | PURE bus guard: the bitrate a chip protocol transmits at, and the verdict (`allow` / `search` / `park`) for what the native controller heard on the bus, with its one-sentence reason (see "Bus guard" below) |
 | `autopid_guard.c` | the guard's glue: asks `can_manager` what is on the bus before the chip talks (a held listen-only watch until the bitrate is proven), parks the poller, refuses the one-shot jobs, `bus_guard{}` in `GET /api/autopid` |
@@ -173,6 +173,7 @@ same day.
 | `autopid_config.c` | PURE JSON parse/validate of the tables |
 | `autopid_config_file.c` | the tables' file, target only (split out 2026-11-11, the 700-line rule): load with the repairs of what an earlier build stored (repeated names, the standard rows' numbering, a row with a word the chip stores switched off), save (atomic), the PSRAM copy of the raw text |
 | `autopid_chain_private.h` / `autopid_guard_private.h` / `autopid_reply_private.h` | fragments of `autopid_private.h` (split out 2026-11-11, the 700-line rule; included by it alone, like `autopid_dtc_private.h`): what a chain of the tables sets on the chip, the bus guard's pure half, the chip's response text to bytes |
+| `autopid_scan_probe_private.h` | a fragment of `autopid_private.h` too (split out 2026-12-06, the 700-line rule; included by it alone, on the target only): the detection job's profile probe (`ap_scan_probe_t`, `ap_scan_probe_set()` / `_clear()`, `ap_scan_probe()`, `ap_scan_probe_run()`) |
 | `autopid_cache.c` | latest-value slots (PSRAM, mutex), legacy snapshot + detail JSON, plus the **external-value table** (12 name-keyed injected samples: GPS from the ESPNetLink dongle) merged into every snapshot/get/detail |
 | `autopid_dtc_codec.c` | PURE DTC codec: 2-byte code ⇄ "P0420", 43/47/4A payload parse, 41-01 MIL/count, clear-condition matrix (`always/if_any/if_only`, mode 04 is all-or-nothing, so "clear specific" = a condition on the present set), and the report fillers (`ap_dtc_report_add`: the merged category arrays plus one item per ECU; `ap_dtc_report_src`: the lamp word of every responder) |
 | `autopid_dtc.c` | DTC engine: the settings-applied knobs (`ap_dtc_cfg()`), the scan itself (01-01 gate, the OBD path, the UDS fallback, the diff: events fire per NEW code), the conditional clear (fresh read → condition → clear → confirming read) and the RAM report. Split 2026-10-02 (700-line rule) into this file plus the four below; `autopid_dtc_engine.h` is what they share |
@@ -1645,6 +1646,58 @@ import). A config over any bound is refused whole, naming the entry
 (`220105: more than 256 parameters`); nothing is clipped silently.
 The per-entry slice the poller copies per request lives in PSRAM
 (~60 KB), not on the task stack.
+
+### The tables in memory (2026-12-06)
+
+**One table in use and one scratch table**, both static in external RAM. A
+parsed table (`ap_config_t`) is 582,920 bytes at the bounds above: too
+large for a task's stack, and a block of that size is what the external
+heap can spare least while a DBC file is read in.
+
+| Table | Lock | Who uses it |
+|---|---|---|
+| `s_cfg` | the core lock `s_lock` | the poller and every reader (`ap_core_config()` between `ap_core_lock()` and `ap_core_unlock()`) |
+| `s_scratch` | `s_scratch_lock` | a reload (`autopid_reload_config()`: the file is parsed into the scratch, then copied to `s_cfg` under `s_lock`) and the check before a save (`ap_core_config_check()`: `PUT /api/autopid/config` and `POST /api/autopid/dbc/add` parse the document they are about to store and take its two counts) |
+
+Until that day a reload, the check before a save and the check before a
+DBC add each kept a static of their own (`s_staging` in `autopid.c`,
+`s_probe` in `autopid_http.c`, `s_dry` in `autopid_dbc.c`): 1,165,840
+bytes more than now, measured in the linked firmware (the component's
+static external RAM 2,703,004 B before, 1,537,164 B after).
+
+The rules:
+
+- `s_scratch_lock` is taken BEFORE `s_lock` and never behind it. Whoever
+  calls `ap_core_config_check()` or `autopid_reload_config()` holds
+  neither the core lock nor the vehicle store's.
+- Nothing that runs under the scratch lock calls back into the vehicle
+  store: the load's repairs write the file with `filesystem_write()`, not
+  with `autopid_config_save()` (which also hands the table to the store,
+  for the current car's own file).
+- The scratch is never read behind its lock: a check hands out the two
+  counts, a reload copies the table whole. A check that refused a document
+  leaves a half filled scratch, which the next user overwrites (the parser
+  and the loader both start from an empty table), and a load that ended in
+  an error other than "no file" returns before the copy.
+- The lock also keeps two reloads apart (a save from the page while the
+  detection job switches the car). The one static a reload had did not.
+
+Proof (2026-12-06, the linked firmware on the bench unit, ELF
+`a7bba820ddbdf5db`): the host tests (216; the header's new fragment
+compiles there too), and on the target `stackaudit` (the external heap's
+lowest point 3,089,388 B where 1,871,488 B were), `live` (its memory
+check behind the DBC leg 1,701,264 B where 535,556 B were, green for the
+first time since 2026-11-18), `groupdefault`, `twoecus`, `longreply` and
+`profilee2e` (each stores tables through the check before a save;
+`profilee2e` reads back `{"ok":true,"pids":22,"params":128}`), the DBC
+bench by hand (the add path, `DBC BENCH PASS`), the names bench by hand
+(the loader's repair at a restart, under the scratch lock, `AUTOPID NAMES
+PASS`), the Home Assistant stages `habackfill`, `hadrive` and
+`hapassword` (each stores its test table and puts the found one back)
+and the release test (`RELEASE TEST PASS`, 74 passed, the BLE step skipped, 362 s).
+Not exercised by any of them: two users of the scratch at the same
+moment (a save from the page while the detection job switches the car).
+The lock's order above is argued by reading.
 
 ### A reply longer than a row reads (2026-12-02, GitHub issue #1114)
 

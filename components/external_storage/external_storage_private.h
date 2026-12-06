@@ -115,6 +115,11 @@ const char *es_fs_kind_str(es_fs_kind_t k);
  */
 uint32_t es_format_cluster_bytes(uint64_t capacity_bytes);
 
+/** A format request was accepted: tell the listener of
+ *  external_storage_set_format_cb(). The route and the console command call
+ *  this right behind external_storage_format_request(). */
+void es_format_accepted(bool console, const char *peer, const char *found);
+
 /** Mounted or probed card's identity for the `sdcard` CLI (-i/--info). */
 typedef struct
 {

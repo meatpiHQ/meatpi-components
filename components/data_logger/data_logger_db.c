@@ -28,14 +28,26 @@
  *        requirement, not style. Takes a dl_sq_ctx_t since 2026-07-09
  *        (two streams can both pick sqlite = two open .db files).
  *
- * Pragma hygiene per BENCHMARKS.md (the 5.6× fix): everything set ONCE
- * at open, plus forever-prepared INSERTs. Since 2026-09-07 (ROBUSTNESS.md
- * case 1) the commits are ATOMIC: the port syncs again (SQLITE_NO_SYNC
- * off), journal_mode=PERSIST (rollback journal on the card, header zeroed
- * per commit, no create/delete churn) and synchronous=FULL. A resumed
- * file gets PRAGMA quick_check first; SQLITE_CORRUPT/NOTADB anywhere sets
- * the ctx's `corrupt` flag so the writer sets the file aside instead of
+ * Everything is set ONCE at open, plus forever-prepared INSERTs
+ * (BENCHMARKS.md, the 5.6× fix). SQLITE_CORRUPT/NOTADB anywhere sets the
+ * ctx's `corrupt` flag so the writer sets the file aside instead of
  * retrying it (that loop dropped every record on the bench).
+ *
+ * THE PRAGMAS BELOW DO NOT RUN (found 2026-12-03, sqlite3/PROVENANCE.md
+ * "What the port does not do"): the port answers every PRAGMA itself, so
+ * sqlite takes it as handled. journal_mode, synchronous, quick_check and
+ * cell_size_check are sqlite's defaults whatever is asked here, and the
+ * port keeps the rollback journal in RAM: a commit is NOT atomic across a
+ * power cut (ROBUSTNESS.md case 1). The statements stay as they are, the
+ * record of what was meant, until the port is changed.
+ *
+ * Since 2026-12-03 a file from the card is not trusted (ROBUSTNESS.md "A
+ * database file that is not the logger's"): every connection gets the
+ * settings sqlite.org names for an untrusted file (dl_sq_harden), and a file
+ * is resumed only when its schema is the logger's own, word for word
+ * (dl_sq_file_verdict). The only SQL text sqlite compiles here is the
+ * firmware's. Both are in data_logger_db_schema.c with the schema's
+ * words; the salvage of a set-aside file is data_logger_db_salvage.c.
  *
  * Schema: params(id, source, name UNIQUE) + records(ts, param_id,
  * value REAL) + frames(ts, id, ext, rtr, dlc, data BLOB), ts-indexed,
@@ -54,6 +66,7 @@
 
 #include "sqlite3.h"
 
+#include "data_logger_db_schema.h"
 #include "data_logger_private.h"
 
 static const char *TAG = "data_logger";
@@ -107,7 +120,7 @@ static bool rc_is_corrupt(int rc)
     return rc == SQLITE_CORRUPT || rc == SQLITE_NOTADB;
 }
 
-static esp_err_t dl_exec(sqlite3 *db, const char *sql)
+esp_err_t dl_exec(sqlite3 *db, const char *sql)
 {
     char *errmsg = NULL;
 
@@ -133,46 +146,6 @@ static esp_err_t sq_exec(dl_sq_ctx_t *c, const char *sql)
     }
 
     return err;
-}
-
-static esp_err_t sq_tables(sqlite3 *db)
-{
-    if (dl_exec(db, "CREATE TABLE IF NOT EXISTS params ("
-                "id INTEGER PRIMARY KEY, source TEXT, name TEXT, "
-                "UNIQUE(source, name));") != ESP_OK ||
-        dl_exec(db, "CREATE TABLE IF NOT EXISTS records ("
-                "ts INTEGER, param_id INTEGER, value REAL);") != ESP_OK ||
-        dl_exec(db, "CREATE TABLE IF NOT EXISTS frames ("
-                "ts INTEGER, id INTEGER, ext INTEGER, rtr INTEGER, "
-                "dlc INTEGER, data BLOB);") != ESP_OK ||
-        /* the clock stepped while the file was open (2026-10-13): rows
-           with ts <= the step's ts - delta_ms were stamped on the old clock */
-        dl_exec(db, "CREATE TABLE IF NOT EXISTS clock_steps ("
-                "ts INTEGER, delta_ms INTEGER, source TEXT);") != ESP_OK)
-    {
-        return ESP_FAIL;
-    }
-
-    return ESP_OK;
-}
-
-static esp_err_t sq_indexes(sqlite3 *db)
-{
-    if (dl_exec(db, "CREATE INDEX IF NOT EXISTS records_ts "
-                "ON records(ts);") != ESP_OK ||
-        dl_exec(db, "CREATE INDEX IF NOT EXISTS frames_ts "
-                "ON frames(ts);") != ESP_OK)
-    {
-        return ESP_FAIL;
-    }
-
-    return ESP_OK;
-}
-
-static esp_err_t sq_schema(sqlite3 *db)
-{
-    return (sq_tables(db) == ESP_OK && sq_indexes(db) == ESP_OK) ? ESP_OK
-                                                                  : ESP_FAIL;
 }
 
 /* one-row count; false = the statement failed (corrupt flagged when so) */
@@ -209,9 +182,12 @@ static bool sq_count(dl_sq_ctx_t *c, const char *sql, uint64_t *out)
     return ok;
 }
 
-/* PRAGMA quick_check(1): "ok", or a damage report. No answer at all (a
- * build with the check omitted: that was the case on 2026-09-07 and it
- * set every good file aside) counts as UNKNOWN, never as corrupt. */
+/* PRAGMA quick_check(1): "ok", or a damage report. No answer at all
+ * counts as UNKNOWN, never as corrupt: on 2026-09-07 it set every good
+ * file aside. No answer is what every build gives so far, because the
+ * port answers the PRAGMA itself (the file's head); with a port that
+ * passes it on the check ran and said "ok" in 0.8 s for a 0.5 MB file
+ * (bench, 2026-12-03). */
 static bool sq_quick_check(sqlite3 *db)
 {
     sqlite3_stmt *st = NULL;
@@ -336,10 +312,24 @@ static esp_err_t sq_open(void *ctx, const char *path, bool frames)
     }
 
     c->db = db;
+    dl_sq_harden(db);
+
+    /* a file that was on the card is the logger's own or it is not resumed
+       (a hot journal from a cut commit is rolled back by this first access) */
+    if (existing)
+    {
+        dl_sq_verdict_t v = dl_sq_file_verdict(db, path);
+
+        if (v != DL_SQ_FILE_OURS)
+        {
+            c->corrupt = (v == DL_SQ_FILE_STRANGER); /* the writer sets it aside */
+            sq_close(c);
+            return ESP_FAIL;
+        }
+    }
 
     /* a resumed file is checked before it is trusted (bounded: a few
-       seconds of card reads); a hot journal from a cut commit is rolled
-       back by this first access */
+       seconds of card reads) */
     if (existing && (uint64_t)sb.st_size <= DL_QUICKCHECK_MAX)
     {
         int64_t t0 = esp_timer_get_time();
@@ -358,7 +348,7 @@ static esp_err_t sq_open(void *ctx, const char *path, bool frames)
     if (sq_exec(c, "PRAGMA journal_mode=PERSIST;") != ESP_OK ||
         sq_exec(c, "PRAGMA synchronous=FULL;") != ESP_OK ||
         sq_exec(c, "PRAGMA temp_store=MEMORY;") != ESP_OK ||
-        sq_schema(db) != ESP_OK)
+        dl_sq_schema(db) != ESP_OK)
     {
         if (rc_is_corrupt(sqlite3_errcode(db)))
         {
@@ -398,11 +388,11 @@ static esp_err_t sq_open(void *ctx, const char *path, bool frames)
     c->ins_frame = st;
 
     /* resuming an existing file: seed the size estimates. These full
-       scans double as THE resume check: the port answers nothing to
-       PRAGMA quick_check (bench 2026-09-07), but walking each table's
-       btree surfaces SQLITE_CORRUPT on a torn file, which sets the
-       ctx's corrupt flag and fails the open (the writer sets the file
-       aside). */
+       scans double as THE resume check: PRAGMA quick_check does not run
+       (the file's head), but walking a btree surfaces SQLITE_CORRUPT on
+       a torn one, which sets the ctx's corrupt flag and fails the open
+       (the writer sets the file aside). sqlite may count a table by
+       its smallest index, so damage to the table itself can pass. */
     c->rows = 0;
     c->frame_rows = 0;
 
@@ -615,178 +605,3 @@ const dl_engine_t dl_engine_sqlite =
     .bytes = sq_bytes,
     .mark = sq_mark,
 };
-
-/* ---- salvage (ROBUSTNESS.md case 5) -------------------------------------------
-   Copy what sqlite can still read out of a set-aside file into a fresh one:
-   the params dictionary first (ids keep their meaning), then the rows in
-   rowid order, in 1000-row transactions, stopping at the first read error
-   or when the time budget is spent. Writer task only (single toucher);
-   the destination uses the fast pragmas: a crash mid-salvage leaves a
-   valid partial file that the next boot resumes, and the source is never
-   retried. */
-esp_err_t dl_sq_salvage(const char *src, const char *dst, bool frames,
-                        uint32_t budget_ms, uint32_t *rows_out)
-{
-    sqlite3 *in = NULL;
-    sqlite3 *out = NULL;
-    sqlite3_stmt *sel = NULL;
-    sqlite3_stmt *ins = NULL;
-    uint32_t rows = 0;
-    int64_t t0 = esp_timer_get_time();
-
-    *rows_out = 0;
-
-    if (sqlite3_open_v2(src, &in, SQLITE_OPEN_READONLY, NULL) != SQLITE_OK)
-    {
-        ESP_LOGW(TAG, "salvage: cannot open %s: %s", src,
-                 (in != NULL) ? sqlite3_errmsg(in) : "?");
-        sqlite3_close(in);
-        return ESP_FAIL;
-    }
-
-    unlink(dst);
-
-    /* tables only: the indexes are built once, after the copy (an index
-       maintained per insert halved the salvage rate on the bench) */
-    if (sqlite3_open(dst, &out) != SQLITE_OK ||
-        dl_exec(out, "PRAGMA journal_mode=MEMORY;") != ESP_OK ||
-        dl_exec(out, "PRAGMA synchronous=OFF;") != ESP_OK ||
-        dl_exec(out, "PRAGMA temp_store=MEMORY;") != ESP_OK || /* the index sort: no temp file on the card (bench: "disk I/O error") */
-        sq_tables(out) != ESP_OK)
-    {
-        ESP_LOGW(TAG, "salvage: cannot create %s", dst);
-        sqlite3_close(in);
-        sqlite3_close(out);
-        unlink(dst);
-        return ESP_FAIL;
-    }
-
-    if (sqlite3_prepare_v2(in, "SELECT id, source, name FROM params "
-                           "ORDER BY id;", -1, &sel, NULL) == SQLITE_OK &&
-        sqlite3_prepare_v2(out, "INSERT OR IGNORE INTO params "
-                           "(id, source, name) VALUES (?, ?, ?);", -1,
-                           &ins, NULL) == SQLITE_OK &&
-        dl_exec(out, "BEGIN;") == ESP_OK)
-    {
-        while (sqlite3_step(sel) == SQLITE_ROW)
-        {
-            sqlite3_reset(ins);
-            sqlite3_bind_int(ins, 1, sqlite3_column_int(sel, 0));
-            sqlite3_bind_text(ins, 2,
-                              (const char *)sqlite3_column_text(sel, 1), -1,
-                              SQLITE_TRANSIENT);
-            sqlite3_bind_text(ins, 3,
-                              (const char *)sqlite3_column_text(sel, 2), -1,
-                              SQLITE_TRANSIENT);
-
-            if (sqlite3_step(ins) != SQLITE_DONE)
-            {
-                break;
-            }
-        }
-
-        dl_exec(out, "COMMIT;");
-    }
-
-    sqlite3_finalize(sel);
-    sqlite3_finalize(ins);
-    sel = NULL;
-    ins = NULL;
-
-    const char *q = frames
-        ? "SELECT ts, id, ext, rtr, dlc, data FROM frames ORDER BY rowid;"
-        : "SELECT ts, param_id, value FROM records ORDER BY rowid;";
-    const char *iq = frames
-        ? "INSERT INTO frames (ts, id, ext, rtr, dlc, data) "
-          "VALUES (?, ?, ?, ?, ?, ?);"
-        : "INSERT INTO records (ts, param_id, value) VALUES (?, ?, ?);";
-
-    if (sqlite3_prepare_v2(in, q, -1, &sel, NULL) == SQLITE_OK &&
-        sqlite3_prepare_v2(out, iq, -1, &ins, NULL) == SQLITE_OK)
-    {
-        bool open_tx = dl_exec(out, "BEGIN;") == ESP_OK;
-
-        while (open_tx && sqlite3_step(sel) == SQLITE_ROW)
-        {
-            sqlite3_reset(ins);
-
-            if (frames)
-            {
-                sqlite3_bind_int64(ins, 1, sqlite3_column_int64(sel, 0));
-                sqlite3_bind_int64(ins, 2, sqlite3_column_int64(sel, 1));
-                sqlite3_bind_int(ins, 3, sqlite3_column_int(sel, 2));
-                sqlite3_bind_int(ins, 4, sqlite3_column_int(sel, 3));
-                sqlite3_bind_int(ins, 5, sqlite3_column_int(sel, 4));
-                sqlite3_bind_blob(ins, 6, sqlite3_column_blob(sel, 5),
-                                  sqlite3_column_bytes(sel, 5),
-                                  SQLITE_TRANSIENT);
-            }
-            else
-            {
-                sqlite3_bind_int64(ins, 1, sqlite3_column_int64(sel, 0));
-                sqlite3_bind_int(ins, 2, sqlite3_column_int(sel, 1));
-                sqlite3_bind_double(ins, 3, sqlite3_column_double(sel, 2));
-            }
-
-            if (sqlite3_step(ins) != SQLITE_DONE)
-            {
-                break;
-            }
-
-            rows++;
-
-            if ((rows % 5000) == 0)
-            {
-                dl_exec(out, "COMMIT;");
-
-                if ((esp_timer_get_time() - t0) / 1000 > (int64_t)budget_ms)
-                {
-                    ESP_LOGW(TAG, "salvage: time budget spent after %lu rows",
-                             (unsigned long)rows);
-                    open_tx = false;
-                    break;
-                }
-
-                open_tx = dl_exec(out, "BEGIN;") == ESP_OK;
-            }
-        }
-
-        if (open_tx)
-        {
-            dl_exec(out, "COMMIT;");
-        }
-    }
-
-    sqlite3_finalize(sel);
-    sqlite3_finalize(ins);
-    sqlite3_close(in);
-
-    if (rows > 0)
-    {
-        /* the ts index needs a sort; the port has no temp files (its VFS
-           answered "disk I/O error" on the bench), so give the sorter room
-           in PSRAM and take a miss as a warning: readers stay correct */
-        char *errmsg = NULL;
-
-        (void)sqlite3_exec(out, "PRAGMA cache_size=-4096;", NULL, NULL, NULL);
-
-        if (sqlite3_exec(out, "CREATE INDEX IF NOT EXISTS records_ts "
-                         "ON records(ts); CREATE INDEX IF NOT EXISTS frames_ts "
-                         "ON frames(ts);", NULL, NULL, &errmsg) != SQLITE_OK)
-        {
-            ESP_LOGW(TAG, "salvage: ts index not built (%s); the file is "
-                     "complete, queries just walk it", errmsg ? errmsg : "?");
-            sqlite3_free(errmsg);
-        }
-    }
-
-    sqlite3_close(out);
-
-    if (rows == 0)
-    {
-        unlink(dst);
-    }
-
-    *rows_out = rows;
-    return ESP_OK;
-}

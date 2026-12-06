@@ -7,6 +7,7 @@ idf_component_register(
          "config_backup_doc.c"
          "config_backup_copies.c"
          "config_backup_copies_read.c"
+         "config_backup_reset.c"
          "config_backup_restore.c"
          "config_backup_apply.c"
          "config_backup_http.c"
@@ -25,5 +26,5 @@ idf_component_register(
     PRIV_REQUIRES settings_manager filesystem dev_status_manager
                   http_server_manager cmdline_manager restart_tracker
                   log_manager nvs_flash esp_hw_support mbedtls fatfs
-                  esp_http_server console flash_jobs
+                  esp_http_server console flash_jobs security_log
 )

@@ -863,14 +863,17 @@ SCREENS.review=()=>{
     :W.testNote==="anyway"?line("Test failed","continuing anyway: the next screen says whether WiCAN joined")
     :line("Not tested","access point only until the restart");
   const useItem=W.use==="ha"?item("ok","Home Assistant","Automatic discovery",null,line("Home Assistant will register WiCAN after the restart."))
-    :W.use==="mqtt"?item("ok","MQTT broker",W.mqtt.url.trim(),null,line("As "+(W.mqtt.user||"anonymous"),"vehicle data every "+W.mqtt.period+" s"))
+    :W.use==="mqtt"?item("ok","MQTT broker",W.mqtt.url.trim(),null,line("As "+(W.mqtt.user||"anonymous"),"vehicle data every "+W.mqtt.period+" s"),
+        /* what the save means for the owner's data (2026-12-05, the Submit dialog's notes in this screen's words) */
+        /^mqtt:\/\//i.test(W.mqtt.url.trim())?line("The car's values go to this broker","not encrypted on the way (mqtt://)"):line("The car's values go to this broker"))
     :item("pend","Home Assistant","Skipped for now",null,line("Run Quick Setup again to add one."));
   const sta=W.wifiMode==="sta",auto=!sta&&W.apAuto;
   const link=tested?"http://"+tested.ip+"/"+resumeHash():"";
   const kv=h("ul",{class:"qs-rv"},
     item("ok","Access point",apName(),line(W.apPw?"New password":"Password kept"),
       W.noWifi?line("Stays on","the way to reach WiCAN without a home network"):sta?line("Off after the restart","hold the button 5 s to bring it up when needed"):auto?line("Off while WiCAN is on "+W.ssid,"back whenever "+W.ssid+" is lost"):null),
-    W.noWifi?item("ok","Home WiFi","None",line("Internet over the ESPNetLink"),line("Access point + Station","the access point stays on")):item(wifiState,"Home WiFi",W.ssid,line(auth,sta?"Station only":"Access point + Station"),wifiVerdict),
+    W.noWifi?item("ok","Home WiFi","None",line("Internet over the ESPNetLink"),line("Access point + Station","the access point stays on")):item(wifiState,"Home WiFi",W.ssid,line(auth,sta?"Station only":"Access point + Station"),wifiVerdict,
+      kept||pwAsked()?null:line("This page asks for no password","every device on "+W.ssid+" can open it and change everything")),
     useItem,
     ...usbReview(item,line),
     item("pend","Vehicle data","Profile, protocol and standard PIDs",null,line("Configured after the restart.")));

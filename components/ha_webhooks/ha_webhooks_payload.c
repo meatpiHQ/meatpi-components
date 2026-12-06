@@ -52,6 +52,7 @@
 #include "mdns_manager.h"
 #include "obd_chip.h"
 #include "sdkconfig.h"
+#include "settings_manager.h" /* settings_manager_json_equal */
 #include "sleep_manager.h" /* status.sleep_mode (2026-11-15) */
 #include "usb_acm_cli.h" /* usb_acm_cli_gps_get: the dongle fix */
 #include "vpn_manager.h"
@@ -440,7 +441,13 @@ static cJSON *diff_object(const cJSON *curr, const char *prev_json)
 
         if (p != NULL)
         {
-            changed = !cJSON_Compare(it, p, false);
+            /* the settings manager's walk, never cJSON_Compare(): the
+               config section is the Automate config file as stored,
+               a client's text, and the library's compare doubles its
+               time with every level of nested objects in it
+               (CVE-2026-67216, 2026-12-03). Past 12 levels a member
+               counts as changed and goes out again */
+            changed = !settings_manager_json_equal(it, p);
         }
 
         if (changed)

@@ -8,6 +8,15 @@
 > bounce), which also exercises the handler registry end to end.
 > All rows use `publish_async` (the hot path).
 
+> **The bench surface is in a bench build only (2026-12-03).** It asks for no
+> credential of its own (whoever may publish on the broker can make the unit
+> publish a burst, fetch an address and store the answer as a file), so a
+> released image does not carry it: the firmware compiles `main_bench.c` only
+> with `CONFIG_WICAN_MQTT_BENCH_SURFACE`. To measure again, build with
+> `.\build.ps1 -Bench` (the firmware repo, into `build_bench\`), load that
+> image, measure, and put the release build back (the firmware repo's
+> `testing/perf.md`).
+
 ## 1. Drain ceiling (unpaced burst: the ring fills in ~40 ms, then the
    publisher task drains at link speed; drops are the DESIGN working:
    producer-side, counted, non-blocking)

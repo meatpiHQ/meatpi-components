@@ -36,6 +36,7 @@
 #include "esp_log.h"
 
 #include "http_server_manager.h"
+#include "security_log.h"
 
 #include "config_backup_private.h"
 
@@ -312,6 +313,7 @@ static esp_err_t download_handler(httpd_req_t *req)
     httpd_resp_set_type(req, "application/json");
     httpd_resp_set_hdr(req, "Content-Disposition", disp);
     httpd_resp_set_hdr(req, "Cache-Control", "no-store");
+    cb_seclog(req, SECURITY_LOG_BACKUP_EXPORT, encrypt ? "encrypted" : "plain");
 
     if (!encrypt)
     {
@@ -418,6 +420,8 @@ static esp_err_t key_handler(httpd_req_t *req)
     httpd_resp_set_hdr(req, "Cache-Control", "no-store");
 
     esp_err_t err = httpd_resp_sendstr(req, body);
+
+    cb_seclog(req, SECURITY_LOG_BACKUP_EXPORT, "the key");
 
     if (err == ESP_OK && cb_key_mark_downloaded() != ESP_OK)
     {
@@ -639,6 +643,7 @@ static esp_err_t restore_handler(httpd_req_t *req)
                           err[0] ? err : esp_err_to_name(r));
     }
 
+    cb_seclog(req, SECURITY_LOG_BACKUP_RESTORE, "");
     return send_json(req, resp);
 }
 

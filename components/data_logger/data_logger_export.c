@@ -39,7 +39,9 @@
  * card. The route counts what it served (`/api/logger` `export{}`) and
  * tells the composition root about every read that carried rows
  * (data_logger_set_reader_cb: main hands it to sleep_manager, which keeps
- * a counting device awake a little longer so a backfill can finish).
+ * a counting device awake a little longer so a backfill can finish), and
+ * who the reader was (data_logger_set_audit_cb, 2026-12-05: main files a
+ * read of the recorded data in the security log).
  *
  * /sd reads are httpd-task-safe (only internal flash has the cache
  * corollary); the counters are plain RAM.
@@ -52,9 +54,12 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 
+#include "esp_attr.h"
 #include "esp_http_server.h"
 #include "esp_log.h"
 #include "esp_timer.h"
+
+#include "http_server_manager.h"
 
 #include "data_logger.h"
 #include "data_logger_private.h"
@@ -80,6 +85,7 @@ static struct
 } s_export;
 
 static data_logger_reader_cb_t s_reader_cb;
+static data_logger_audit_cb_t  s_audit_cb EXT_RAM_BSS_ATTR;
 
 /* the walker's sink: one HTTP chunk per line */
 static bool export_send(void *ctx, const char *data, size_t len)
@@ -445,6 +451,12 @@ esp_err_t dl_export_get_handler(struct httpd_req *req)
     dl_export_note_read(aborted ? 0 : rows,
                         (uint32_t)(DL_EXPORT_BYTE_CAP - bytes_left), cur_epoch,
                         off);
+
+    if (rows > 0)
+    {
+        /* rows left the device, also when the client went away half way */
+        dl_audit(DATA_LOGGER_AUDIT_EXPORT, req);
+    }
     ESP_LOGD(TAG, "export: %lu rows, %s more, cursor %s%s",
              (unsigned long)rows, more ? "" : "no", s_export.last_cursor,
              aborted ? " (client gone)" : "");
@@ -487,5 +499,28 @@ void dl_export_stats(data_logger_stats_t *out)
 esp_err_t data_logger_set_reader_cb(data_logger_reader_cb_t cb)
 {
     s_reader_cb = cb;
+    return ESP_OK;
+}
+
+void dl_audit(data_logger_audit_t what, struct httpd_req *req)
+{
+    char who[40] = ""; /* an IPv6 address written out in full */
+
+    if (s_audit_cb == NULL)
+    {
+        return;
+    }
+
+    if (req != NULL)
+    {
+        http_server_manager_peer_text(req, who, sizeof(who));
+    }
+
+    s_audit_cb(what, who);
+}
+
+esp_err_t data_logger_set_audit_cb(data_logger_audit_cb_t cb)
+{
+    s_audit_cb = cb;
     return ESP_OK;
 }

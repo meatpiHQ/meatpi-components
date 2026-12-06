@@ -3,9 +3,9 @@
 The component's four pure files (no esp_cache, esp_timer, NVS or panic
 hooks), IDF `linux` target. Run via `.\test.ps1 host restart_tracker`.
 
-## What is covered (46 tests)
+## What is covered (49 tests)
 
-### `test_core.c`: the restart history (`restart_tracker_core.c`), 8 tests
+### `test_core.c`: the restart history (`restart_tracker_core.c`), 8 tests, and the pre-restart hooks, 3 tests
 
 | Case | What it proves |
 |---|---|
@@ -17,6 +17,9 @@ hooks), IDF `linux` target. Run via `.\test.ps1 host restart_tracker`.
 | CRC detects tamper | one flipped bit invalidates the state |
 | tuning guard clobber is harmless | the 64 sacrificial bytes may be overwritten at every boot |
 | invalid time stored as zero | pre-2024 clock → timestamp 0 + time_valid 0 |
+| hooks run in registration order, once each | a function registered twice is kept once; the reason, the source and the flags reach each hook (the three hook rows were missing from this table until 2026-12-05) |
+| a full table refuses one more | `RESTART_TRACKER_PRE_RESTART_HOOKS` functions fit, the next gets `ESP_ERR_NO_MEM`, one that is already in is fine (the table grew on 2026-12-04, so the case counts against the constant, not against a number) |
+| null and empty | no function and no table are refused (`ESP_ERR_INVALID_ARG`); an empty table and no table at all run nothing |
 
 ### `test_crash_core.c`: the crash note (`restart_tracker_crash_core.c`), 15 tests
 
@@ -64,6 +67,6 @@ refused; the summary line of each kind; text made printable; kind names.
 ## Expected result
 
 ```
-46 Tests 0 Failures 0 Ignored
+49 Tests 0 Failures 0 Ignored
 OK
 ```

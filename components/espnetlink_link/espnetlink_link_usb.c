@@ -48,6 +48,7 @@
 #include "cJSON.h"
 #include "http_client_manager.h"
 #include "restart_tracker.h"
+#include "settings_manager.h" /* settings_manager_json_equal */
 #include "usb_host_manager.h"
 #include "wifi_manager.h"
 
@@ -387,7 +388,7 @@ static int ensure_dongle_setting(const char *path, const char *key,
 
     const cJSON *cur = cJSON_GetObjectItemCaseSensitive(obj, key);
 
-    if (cur != NULL && cJSON_Compare(cur, want, true))
+    if (cur != NULL && settings_manager_json_equal(cur, want))
     {
         /* the GET returns the PERSISTED (staged) document: a value that
          * matches but carries pending_reboot=true was staged by an

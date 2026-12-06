@@ -168,6 +168,23 @@ bool filesystem_exists(const char *path);
 /** Delete a file (or an empty directory). ESP_ERR_NOT_FOUND if missing. */
 esp_err_t filesystem_delete(const char *path);
 
+/**
+ * Delete the directory @p path with everything in it (2026-12-04: the
+ * factory reset that also erases what the device wrote to the SD card).
+ * Never a whole backend: "/data" and "/sd" themselves are refused
+ * (ESP_ERR_INVALID_ARG; /data has filesystem_wipe()). Nothing may hold a
+ * file of the tree open: the caller's business (the factory reset calls it
+ * before the components that write there are started). Files are deleted,
+ * not overwritten. @p out_files (nullable): the files that were removed,
+ * also when the call fails half way.
+ *
+ * @return ESP_OK the tree is gone; ESP_ERR_NOT_FOUND there was none;
+ *         ESP_ERR_INVALID_ARG a bad path, a root, or a file;
+ *         ESP_ERR_INVALID_STATE the backend is not mounted; ESP_FAIL
+ *         something could not be removed.
+ */
+esp_err_t filesystem_delete_tree(const char *path, uint32_t *out_files);
+
 /** Create @p dir_path and any missing parents. Existing dir is ESP_OK. */
 esp_err_t filesystem_mkdirs(const char *dir_path);
 
@@ -178,11 +195,24 @@ esp_err_t filesystem_list(const char *dir_path, filesystem_list_cb_t cb,
 /**
  * Paths the generic HTTP file surface (/api/fs, the Files page) must not
  * reach: the certificate sets and the device's own backup copies, which
- * hold key material (config_backup, 2026-10-11). True for the folder
+ * hold key material (config_backup, 2026-10-11), and the security log's
+ * files, which nobody rewrites or erases over HTTP (2026-12-04). True
+ * for the folder
  * itself and anything under it; /sd compares without case (FAT). Pure:
  * the component's own API (and every other component) is unaffected.
  */
 bool filesystem_api_hidden(const char *path);
+
+/**
+ * Paths that hold what the device recorded about its user: the data
+ * logger's folder on the card (`/sd/logs`, the trip logs and what the
+ * tracks are made from). A route of the HTTP file surface that hands a file
+ * of it out, removes one or replaces one files that in the security log
+ * (api_http, 2026-12-05). True for the folder itself and anything under
+ * it, without case (FAT). Pure, like filesystem_api_hidden(); the path is
+ * as reachable as before.
+ */
+bool filesystem_api_recorded(const char *path);
 
 /**
  * Validated streaming open (for chunked serving: http_server_manager).

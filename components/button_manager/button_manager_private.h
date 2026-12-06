@@ -51,6 +51,21 @@ void btn_press_reset(btn_press_t *p);
  *  releasing re-arms. */
 bool btn_press_step(btn_press_t *p, bool pressed, uint32_t hold_ticks);
 
+/** What a poll tick made of the button (2026-12-05: the short press). */
+typedef enum
+{
+    BTN_EVENT_NONE = 0,
+    BTN_EVENT_LONG,   /* held for the hold time: once per press            */
+    BTN_EVENT_SHORT,  /* let go after a short press                        */
+} btn_event_t;
+
+/** btn_press_step() and the short press: BTN_EVENT_SHORT at the release of
+ *  a press that was down for @p short_min to @p short_max ticks. Shorter
+ *  is a glitch, longer is a hold that was given up, and the release behind
+ *  a long press is none either. */
+btn_event_t btn_press_event(btn_press_t *p, bool pressed, uint32_t hold_ticks,
+                            uint32_t short_min, uint32_t short_max);
+
 /* ---- settings (button_manager_settings.c) ----------------------------------- */
 
 esp_err_t btn_settings_register(void);

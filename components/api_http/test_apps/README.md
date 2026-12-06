@@ -63,8 +63,10 @@ TEST DONE
 ```
 
 Phase 2 cleans up (restores `api_test` defaults, deletes the marker), so
-re-runs behave identically. Last verified green: 2026-11-29 on WiCAN Pro
-(every marker above, `errors=0`).
+re-runs behave identically. Last verified green: 2026-12-05 on WiCAN Pro
+(every marker above, `errors=0`; two W lines, both expected: the restart
+tracker's `prev state invalid` at the first start behind the flash and the
+settings manager's refusal that `PUT-BAD` asks for).
 
 **The app starts the flash worker, as main does** (`flash_jobs_init()`, since
 2026-11-29). The server task's stack is in PSRAM since 2026-10-31 and every

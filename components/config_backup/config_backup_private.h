@@ -309,6 +309,11 @@ esp_err_t cb_unseal(const uint8_t *key, const char *aad,
 esp_err_t cb_hmac(const uint8_t *key, const void *data, size_t len,
                   uint8_t out[CB_HMAC_LEN]);
 size_t    cb_b64_size(size_t n);  /* chars for n bytes, NUL included */
+
+/** A backup handed out or put back, into the security log: the request's
+ *  peer and a word for what (config_backup.c). @p event is a
+ *  security_log_event_t. */
+void      cb_seclog(void *req, int event, const char *what);
 esp_err_t cb_b64_encode(const uint8_t *in, size_t n, char *out,
                         size_t out_size, size_t *out_len);
 esp_err_t cb_b64_decode(const char *in, size_t n, uint8_t *out,
@@ -329,6 +334,10 @@ esp_err_t cb_doc_build(uint32_t mask, bool redact, cb_buf_t *out);
 esp_err_t cb_doc_part_status(cb_part_t part, cJSON *into);
 
 /* ---- the copies (config_backup_copies.c, config_backup_copies_read.c) ------------- */
+
+/* config_backup_reset.c: a factory reset and the boots after it */
+bool      cb_boot_follows_factory_reset(void);
+bool      cb_reset_noted_take(void); /* the note of an earlier boot, once */
 
 esp_err_t cb_copies_start(void);
 void      cb_copies_stop(void);

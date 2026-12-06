@@ -26,6 +26,13 @@
  *        reboot-to-apply): the field table, on_validate (the URL rules,
  *        the certificate set's name), on_apply (the boot-applied config
  *        and the console command behind `cli`).
+ *
+ *        2026-12-04: `developer_mode`, off by default (a new key with a
+ *        default: no version bump, standard 5). On, an uploaded image is
+ *        taken without MeatPi's signature (ota_manager asks through
+ *        fw_update_developer_mode()); an update from the manifest never is.
+ *        Reboot-to-apply like every setting, and off again after a factory
+ *        reset.
  */
 #include "fw_update_private.h"
 
@@ -49,6 +56,7 @@ static const settings_field_t FIELDS[] =
     SETTINGS_STR_LEN ("base_url",         8, 128, FWU_DEFAULT_BASE_URL),
     SETTINGS_STR     ("cert_set",         24, ""),
     SETTINGS_BOOL    ("cli",              true),
+    SETTINGS_BOOL    ("developer_mode",   false),
 };
 /* clang-format on */
 
@@ -77,24 +85,23 @@ static bool cert_set_name_ok(const char *s)
     return true;
 }
 
-/** The base URL: https, or http only away from the default (a bench
- *  root), a trailing slash, printable ASCII. */
+/** The base URL: http(s)://host/..., a trailing slash, printable ASCII.
+ *
+ *  Plain http is NOT refused here, and that is on purpose (2026-12-04, when
+ *  updates went https only): this check runs at every start too, and a
+ *  refusal there throws every setting of the component back to its
+ *  default. A device that has a plain http address stored (a bench root
+ *  was allowed until then) keeps it as typed; the fetch path asks nothing
+ *  over it (`not_https`), the status says so, and the page explains. */
 static esp_err_t check(const cJSON *settings, char *err, size_t err_len)
 {
     const char *base = str_of(settings, "base_url", FWU_DEFAULT_BASE_URL);
     const char *cert = str_of(settings, "cert_set", "");
-    bool http = false;
 
-    if (!fwu_base_url_valid(base, &http))
+    if (!fwu_base_url_valid(base, NULL))
     {
         snprintf(err, err_len, "base_url must be http(s)://host/... ending "
                  "with a slash, printable ASCII");
-        return ESP_ERR_INVALID_ARG;
-    }
-
-    if (http && strcmp(base, FWU_DEFAULT_BASE_URL) == 0)
-    {
-        snprintf(err, err_len, "the default manifest root is https only");
         return ESP_ERR_INVALID_ARG;
     }
 
@@ -146,7 +153,25 @@ static esp_err_t on_apply(const cJSON *settings)
     strlcpy(c.base_url, str_of(settings, "base_url", FWU_DEFAULT_BASE_URL),
             sizeof(c.base_url));
     (void)fwu_base_url_valid(c.base_url, &c.base_is_http);
+
+    if (c.base_is_http)
+    {
+        /* kept as stored, not used: said here once, not at every check */
+        ESP_LOGW(TAG, "base_url is plain http: updates go over https only, "
+                 "nothing is asked over this address");
+    }
+
     strlcpy(c.cert_set, str_of(settings, "cert_set", ""), sizeof(c.cert_set));
+    /* true and nothing else switches it on */
+    c.developer_mode =
+        cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(settings, "developer_mode"));
+
+    if (c.developer_mode)
+    {
+        /* a state the owner chose and should see in a log */
+        ESP_LOGW(TAG, "developer mode is ON: an uploaded firmware is taken "
+                 "without MeatPi's signature");
+    }
 
     s_cfg = c;
     s_configured = true;
@@ -188,4 +213,9 @@ const fwu_config_t *fwu_settings_config(void)
 bool fwu_settings_is_configured(void)
 {
     return s_configured;
+}
+
+bool fw_update_developer_mode(void)
+{
+    return s_configured && s_cfg.developer_mode;
 }

@@ -103,3 +103,35 @@ TEST DONE
 A power-on or the flasher's reset starts the run at step 0; any other reset
 is the run's own next boot. Last verified: 2026-10-05 on WiCAN Pro, IDF
 v6.0.2 (`RT TARGET PASS`, 79 checks; stage B 242 us).
+
+**2026-12-05: step 7 fails when the app is built with ESP-IDF 6.1, and passes
+with 6.0.2, on the same sources.** The firmware builds with 6.1 since
+2026-10-27 and this app had not been run on it (its build folder was still
+the one of 6.0.2). Four runs that day on the bench unit, one after the
+other: 6.1 `RT TARGET FAIL (2 of 85 checks): step7_int_wdt_cpu1, summary`,
+6.0.2 `RT TARGET PASS (85 checks)`, 6.1 again the same two red checks, and
+6.1 with the watchdog period of the firmware (below) the same two. What
+step 7 does: a task pinned to core 1 switches its interrupts off and spins.
+With 6.0.2 the console says `Core  1 panic'ed (Interrupt wdt timeout on
+CPU1)` and the note reads core 1, task `rt_spin`, the spin function first in
+the backtrace. With 6.1 the console says `Core  0 panic'ed (Interrupt wdt
+timeout on CPU0)` and the note reads core 0, task `IDLE0`, with the spinner
+under `core 1 meanwhile`. The note is the console's in both (the checks
+`pc_is_the_register_dumps`, `backtrace_is_the_consoles` and
+`other_core_is_the_consoles` pass in every run): what changed is which core
+ESP-IDF names, so a hang of the second core is filed under the first one on
+a 6.1 build, and the task that hung is the one in the second backtrace. Why
+6.1 does so was NOT found: its panic handler and `int_wdt.c` differ from
+6.0.2 in build guards and sleep retention only, and the handler that picks
+the core (`highint_hdl.S`) is the same file. The watchdog period is not it:
+a fresh configuration with PSRAM gets 800 ms with 6.1 (300 ms with 6.0.2,
+and 300 ms in the firmware, whose kept `sdkconfig` holds that value), and
+the fourth run, with 300 ms set in the app's generated `sdkconfig` for that
+run alone, read the same. Nothing is changed here: neither the step's
+expectation nor the tracker.
+
+**The same day, ESP-IDF 6.1.1 (released that week): the same.** A fifth
+run, the app built with 6.1.1 (`-Idf 6.1.1`, the app says `ESP-IDF:
+v6.1.1`): `RT TARGET FAIL (2 of 85 checks): step7_int_wdt_cpu1, summary`,
+the console `Core  0 panic'ed (Interrupt wdt timeout on CPU0)`, the note
+core 0. The patch release does not change which core is named.

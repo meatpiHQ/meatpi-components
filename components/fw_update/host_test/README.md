@@ -35,4 +35,4 @@ Covers the PURE core only (`fw_update_version.c`, `fw_update_core.c`,
 
 Run: `.\test.ps1 host fw_update` on the Pi, or without it
 `bash tools/testbench/host_gcc_wsl.sh fw_update` from WSL (gcc + ASan).
-Expected: Unity `18 Tests 0 Failures 0 Ignored` (2026-10-19: + the image head parser the dongle relay reads a staged image with, `test_image.c`).
+Expected: Unity `18 Tests 0 Failures 0 Ignored` (2026-10-19: + the image head parser the dongle relay reads a staged image with, `test_image.c`; 2026-12-05: the job record's codec, the boot decision table and the state words are in `test_record.c`, the file size rule, the count is the same).

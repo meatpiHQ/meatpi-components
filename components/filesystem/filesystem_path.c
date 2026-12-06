@@ -188,16 +188,28 @@ esp_err_t fs_path_parent(const char *path, char *out, size_t out_len)
     return ESP_OK;
 }
 
-/* the folders the HTTP file surface never reaches (key material lives there) */
-static const struct
+/** A folder some rule of the HTTP file surface is about. */
+typedef struct
 {
     const char *prefix;
     bool        fold_case; /* FAT on the card is case-insensitive */
-} HIDDEN[] =
+} fs_api_folder_t;
+
+/* the folders the HTTP file surface never reaches (key material lives there) */
+static const fs_api_folder_t HIDDEN[] =
 {
     { "/data/certs",   false },
     { "/data/backups", false },
+    { "/data/seclog",  false }, /* the security log: no route writes or erases it */
     { "/sd/backups",   true  },
+};
+
+/* the folders that hold what the device recorded about its user (the data
+   logger's trip logs): a route that hands a file of one out, removes one or
+   replaces one says so in the security log */
+static const fs_api_folder_t RECORDED[] =
+{
+    { "/sd/logs", true },
 };
 
 static int prefix_cmp(const char *a, const char *b, size_t n, bool fold)
@@ -222,17 +234,18 @@ static int prefix_cmp(const char *a, const char *b, size_t n, bool fold)
     return 0;
 }
 
-bool filesystem_api_hidden(const char *path)
+/** Whether @p path is one of the @p n folders of @p table or lies under one. */
+static bool in_folders(const char *path, const fs_api_folder_t *table, size_t n)
 {
     if (path == NULL)
     {
         return false;
     }
 
-    for (size_t i = 0; i < sizeof(HIDDEN) / sizeof(HIDDEN[0]); i++)
+    for (size_t i = 0; i < n; i++)
     {
-        size_t len = strlen(HIDDEN[i].prefix);
-        int    cmp = prefix_cmp(path, HIDDEN[i].prefix, len, HIDDEN[i].fold_case);
+        size_t len = strlen(table[i].prefix);
+        int    cmp = prefix_cmp(path, table[i].prefix, len, table[i].fold_case);
 
         if (cmp == 0 && (path[len] == '\0' || path[len] == '/'))
         {
@@ -241,6 +254,16 @@ bool filesystem_api_hidden(const char *path)
     }
 
     return false;
+}
+
+bool filesystem_api_hidden(const char *path)
+{
+    return in_folders(path, HIDDEN, sizeof(HIDDEN) / sizeof(HIDDEN[0]));
+}
+
+bool filesystem_api_recorded(const char *path)
+{
+    return in_folders(path, RECORDED, sizeof(RECORDED) / sizeof(RECORDED[0]));
 }
 
 bool fs_region_is_blank(const uint8_t *buf, size_t len)

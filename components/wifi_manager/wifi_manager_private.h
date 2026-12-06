@@ -476,6 +476,11 @@ extern bool wm_sta_last_resort;
  *  gateway IP, DHCP server. */
 esp_err_t wm_ap_apply_side(const wm_config_t *cfg);
 
+/** The setup window's access point (wifi_manager_setup.c, pure): @p cfg
+ *  becomes access point only, WPA3 only, one station, the name shown. The
+ *  name, the password, the channel and the address stay as they are. */
+void wm_setup_shape(wm_config_t *cfg);
+
 /** In APSTA, mirror the channel the station is on into the AP config; put
  *  off while a client is on the AP (wm_ap_channel_stale). */
 void wm_ap_sync_channel_to_sta(void);
@@ -527,6 +532,10 @@ esp_err_t wm_settings_register(void);
 #define WM_AP_PASSWORD_DEFAULT "@meatpi#"
 
 const wm_config_t *wm_settings_config(void);
+
+/** The same config, to be changed: for wifi_manager_setup_ap() alone,
+ *  before the start. */
+wm_config_t *wm_settings_config_mut(void);
 
 /* wifi_manager_events.c: the wifi.sta event + ${wifi.ssid} value */
 void wm_events_register(void);

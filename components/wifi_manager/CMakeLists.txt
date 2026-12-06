@@ -14,6 +14,7 @@
          "wifi_manager_events.c"
          "wifi_manager_trial.c"
          "wifi_manager_try.c"
+         "wifi_manager_setup.c"
     INCLUDE_DIRS "include"
     PRIV_INCLUDE_DIRS "."
     # public header exposes only esp_err + FreeRTOS event-group types

@@ -1,0 +1,12 @@
+# Software list entry (esp-idf-sbom). wireguard-lwip has no releases and no name in
+# the vulnerability database (checked 2026-12-03): the version says which copy
+# this is, the keyword is what the extended scan searches for.
+name: wireguard-lwip
+version: 0+microlink.2.1.0
+supplier: 'Organization: MeatPi Electronics'
+originator: 'Person: Daniel Hope'
+description: WireGuard for lwIP by smartalock, the copy shipped with microlink 2.1.0, with local changes (see esp_wireguard/PROVENANCE.md and microlink/PROVENANCE.md). Holds reference C code for BLAKE2s, ChaCha20-Poly1305 and X25519.
+repository: https://github.com/smartalock/wireguard-lwip
+license: BSD-3-Clause AND MIT
+cve-keywords:
+  - wireguard-lwip

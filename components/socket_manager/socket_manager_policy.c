@@ -82,6 +82,7 @@ esp_err_t smp_parse_server(const cJSON *item, smp_server_cfg_t *out)
     const cJSON *maxc = cJSON_GetObjectItemCaseSensitive(item, "max_clients");
     const cJSON *keep = cJSON_GetObjectItemCaseSensitive(item, "keepalive_s");
     const cJSON *ena = cJSON_GetObjectItemCaseSensitive(item, "enabled");
+    const cJSON *lan = cJSON_GetObjectItemCaseSensitive(item, "allow_lan");
 
     if (!cJSON_IsString(name) || !cJSON_IsString(proto) ||
         !cJSON_IsNumber(port) || !name_is_valid(name->valuestring))
@@ -96,6 +97,52 @@ esp_err_t smp_parse_server(const cJSON *item, smp_server_cfg_t *out)
     out->max_clients = cJSON_IsNumber(maxc) ? (uint8_t)maxc->valuedouble : 2;
     out->keepalive_s = cJSON_IsNumber(keep) ? (uint16_t)keep->valuedouble : 30;
     out->enabled = cJSON_IsTrue(ena);
+    out->allow_lan = cJSON_IsTrue(lan);
+    return ESP_OK;
+}
+
+esp_err_t smp_migrate(uint32_t from_version, cJSON *settings)
+{
+    cJSON *servers = NULL;
+    cJSON *item = NULL;
+
+    if (!cJSON_IsObject(settings))
+    {
+        return ESP_ERR_INVALID_ARG;
+    }
+
+    if (from_version >= 2)
+    {
+        return ESP_OK;
+    }
+
+    servers = cJSON_GetObjectItemCaseSensitive(settings, "servers");
+
+    if (!cJSON_IsArray(servers))
+    {
+        return ESP_OK; /* nothing stored: the defaults fill it in */
+    }
+
+    cJSON_ArrayForEach(item, servers)
+    {
+        if (!cJSON_IsObject(item) ||
+            cJSON_GetObjectItemCaseSensitive(item, "allow_lan") != NULL)
+        {
+            continue;
+        }
+
+        /* version 1 answered every network. A server that was switched on
+           keeps doing so: the unit keeps what it had. One that was switched
+           off was nobody's way in, and gets what a new unit has */
+        bool was_on = cJSON_IsTrue(
+            cJSON_GetObjectItemCaseSensitive(item, "enabled"));
+
+        if (cJSON_AddBoolToObject(item, "allow_lan", was_on) == NULL)
+        {
+            return ESP_ERR_NO_MEM;
+        }
+    }
+
     return ESP_OK;
 }
 

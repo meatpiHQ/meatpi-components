@@ -4,6 +4,7 @@ idf_component_register(
          "log_sinks_core.c"
          "log_sinks_file.c"
          "log_sinks_settings.c"
+         "log_sinks_migrate.c"
          "log_sinks_cli.c"
     INCLUDE_DIRS "include"
     PRIV_INCLUDE_DIRS "."
@@ -15,6 +16,8 @@ idf_component_register(
     # log_manager at start; settings gates all default false.
     # tx_backlog + esp_timer: what a TCP tail client has not taken yet (the
     # ring, the pool, the push that never blocks) and its stall clock.
+    # net_origin: where a tail client came from (tcp_allow_lan).
     PRIV_REQUIRES log_manager settings_manager websocket_manager
                   external_storage cmdline_manager lwip tx_backlog esp_timer
+                  net_origin
 )

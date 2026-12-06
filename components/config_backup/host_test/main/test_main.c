@@ -143,6 +143,12 @@ static void test_secret_rule(void)
     TEST_ASSERT_TRUE(cb_key_is_secret("mqtt_manager", "username"));
     TEST_ASSERT_TRUE(cb_key_is_secret("espnetlink", "apn_user"));
     TEST_ASSERT_TRUE(cb_key_is_secret("ha_webhooks", "url2"));
+    /* 2026-12-03: the SIM PIN and the Bluetooth passkey, in their own
+       components only */
+    TEST_ASSERT_TRUE(cb_key_is_secret("espnetlink", "sim_pin"));
+    TEST_ASSERT_TRUE(cb_key_is_secret("ble_manager", "passkey"));
+    TEST_ASSERT_FALSE(cb_key_is_secret("ble_central_bench", "passkey"));
+    TEST_ASSERT_FALSE(cb_key_is_secret("wifi_manager", "sim_pin"));
     TEST_ASSERT_FALSE(cb_key_is_secret("vpn_manager", "peer_public_key"));
     TEST_ASSERT_FALSE(cb_key_is_secret("mqtt_manager", "url"));
     TEST_ASSERT_FALSE(cb_key_is_secret("wifi_manager", "sta_ssid"));
@@ -209,6 +215,78 @@ static void test_unredact_tolerates_missing_stored(void)
     cb_unredact(in, NULL, "wifi_manager");
     TEST_ASSERT_EQUAL_STRING("", cJSON_GetObjectItem(in, "sta_password")->valuestring);
     cJSON_Delete(in);
+}
+
+static void test_redact_secret_number_reads_null(void)
+{
+    const char *doc = "{\"ble_manager\":{\"version\":5,\"data\":{\"enabled\":true,"
+                      "\"passkey\":482917,\"tx_power_dbm\":9}},"
+                      "\"espnetlink\":{\"version\":3,\"data\":{\"apn\":\"internet\","
+                      "\"sim_pin\":\"1234\",\"gps_poll_s\":5}},"
+                      "\"ble_central_bench\":{\"version\":1,\"data\":{\"passkey\":123456}}}";
+    cJSON *root = cJSON_Parse(doc);
+
+    TEST_ASSERT_NOT_NULL(root);
+    cb_redact_settings(root);
+
+    cJSON *ble = cJSON_GetObjectItem(cJSON_GetObjectItem(root, "ble_manager"), "data");
+
+    /* the key stays (a file that left it out would be read as "the default
+       passkey" by a restore) and its value is null */
+    TEST_ASSERT_NOT_NULL(cJSON_GetObjectItem(ble, "passkey"));
+    TEST_ASSERT_TRUE(cJSON_IsNull(cJSON_GetObjectItem(ble, "passkey")));
+    TEST_ASSERT_EQUAL_INT(9, cJSON_GetObjectItem(ble, "tx_power_dbm")->valueint);
+
+    cJSON *nl = cJSON_GetObjectItem(cJSON_GetObjectItem(root, "espnetlink"), "data");
+
+    TEST_ASSERT_EQUAL_STRING("", cJSON_GetObjectItem(nl, "sim_pin")->valuestring);
+    TEST_ASSERT_EQUAL_STRING("internet", cJSON_GetObjectItem(nl, "apn")->valuestring);
+    TEST_ASSERT_EQUAL_INT(5, cJSON_GetObjectItem(nl, "gps_poll_s")->valueint);
+
+    /* the same key in a component that is not named stays a number */
+    cJSON *bench = cJSON_GetObjectItem(cJSON_GetObjectItem(root, "ble_central_bench"), "data");
+
+    TEST_ASSERT_EQUAL_INT(123456, cJSON_GetObjectItem(bench, "passkey")->valueint);
+
+    char *text = cJSON_PrintUnformatted(root);
+
+    TEST_ASSERT_NOT_NULL(text);
+    TEST_ASSERT_NULL(strstr(text, "482917"));
+    TEST_ASSERT_NULL(strstr(text, "1234\""));
+    cJSON_free(text);
+    cJSON_Delete(root);
+}
+
+static void test_unredact_secret_number_takes_stored(void)
+{
+    cJSON *stored = cJSON_Parse("{\"enabled\":false,\"passkey\":482917}");
+    cJSON *in = cJSON_Parse("{\"enabled\":true,\"passkey\":null}");
+
+    cb_unredact(in, stored, "ble_manager");
+    TEST_ASSERT_TRUE(cJSON_IsNumber(cJSON_GetObjectItem(in, "passkey")));
+    TEST_ASSERT_EQUAL_INT(482917, cJSON_GetObjectItem(in, "passkey")->valueint);
+    TEST_ASSERT_TRUE(cJSON_IsTrue(cJSON_GetObjectItem(in, "enabled")));
+    cJSON_Delete(in);
+
+    /* a number in the file is the file's passkey, 0 included */
+    in = cJSON_Parse("{\"passkey\":0}");
+    cb_unredact(in, stored, "ble_manager");
+    TEST_ASSERT_TRUE(cJSON_IsNumber(cJSON_GetObjectItem(in, "passkey")));
+    TEST_ASSERT_EQUAL_INT(0, cJSON_GetObjectItem(in, "passkey")->valueint);
+    cJSON_Delete(in);
+
+    /* null on a key that is no secret is left for the validator */
+    in = cJSON_Parse("{\"tx_power_dbm\":null}");
+    cb_unredact(in, stored, "ble_manager");
+    TEST_ASSERT_TRUE(cJSON_IsNull(cJSON_GetObjectItem(in, "tx_power_dbm")));
+    cJSON_Delete(in);
+
+    /* nothing stored for the key: null stays (the validator says why) */
+    in = cJSON_Parse("{\"passkey\":null}");
+    cb_unredact(in, cJSON_GetObjectItem(stored, "enabled"), "ble_manager");
+    TEST_ASSERT_TRUE(cJSON_IsNull(cJSON_GetObjectItem(in, "passkey")));
+    cJSON_Delete(in);
+    cJSON_Delete(stored);
 }
 
 /* ---- names ----------------------------------------------------------------------------------- */
@@ -576,6 +654,8 @@ void app_main(void)
     RUN_TEST(test_redact_walks_nested_and_arrays);
     RUN_TEST(test_unredact_takes_stored_by_name_and_index);
     RUN_TEST(test_unredact_tolerates_missing_stored);
+    RUN_TEST(test_redact_secret_number_reads_null);
+    RUN_TEST(test_unredact_secret_number_takes_stored);
     RUN_TEST(test_name_rules);
     RUN_TEST(test_left_out_list_keeps_names_then_counts);
     RUN_TEST(test_set_and_vehicle_key_rules);

@@ -100,6 +100,15 @@ static esp_err_t fetch_doc(const fwu_config_t *cfg, const char *url,
     memset(out, 0, sizeof(*out));
     out->status = -1;
 
+    if (!fwu_url_is_https(url))
+    {
+        /* the release list goes over https and nothing else (2026-12-04).
+           A plain http base_url is a value a device may have stored: the
+           setting keeps it, and nothing is asked over it */
+        snprintf(out->code, sizeof(out->code), "not_https");
+        return ESP_ERR_NOT_ALLOWED;
+    }
+
     if (etag != NULL && etag[0] != '\0')
     {
         snprintf(inm, sizeof(inm), "If-None-Match: %s", etag);
@@ -210,7 +219,13 @@ esp_err_t fwu_fetch_manifest(const fwu_config_t *cfg, const char *device_type,
 
     esp_err_t err = fetch_doc(cfg, url, etag, FWU_MANIFEST_CAP, 2, out);
 
-    if (err != ESP_OK)
+    if (err == ESP_ERR_NOT_ALLOWED)
+    {
+        /* a plain http address: said once at the start (the settings), not
+           at every check the schedule makes */
+        ESP_LOGD(TAG, "manifest %s: %s", url, out->code);
+    }
+    else if (err != ESP_OK)
     {
         ESP_LOGW(TAG, "manifest %s: %s (%s, status %d)", url, out->code,
                  esp_err_to_name(err), out->status);
@@ -327,6 +342,13 @@ static void code_from_session(char *code, char *detail)
     else if (strcmp(st.error, "image validation failed") == 0)
     {
         snprintf(code, FW_UPDATE_CODE_LEN, "image_invalid");
+    }
+    else if (strncmp(st.error, "this firmware", 13) == 0)
+    {
+        /* the image's signature (2026-12-04): not signed, signed by a key
+           this firmware does not know, or a signature that does not hold.
+           The session's sentence is the detail. */
+        snprintf(code, FW_UPDATE_CODE_LEN, "bad_signature");
     }
     else
     {
@@ -474,6 +496,14 @@ esp_err_t fwu_fetch_image(const fwu_release_t *r, const fwu_config_t *cfg,
     {
         snprintf(code, FW_UPDATE_CODE_LEN, "manifest_invalid");
         return ESP_ERR_INVALID_ARG;
+    }
+
+    if (!fwu_url_is_https(r->url))
+    {
+        /* the parser drops such a release; the rule is said again where the
+           request is made, so that no other path can reach the network */
+        snprintf(code, FW_UPDATE_CODE_LEN, "not_https");
+        return ESP_ERR_NOT_ALLOWED;
     }
 
     for (int i = 0; i < FWU_IMAGE_ATTEMPTS; i++)

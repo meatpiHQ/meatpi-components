@@ -3,6 +3,7 @@ idf_component_register(
          "websocket_manager_settings.c"
          "websocket_manager_ws.c"
          "websocket_manager_tx.c"
+         "websocket_manager_secure.c"
          "websocket_manager_rx.c"
          "websocket_manager_policy.c"
     INCLUDE_DIRS "include"

@@ -23,9 +23,11 @@
 /**
  * @file button_manager.c
  * @brief Lifecycle + the polled button task. NO interrupts by design
- *        (meatpi 2026-07-19): a 1 s gpio_get_level poll (the legacy
- *        config_mode.c cadence) is plenty for a human hold and immune
- *        to ISR/glitch classes.
+ *        (meatpi 2026-07-19): a gpio_get_level poll is plenty for a human
+ *        hand and immune to ISR/glitch classes. The poll was 1 s (the
+ *        legacy config_mode.c cadence) while the hold was the only
+ *        gesture; it is 50 ms since the short press (2026-12-05), which
+ *        must be seen at least twice in a row to count.
  */
 #include "button_manager.h"
 
@@ -40,9 +42,13 @@
 
 static const char *TAG = "button_manager";
 
-#define BTN_TICK_MS 1000 /* legacy CONFIG_MODE_TICK_MS */
+#define BTN_TICK_MS      50
+#define BTN_TICKS_PER_S  (1000 / BTN_TICK_MS)
+#define BTN_SHORT_MIN    2                         /* 50 to 100 ms down: no glitch */
+#define BTN_SHORT_MAX    (1500 / BTN_TICK_MS)      /* longer: a hold given up      */
 
 static button_manager_longpress_cb_t s_cb;
+static button_manager_press_cb_t s_press_cb;
 static TaskHandle_t s_task;
 static StaticTask_t s_task_tcb;   /* internal: FreeRTOS object */
 static StackType_t s_task_stack[4096]; /* INTERNAL stack: the callback
@@ -60,8 +66,11 @@ static void button_task(void *arg)
     while (s_running)
     {
         bool pressed = (gpio_get_level(BUTTON_MANAGER_GPIO) == 0);
+        btn_event_t ev = btn_press_event(&press, pressed,
+                                         btn_settings_hold_s() * BTN_TICKS_PER_S,
+                                         BTN_SHORT_MIN, BTN_SHORT_MAX);
 
-        if (btn_press_step(&press, pressed, btn_settings_hold_s()))
+        if (ev == BTN_EVENT_LONG)
         {
             ESP_LOGI(TAG, "long-press (%lus): firing callback",
                      (unsigned long)btn_settings_hold_s());
@@ -70,6 +79,11 @@ static void button_task(void *arg)
             {
                 s_cb();
             }
+        }
+        else if (ev == BTN_EVENT_SHORT && s_press_cb != NULL)
+        {
+            ESP_LOGI(TAG, "short press: firing callback");
+            s_press_cb();
         }
 
         vTaskDelay(pdMS_TO_TICKS(BTN_TICK_MS));
@@ -133,5 +147,11 @@ esp_err_t button_manager_stop(void)
 esp_err_t button_manager_set_longpress_cb(button_manager_longpress_cb_t cb)
 {
     s_cb = cb;
+    return ESP_OK;
+}
+
+esp_err_t button_manager_set_press_cb(button_manager_press_cb_t cb)
+{
+    s_press_cb = cb;
     return ESP_OK;
 }

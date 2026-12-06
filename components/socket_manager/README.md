@@ -17,7 +17,7 @@ nothing about what flows through it: protocol logic is translator territory.
 | `socket_manager_subscribe(server, q)` | Attach the ONE subscriber queue (items `socket_chunk_t`). Second subscriber → `ESP_ERR_INVALID_STATE` (a server is one bridge endpoint). |
 | `socket_manager_unsubscribe(server, q)` | Detach. |
 | `socket_manager_send(server, data, len)` | TCP: fan-out to ALL clients; UDP: to the last peer heard from (`ESP_ERR_INVALID_STATE` before any datagram). |
-| `socket_manager_stats(server, *out)` | clients, bytes in/out, rx/tx drops, reconnects, refused. |
+| `socket_manager_stats(server, *out)` | clients, bytes in/out, rx/tx drops, reconnects, refused, refused_lan. |
 | `socket_manager_server_name(idx)` | configured server name per slot (NULL past end): bridge_endpoints registers a jack per configured name. |
 
 ## Decided semantics (spec §2)
@@ -54,8 +54,10 @@ nothing about what flows through it: protocol logic is translator territory.
   slower than the network (a CAN bus that takes a client's burst frame by
   frame) then loses nothing; the loop looks again every 2 ms meanwhile. UDP
   cannot hold a sender back and drops as before.
-- Plaintext only, listeners bind `INADDR_ANY` (v1 scope per meatpi
-  2026-07-03).
+- Plaintext only, no credential, listeners bind `INADDR_ANY` (v1 scope per
+  meatpi 2026-07-03). Since 2026-12-04 a server answers only the unit's own
+  access point, the USB network link and the unit itself unless its
+  `allow_lan` is on: see "Who a server answers" below.
 
 ## Task model (stack math)
 
@@ -82,12 +84,23 @@ that takes data is writable all the time, so the write set cannot be the
 clock. The net task's write set keeps only the clients whose socket takes
 nothing.
 
-## Settings (`"socket_manager"`, version 1)
+## Settings (`"socket_manager"`, version 2)
 
 Field-table bounded-array schema (`socket_manager_settings.c`, standard
 §4.1): `servers`, array (maxItems 4) of `{name (a-z0-9_), proto tcp|udp,
 port 1..65535, max_clients 1..4 (default 2), keepalive_s 0..600 (default
-30), enabled (default false)}`. Cross-item rules (on_validate → pure
+30), enabled (default false), allow_lan (default false, version 2)}`.
+
+**Version 1 to 2 (2026-12-04, `smp_migrate`, pure, host-tested).** A stored
+version 1 document has no `allow_lan`. The migration gives every server
+`allow_lan` = its `enabled`: a server that was switched on answered every
+network and keeps doing so, a server that was switched off was nobody's way
+in and gets the new default. A server that already names the key keeps its
+value. A unit with no stored document (a new unit, a factory reset, the
+first v6 start after 4.x, which formats the settings) gets the defaults:
+closed to everything but its own access point and USB link.
+
+Cross-item rules (on_validate → pure
 `smp_validate_servers`): unique names, unique ports among ENABLED servers,
 and **tcp:80 is refused** (2026-07-26: lwip SO_REUSEADDR lets a second
 LISTEN pcb bind httpd's port and incoming SYNs then ALTERNATE between the
@@ -104,7 +117,8 @@ instead (Ali, 2026-11-18).
 
 ## Dependencies
 
-`lwip`, `settings_manager`, `log_manager`, `esp_timer`: all private;
+`lwip`, `settings_manager`, `log_manager`, `esp_timer`, `net_origin` (where
+a connection or a datagram comes from): all private;
 `espressif/cjson` (managed, private). Init after settings_manager; start
 after `settings_manager_start()`. Wi-Fi/netif bring-up is wifi_manager's
 business: listeners on ANY simply start failing/backing off until an
@@ -122,11 +136,16 @@ glue/main wraps servers as endpoints.
 
 ## Tests
 
-- **Host (`host_test/`, 10 tests)**: pure policy, backoff progression + cap,
+- **Host (`host_test/`, 14 tests)**: pure policy, backoff progression + cap,
   accept/reject at max_clients, config parse defaults, name charset, unique
-  names/ports, disabled-port parking, max_clients bounds. The four tests of
-  the backlog went to `tx_backlog/host_test` with the code (10 tests there).
-  **Green on rpi001 2026-11-18.**
+  names/ports, disabled-port parking, max_clients bounds, `allow_lan` read
+  from an item, and the version 1 to 2 migration (a server in use stays
+  open, one that was off gets the default, a value that is there is kept,
+  version 2 and odd documents untouched). The four tests of the backlog went
+  to `tx_backlog/host_test` with the code (10 tests there).
+  **Green on rpi001 2026-12-04.**
+- **Bench (`.\test.ps1 reach`)**: who a server answers, on the real unit:
+  see "Who a server answers" and the firmware repo's `testing/reach.md`.
 - **Bench (`.\test.ps1 slcan`, leg S)**: the stalls on the real WiFi path
   with 1,100 CAN frames a second, see "A client that stalls".
 - **Target (`test_apps/`)**: lwIP-loopback suite (TCP RX/TX, 2-client
@@ -146,6 +165,49 @@ settings): the enabled bridge that uses the server, or `null`.
 `client_buffer_bytes` (2026-11-18, top level): what one client that is
 behind may have waiting (`socket_manager_client_buffer_bytes()`, a
 build-time size: the slcan stage sizes its long stalls from it).
+`allow_lan` (2026-12-04, per server, from the settings: the value a Submit
+stored, which a restart applies) and `stats.refused_lan`: how many
+connections and datagrams the server turned away since the start because
+they did not come from the unit's own access point or USB link.
+
+## Who a server answers (2026-12-04)
+
+A server asks for no credential, and cannot: the programs on the other end
+(an OBD app on port 35000, an slcan or GVRET tool) have no place to send
+one. Until 6.0.0-beta.17 every server answered every network the unit was
+on, so anyone on the home network, on an uplink or on the VPN could talk to
+the car through port 35000. The EU cybersecurity work (EN 18031, item B1 of
+the plan) closes that by where a client is:
+
+- **Always answered**: a client of the unit's own access point, the computer
+  on the USB network link, a task of the unit itself.
+- **Answered only with `allow_lan` on**: everything else (the home network
+  the station joined, a USB or Ethernet uplink, a VPN).
+
+Where a connection or a datagram comes from is `net_origin`'s answer (its
+README has the rule and why a listener bound to one address would not do:
+the unit takes a packet for any of its addresses on any interface). The
+listener therefore stays on `INADDR_ANY` and the decision is made per
+connection and per datagram (`socket_manager_sock.c`):
+
+- A refused TCP client is accepted and closed at once, like one over
+  `max_clients`: it sees a clean close and no hang. It never becomes a
+  client, so it takes no slot and no backlog.
+- A refused datagram is read and dropped. It does not become the server's
+  "last peer", so an answer never goes to it.
+- Both are counted in `refused_lan` and said in the log, one W line per
+  server every 10 s at most: `W <name>: refused <address>, which is not on
+  the unit's own access point or USB link (N since the start). To answer the
+  home network and the VPN on port <port>: Settings, Connections`.
+- A UDP server with `allow_lan` off needs the stack to say which interface a
+  datagram arrived on (`CONFIG_LWIP_NETBUF_RECVINFO=y`, set in the firmware's
+  `sdkconfig.defaults`). A build without it refuses every datagram of such a
+  server and says so with a W line when the listener opens.
+
+The web page shows the setting on the Connections page as "Reachable from"
+per TCP or UDP row, and a row says how often its port turned somebody away.
+`j2534_server` is not a socket server of this component and keeps its own
+`allow_lan`.
 
 ## A server nobody bridged (2026-10-16)
 

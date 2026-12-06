@@ -241,9 +241,7 @@ void data_logger_capacity(size_t *used, size_t *cap)
 static esp_err_t param_push(dl_param_t param, int64_t epoch_ms, double value,
                             uint8_t flags)
 {
-    const dl_param_entry_t *entry = dl_core_param(param);
-
-    if (entry == NULL || !entry->used)
+    if (!dl_core_param_used(param))
     {
         return ESP_ERR_INVALID_ARG;
     }

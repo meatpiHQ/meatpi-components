@@ -92,6 +92,17 @@ esp_err_t config_backup_refresh_copies(uint32_t wait_ms, bool *internal,
 esp_err_t config_backup_key_load(void);
 esp_err_t config_backup_key_rewrite(void);
 
+/**
+ * For a boot that does NOT call config_backup_start() (the factory default
+ * mode, 2026-12-04): when this boot follows a factory reset, note that in
+ * NVS, so that the boot which does start the copies holds the card's copy
+ * from before the reset (its undo) instead of writing the fresh defaults
+ * over it. Does nothing in any other boot, and writes once per reset.
+ * Call after restart_tracker_init() and nvs_flash_init(), on an internal
+ * stack (flash). ESP_OK also when there was nothing to note.
+ */
+esp_err_t config_backup_note_factory_reset(void);
+
 #ifdef __cplusplus
 }
 #endif

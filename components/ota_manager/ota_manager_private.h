@@ -35,6 +35,7 @@
 #include "esp_err.h"
 
 #include "ota_manager.h"
+#include "ota_sig.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -42,7 +43,10 @@ extern "C" {
 
 /** Injected flash backend (esp_ota on target, a recorder in host tests).
  *  The three hash ops are optional as a set: with them the session keeps
- *  the digest of every byte it wrote and can compare it at `end`. */
+ *  the digest of every byte it wrote and can compare it at `end`. The two
+ *  signature ops (2026-12-04) are optional as a pair on top of them:
+ *  `hash_peek` gives the digest of the bytes fed so far and lets the hash
+ *  go on, `judge` says who signed (ota_sig_check() on target). */
 typedef struct
 {
     esp_err_t (*begin)(void *io, size_t total_size);
@@ -52,7 +56,19 @@ typedef struct
     void      (*hash_reset)(void *io);
     void      (*hash_update)(void *io, const void *data, size_t len);
     void      (*hash_final)(void *io, uint8_t out[32]);
+    void      (*hash_peek)(void *io, uint8_t out[32]);
+    ota_sig_verdict_t (*judge)(void *io, const uint8_t *sector,
+                               const uint8_t digest[32]);
 } ota_session_ops_t;
+
+/** What a session does with the image's signature (2026-12-04). */
+typedef enum
+{
+    OTA_SIG_POLICY_OFF = 0,  /* not looked at (a build without a key)       */
+    OTA_SIG_POLICY_REPORT,   /* looked at, and the image is taken whatever
+                                it says: the owner allowed an own build     */
+    OTA_SIG_POLICY_REQUIRED, /* no trusted signature, no update             */
+} ota_sig_policy_t;
 
 /* The image's identity (2026-10-18): the first 288 bytes are held back
  * until they are complete, then checked before a byte reaches the backend:
@@ -87,6 +103,12 @@ typedef struct
     /* the expected digest, armed per session */
     bool     expect_digest;
     uint8_t  expected[32];
+    /* the signature (2026-12-04): the stream's last sector waits in the
+       caller's buffer while the digest runs one sector behind (ota_sig.h) */
+    uint8_t *sig_buf;                 /* OTA_SIG_SECTOR_LEN, NULL = none    */
+    ota_sig_tail_t tail;
+    ota_sig_policy_t policy;          /* this session's                     */
+    ota_sig_verdict_t verdict;        /* of this session, once it ended     */
 } ota_session_t;
 
 /** Reset to IDLE with the given backend. */
@@ -101,23 +123,35 @@ void ota_session_set_product(ota_session_t *s, const char *product,
                              const char *const *prefixes, size_t count,
                              uint16_t chip_id);
 
+/** The sector buffer for the signature (OTA_SIG_SECTOR_LEN bytes that stay
+ *  valid for the life of the firmware). Without it, and without the
+ *  `hash_peek` and `judge` ops, no signature can be judged: a session that
+ *  requires one then refuses every image. */
+void ota_session_set_sig_buffer(ota_session_t *s, uint8_t *buf);
+
 /**
  * Transition rules (host-tested):
  *  - begin: allowed from IDLE / FAILED / READY (retry & re-upload);
  *    ESP_ERR_INVALID_STATE while RECEIVING. Backend failure -> FAILED.
- *    begin_ex arms an expected SHA-256 (NULL = none) for this session.
+ *    begin_ex arms an expected SHA-256 (NULL = none) and the signature
+ *    policy for this session.
  *  - write: only while RECEIVING; overrun of an announced total, zero-len,
  *    a refused head (ESP_ERR_INVALID_RESPONSE) or backend failure ->
  *    FAILED (+ backend abort).
  *  - end: only while RECEIVING; zero bytes ("empty image"), short of an
- *    announced total ("short image"), shorter than the head, a digest
- *    that differs ("sha256 mismatch", ESP_ERR_INVALID_CRC) or backend
- *    failure -> FAILED.
+ *    announced total ("short image"), shorter than the head, a required
+ *    signature that is not a trusted one (ota_sig_verdict_text(),
+ *    ESP_ERR_NOT_ALLOWED), a digest that differs ("sha256 mismatch",
+ *    ESP_ERR_INVALID_CRC) or backend failure -> FAILED. The signature is
+ *    judged first: its sector is the file's last OTA_SIG_SECTOR_LEN bytes,
+ *    and a file that is not a whole number of sectors, or shorter than
+ *    two, carries none.
  *  - abort: any state -> IDLE (backend abort when a session was open).
  */
 esp_err_t ota_session_begin(ota_session_t *s, size_t total_size);
 esp_err_t ota_session_begin_ex(ota_session_t *s, size_t total_size,
-                               const uint8_t *expected_sha256);
+                               const uint8_t *expected_sha256,
+                               ota_sig_policy_t policy);
 esp_err_t ota_session_write(ota_session_t *s, const void *data, size_t len);
 esp_err_t ota_session_end(ota_session_t *s);
 esp_err_t ota_session_abort(ota_session_t *s);
@@ -133,6 +167,10 @@ bool ota_image_head_check(const uint8_t *head, size_t len, uint16_t chip_id,
                           char *version_out, char *err, size_t err_len);
 
 /* ---- the pipe (ota_pipe.c): the glue's internal-stack writer ----------------- */
+
+/** The session of a source that is never the owner's own build (the
+ *  manifest): the signature is required whatever developer mode says. */
+esp_err_t ota_manager_begin_strict(size_t total_size);
 
 esp_err_t ota_pipe_begin(size_t total_size, const uint8_t *expected_sha256);
 esp_err_t ota_pipe_write(const uint8_t *data, size_t len, uint32_t wait_ms);

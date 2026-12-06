@@ -118,9 +118,12 @@ static bool hex_ok(const char *s, size_t n)
     return true;
 }
 
-static bool url_ok(const char *url, bool allow_http)
+/** An image address: the character rules of a base_url, and https. Plain
+ *  http was taken from a bench root until 2026-12-04; an update goes over
+ *  https now, whatever the root. */
+static bool url_ok(const char *url)
 {
-    bool http;
+    bool http = false;
 
     /* the same character rules as a base_url, the trailing slash aside */
     if (!fwu_base_url_valid(url, &http))
@@ -143,7 +146,7 @@ static bool url_ok(const char *url, bool allow_http)
         }
     }
 
-    return !http || allow_http;
+    return !http;
 }
 
 /* ---- one release ---------------------------------------------------------------- */
@@ -244,7 +247,7 @@ static void parse_layout_from(const cJSON *from, fwu_release_t *r)
     }
 }
 
-static bool parse_release(const cJSON *o, bool allow_http, fwu_release_t *r)
+static bool parse_release(const cJSON *o, fwu_release_t *r)
 {
     const cJSON *image;
     const cJSON *layout;
@@ -291,7 +294,7 @@ static bool parse_release(const cJSON *o, bool allow_http, fwu_release_t *r)
 
     if (!cJSON_IsObject(image) ||
         !get_str(image, "url", r->url, sizeof(r->url), false) ||
-        !url_ok(r->url, allow_http) ||
+        !url_ok(r->url) ||
         !cJSON_IsNumber(size) || size->valuedouble < 65536.0 ||
         size->valuedouble > 4294967295.0 ||
         !get_hex(image, "sha256", FWU_SHA_LEN - 1, r->sha256))
@@ -355,7 +358,7 @@ static void sort_releases(fwu_manifest_t *m)
 }
 
 fwu_parse_rc_t fwu_manifest_parse(const char *json, size_t len,
-                                  const char *device_type, bool allow_http,
+                                  const char *device_type,
                                   fwu_manifest_t *out, char *err,
                                   size_t err_len)
 {
@@ -427,7 +430,7 @@ fwu_parse_rc_t fwu_manifest_parse(const char *json, size_t len,
             continue;
         }
 
-        if (parse_release(r, allow_http, &out->rel[out->n]))
+        if (parse_release(r, &out->rel[out->n]))
         {
             out->n++;
         }

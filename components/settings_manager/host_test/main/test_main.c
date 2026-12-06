@@ -79,6 +79,16 @@ void test_fields_array_rejects_malformed_tables(void);
 void test_sm_lfs_probe_blank_ours_and_factory(void);
 void test_sm_lfs_probe_other_and_bad_input(void);
 
+/* a document that nests too deep, and the compare (2026-12-03) */
+void test_json_depth_counts_levels(void);
+void test_json_depth_bound_holds_for_a_deep_document(void);
+void test_json_equal_agrees_with_the_library(void);
+void test_json_equal_visits_a_member_once(void);
+void test_set_refuses_a_document_nested_too_deep(void);
+void test_set_takes_a_document_at_the_bound_and_compares_it(void);
+void test_restore_refuses_a_document_nested_too_deep(void);
+void test_boot_drops_a_stored_document_nested_too_deep(void);
+
 void app_main(void)
 {
     UNITY_BEGIN();
@@ -148,6 +158,15 @@ void app_main(void)
     RUN_TEST(test_fields_array_rejects_malformed_tables);
     RUN_TEST(test_sm_lfs_probe_blank_ours_and_factory);
     RUN_TEST(test_sm_lfs_probe_other_and_bad_input);
+
+    RUN_TEST(test_json_depth_counts_levels);
+    RUN_TEST(test_json_depth_bound_holds_for_a_deep_document);
+    RUN_TEST(test_json_equal_agrees_with_the_library);
+    RUN_TEST(test_json_equal_visits_a_member_once);
+    RUN_TEST(test_set_refuses_a_document_nested_too_deep);
+    RUN_TEST(test_set_takes_a_document_at_the_bound_and_compares_it);
+    RUN_TEST(test_restore_refuses_a_document_nested_too_deep);
+    RUN_TEST(test_boot_drops_a_stored_document_nested_too_deep);
 
     UNITY_END();
 }

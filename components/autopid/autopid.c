@@ -65,8 +65,19 @@ static const char *TAG = "autopid";
 static ap_config_t s_cfg EXT_RAM_BSS_ATTR;
 static ap_sched_t  s_sched EXT_RAM_BSS_ATTR;
 
+/* the ONE scratch table. A parsed table is 569 KB (512 rows, 2,048 values):
+   too large for a stack. Until 2026-12-06 a reload, the check before a save
+   and the check before a DBC import each kept a static of their own, 1.1 MB
+   more of the external RAM than this one. One user at a time, under
+   s_scratch_lock, which is taken BEFORE s_lock and never behind it. The lock
+   also keeps two reloads apart (a save from the page while the detection job
+   switches the car), which the statics did not. */
+static ap_config_t s_scratch EXT_RAM_BSS_ATTR;
+
 static SemaphoreHandle_t s_lock;
 static StaticSemaphore_t s_lock_buf;   /* internal: FreeRTOS object */
+static SemaphoreHandle_t s_scratch_lock;
+static StaticSemaphore_t s_scratch_lock_buf; /* internal, as above  */
 
 static bool s_started;
 
@@ -141,13 +152,16 @@ static void arm_scheduler(void)
 
 esp_err_t autopid_reload_config(void)
 {
-    static ap_config_t s_staging EXT_RAM_BSS_ATTR;
+    xSemaphoreTake(s_scratch_lock, portMAX_DELAY);
 
-    esp_err_t err = autopid_config_load(&s_staging);
+    esp_err_t err = autopid_config_load(&s_scratch);
 
-    /* missing file = legitimate empty tables */
+    /* missing file = legitimate empty tables (the load cleared them). Any
+       other error leaves the live tables: what the scratch holds then, or
+       held from a check that failed, is never copied */
     if (err != ESP_OK && err != ESP_ERR_NOT_FOUND)
     {
+        xSemaphoreGive(s_scratch_lock);
         return err;
     }
 
@@ -160,17 +174,42 @@ esp_err_t autopid_reload_config(void)
 
     memcpy(types, s_sched.type_enabled, sizeof(types));
     memcpy(held, s_sched.type_held, sizeof(held));
-    s_cfg = s_staging;
+    s_cfg = s_scratch;
     arm_scheduler();
     memcpy(s_sched.type_enabled, types, sizeof(types));
     memcpy(s_sched.type_held, held, sizeof(held));
     ap_cache_clear();
     ap_events_reset(); /* slot indices changed with the tables */
     xSemaphoreGive(s_lock);
+    xSemaphoreGive(s_scratch_lock);
 
     ap_core_wake();
 
     return ESP_OK;
+}
+
+esp_err_t ap_core_config_check(const char *json, uint16_t *n_pids,
+                               uint16_t *n_params, char *err, size_t err_len)
+{
+    xSemaphoreTake(s_scratch_lock, portMAX_DELAY);
+
+    esp_err_t res = ap_config_parse(json, &s_scratch, err, err_len);
+
+    if (res == ESP_OK)
+    {
+        if (n_pids != NULL)
+        {
+            *n_pids = s_scratch.n_pids;
+        }
+
+        if (n_params != NULL)
+        {
+            *n_params = s_scratch.n_params;
+        }
+    }
+
+    xSemaphoreGive(s_scratch_lock);
+    return res;
 }
 
 /* ---- public API ------------------------------------------------------------------- */
@@ -184,6 +223,7 @@ esp_err_t autopid_init(void)
     if (s_lock == NULL)
     {
         s_lock = xSemaphoreCreateMutexStatic(&s_lock_buf);
+        s_scratch_lock = xSemaphoreCreateMutexStatic(&s_scratch_lock_buf);
     }
 
     ap_cache_init();

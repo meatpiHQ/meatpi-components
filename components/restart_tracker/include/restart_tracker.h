@@ -190,19 +190,22 @@ esp_err_t restart_tracker_mark_planned_restart(restart_tracker_planned_reason_t 
 /**
  * Pre-restart hooks (2026-10-18; a table since 2026-10-27): functions that
  * restart_tracker_mark_planned_restart() calls first, in registration order,
- * in the caller's context and before the intent is recorded. Two consumers:
- * fw_update confirms a pending image to the bootloader before a restart
- * that is not a rollback or a park retry; mqtt_manager disconnects its
- * client while a broker session is up, so the socket is closed before
+ * in the caller's context and before the intent is recorded. Three
+ * consumers: fw_update confirms a pending image to the bootloader before a
+ * restart that is not a rollback or a park retry; mqtt_manager disconnects
+ * its client while a broker session is up, so the socket is closed before
  * esp_restart() stops the WiFi stack (the library logged two E lines per
- * planned restart otherwise). A hook must return within a second or two;
+ * planned restart otherwise); security_log writes the access events of the
+ * last seconds to its file (2026-12-04; six slots since then: the firmware
+ * raises a fault when fewer than two of a table are free). A hook must
+ * return within a second or two;
  * a flash write inside it goes through an internal-stack helper (the
  * caller may be on a PSRAM stack). RESTART_TRACKER_PRE_RESTART_HOOKS
  * slots, registered at boot from one task: a function already in the table
  * is accepted again (ESP_OK, kept once), a full table answers
  * ESP_ERR_NO_MEM, NULL ESP_ERR_INVALID_ARG.
  */
-#define RESTART_TRACKER_PRE_RESTART_HOOKS 4
+#define RESTART_TRACKER_PRE_RESTART_HOOKS 6
 typedef void (*restart_tracker_pre_restart_fn)(
     restart_tracker_planned_reason_t reason, restart_tracker_source_t source,
     uint32_t flags);

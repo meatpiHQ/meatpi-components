@@ -185,6 +185,13 @@ esp_err_t fwu_fetch_image_to_ram(const fwu_release_t *r, const fwu_config_t *cfg
     code[0] = '\0';
     detail[0] = '\0';
 
+    if (!fwu_url_is_https(r->url))
+    {
+        /* as fwu_fetch_image(): https and nothing else */
+        snprintf(code, FW_UPDATE_CODE_LEN, "not_https");
+        return ESP_ERR_NOT_ALLOWED;
+    }
+
     for (int i = 0; i < FWU_IMAGE_ATTEMPTS; i++)
     {
         bool retry = false;

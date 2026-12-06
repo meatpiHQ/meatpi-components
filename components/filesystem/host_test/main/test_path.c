@@ -243,6 +243,9 @@ void test_api_hidden_folders(void)
     TEST_ASSERT_TRUE(filesystem_api_hidden("/data/backups"));
     TEST_ASSERT_TRUE(filesystem_api_hidden("/data/backups/latest/settings.enc"));
     TEST_ASSERT_TRUE(filesystem_api_hidden("/sd/backups/wican-68ee8f5a653d/latest"));
+    TEST_ASSERT_TRUE(filesystem_api_hidden("/data/seclog"));
+    TEST_ASSERT_TRUE(filesystem_api_hidden("/data/seclog/change.bin"));
+    TEST_ASSERT_FALSE(filesystem_api_hidden("/data/seclogs"));
     TEST_ASSERT_TRUE(filesystem_api_hidden("/SD/Backups/x"));   /* FAT folds case */
     TEST_ASSERT_FALSE(filesystem_api_hidden("/data/certsx"));
     TEST_ASSERT_FALSE(filesystem_api_hidden("/data/Certs"));     /* LittleFS does not */
@@ -250,6 +253,31 @@ void test_api_hidden_folders(void)
     TEST_ASSERT_FALSE(filesystem_api_hidden("/data/scripts/hello.be"));
     TEST_ASSERT_FALSE(filesystem_api_hidden("/sd/logs"));
     TEST_ASSERT_FALSE(filesystem_api_hidden(NULL));
+}
+
+/* the folders whose files are a person's recorded data (2026-12-05): a
+   download, a removal or a replacement through /api/fs is filed in the
+   security log; the path is as reachable as before */
+void test_api_recorded_folders(void)
+{
+    TEST_ASSERT_TRUE(filesystem_api_recorded("/sd/logs"));
+    TEST_ASSERT_TRUE(filesystem_api_recorded("/sd/logs/dl_1764892800.db"));
+    TEST_ASSERT_TRUE(filesystem_api_recorded("/sd/logs/clock.jsonl"));
+    TEST_ASSERT_TRUE(filesystem_api_recorded("/sd/logs/old/params_1.jsonl"));
+    TEST_ASSERT_TRUE(filesystem_api_recorded("/SD/Logs/DL_1.DB"));  /* FAT folds case */
+    TEST_ASSERT_FALSE(filesystem_api_recorded("/sd/logsx"));
+    TEST_ASSERT_FALSE(filesystem_api_recorded("/sd/logs2/a.db"));
+    TEST_ASSERT_FALSE(filesystem_api_recorded("/sd"));
+    TEST_ASSERT_FALSE(filesystem_api_recorded("/sd/cache/x.js"));
+    TEST_ASSERT_FALSE(filesystem_api_recorded("/sd/backups/x"));
+    TEST_ASSERT_FALSE(filesystem_api_recorded("/data/logs/a.db"));  /* the card only */
+    TEST_ASSERT_FALSE(filesystem_api_recorded("/data/scripts/hello.be"));
+    TEST_ASSERT_FALSE(filesystem_api_recorded(""));
+    TEST_ASSERT_FALSE(filesystem_api_recorded(NULL));
+
+    /* the two rules are apart: a recorded path is not hidden */
+    TEST_ASSERT_FALSE(filesystem_api_hidden("/sd/logs/dl_1764892800.db"));
+    TEST_ASSERT_FALSE(filesystem_api_recorded("/data/seclog/data.bin"));
 }
 
 /* ---- the descriptors of the SD streams (2026-11-14) ---------------------- */

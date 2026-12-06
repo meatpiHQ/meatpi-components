@@ -98,6 +98,48 @@ void hsm_token_format(const uint8_t rnd[HSM_TOKEN_HEX / 2],
     out[HSM_TOKEN_LEN] = '\0';
 }
 
+/* the link credential: the token's form under its own prefix, so the gate
+   tells the two apart before it hashes or compares anything */
+bool hsm_link_format_ok(const char *secret)
+{
+    const size_t pl = sizeof(HSM_LINK_PREFIX) - 1;
+
+    if (secret == NULL || strlen(secret) != HSM_LINK_LEN ||
+        strncmp(secret, HSM_LINK_PREFIX, pl) != 0)
+    {
+        return false;
+    }
+
+    for (size_t i = pl; i < HSM_LINK_LEN; i++)
+    {
+        char c = secret[i];
+
+        if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')))
+        {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+void hsm_link_format(const uint8_t rnd[HSM_TOKEN_HEX / 2],
+                     char out[HSM_LINK_LEN + 1])
+{
+    static const char HEX[] = "0123456789abcdef";
+    const size_t pl = sizeof(HSM_LINK_PREFIX) - 1;
+
+    memcpy(out, HSM_LINK_PREFIX, pl);
+
+    for (size_t i = 0; i < HSM_TOKEN_HEX / 2; i++)
+    {
+        out[pl + 2 * i] = HEX[rnd[i] >> 4];
+        out[pl + 2 * i + 1] = HEX[rnd[i] & 0x0F];
+    }
+
+    out[HSM_LINK_LEN] = '\0';
+}
+
 int hsm_token_find_hash(const hsm_token_t *table,
                         const uint8_t hash[HSM_TOKEN_HASH_LEN])
 {

@@ -292,6 +292,7 @@ in notify mode every PDU is one whole frame.
 | Link loss | the active request is dropped on the device; nothing is retried. In notify mode up to 16 KB of a response may be in flight when a link drops; repeat the request |
 | Web server sharing | the device's web server handles ONE request at a time. A tunnelled upload or download runs at BLE speed inside a route handler, so for the duration of a long transfer (a 512 KB file is minutes on the bench link) WiFi clients of the web UI wait or time out. Short requests (status, settings, UDS) are not noticeable. Planned improvement: stage request bodies and responses in PSRAM so the handler runs at loopback speed |
 | Security | the channel is only served on an encrypted, MITM-authenticated (paired) link; the route handlers see the request as local (`X-WiCAN-Transport: ble`) |
+| The admin password | since 2026-12-04 a request over a paired link **counts as logged in**: the app sends no password and no token (the request head has no field for one), and `GET /api/auth/state` answers `"authenticated":true,"how":"link"`. Two things the link may not do: create or revoke an app token (403), and change the admin password without the current one. **Exception: a device whose Bluetooth passkey is still the factory one (123456).** Its requests are not the owner's: with an admin password set they are answered `{"s":401}` until a passkey of the owner's is stored (`GET /api/ble`, `passkey_factory`). Without an admin password every request is let through, as before |
 
 ## 9. Observability
 

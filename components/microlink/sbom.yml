@@ -1,0 +1,12 @@
+# Software list entry (esp-idf-sbom). microlink has no name in the vulnerability
+# database (checked 2026-12-03): the keyword is what the extended scan searches
+# for. Change the version together with the vendored sources (PROVENANCE.md).
+name: microlink
+version: 2.1.0
+supplier: 'Organization: MeatPi Electronics'
+originator: 'Organization: Malone Technologies LLC'
+description: A Tailscale client for the ESP32 (control plane, DERP, DISCO, STUN, MagicDNS), tag v2.1.0, with local changes (PROVENANCE.md). Holds X25519 code from STROBE and a NaCl box after TweetNaCl. Used by vpn_manager only.
+repository: https://github.com/CamM2325/microlink
+license: MIT
+cve-keywords:
+  - microlink

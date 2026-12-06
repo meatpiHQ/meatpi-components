@@ -34,6 +34,31 @@
 
 static const char *TAG_MP = "MP-UPLOAD";
 
+/* How many reads of the body in a row may time out (5 s each, the server's
+   read timeout) before the client counts as gone: 30 s. Until 2026-12-06 a
+   timed-out read was repeated without a limit, and a client that stopped in
+   the middle of an upload held the web server for as long as its connection
+   lived. The same limit as api_http's own body reads
+   (API_BODY_SILENT_READS). */
+#define MP_SILENT_READS 6
+
+/* One read of the body, asked again while the client is only slow. Returns
+   the last read's result: > 0 the bytes read, 0 the client closed, < 0 an
+   error (HTTPD_SOCK_ERR_TIMEOUT: nothing came for that long). */
+static int mp_recv(httpd_req_t *req, char *buf, size_t len)
+{
+    int r;
+    int silent = 0;
+
+    do
+    {
+        r = httpd_req_recv(req, buf, len);
+    }
+    while (r == HTTPD_SOCK_ERR_TIMEOUT && ++silent < MP_SILENT_READS);
+
+    return r;
+}
+
 typedef enum {
     DC_READ_SIZE = 0,
     DC_READ_DATA,
@@ -575,11 +600,10 @@ esp_err_t multipart_upload_handle(httpd_req_t *req,
         // We'll feed these bytes into the parser after init.
         while (initial_len < rx_size && boundary_to_use == NULL)
         {
-            int r = httpd_req_recv(req, is_chunked ? raw_rx : rx, (int)rx_size);
+            int r = mp_recv(req, is_chunked ? raw_rx : rx, rx_size);
             if (r <= 0)
             {
-                if (r == HTTPD_SOCK_ERR_TIMEOUT) continue;
-                ESP_LOGE(TAG_MP, "Receive error while extracting boundary");
+                ESP_LOGW(TAG_MP, "the upload ended (%d) before its boundary was read", r);
                 goto cleanup;
             }
 
@@ -678,11 +702,11 @@ esp_err_t multipart_upload_handle(httpd_req_t *req,
             while (remaining > 0)
             {
                 int want = MIN(remaining, (int)rx_size);
-                int r = httpd_req_recv(req, rx, want);
+                int r = mp_recv(req, rx, (size_t)want);
                 if (r <= 0)
                 {
-                    if (r == HTTPD_SOCK_ERR_TIMEOUT) continue;
-                    ESP_LOGE(TAG_MP, "Receive error while reading body");
+                    // the client closed, the connection broke, or nothing came for 30 s
+                    ESP_LOGW(TAG_MP, "the upload ended (%d) with %d bytes of its body missing", r, remaining);
                     goto cleanup;
                 }
                 remaining -= r;
@@ -699,10 +723,9 @@ esp_err_t multipart_upload_handle(httpd_req_t *req,
             // Unknown length (no Content-Length). Read until recv returns 0.
             for (;;)
             {
-                int r = httpd_req_recv(req, rx, (int)rx_size);
+                int r = mp_recv(req, rx, rx_size);
                 if (r <= 0)
                 {
-                    if (r == HTTPD_SOCK_ERR_TIMEOUT) continue;
                     break;
                 }
                 size_t parsed = multipart_parser_execute(ictx.parser, rx, (size_t)r);
@@ -719,11 +742,10 @@ esp_err_t multipart_upload_handle(httpd_req_t *req,
         // Chunked: decode and feed until dechunker reaches DONE
         while (dc.state != DC_DONE)
         {
-            int r = httpd_req_recv(req, raw_rx, (int)rx_size);
+            int r = mp_recv(req, raw_rx, rx_size);
             if (r <= 0)
             {
-                if (r == HTTPD_SOCK_ERR_TIMEOUT) continue;
-                ESP_LOGE(TAG_MP, "Receive error while reading chunked body");
+                ESP_LOGW(TAG_MP, "the upload ended (%d) in the middle of its chunked body", r);
                 goto cleanup;
             }
 

@@ -16,7 +16,7 @@ application that covers every `/api` + `/ws` feature. Like v6 it is
 
 Only the selected UI is embedded; `main` calls both `web_ui_v2_register()`
 and `web_ui_register()` but the unselected one is a no-op. API/WS routes
-always win because the catch-all is installed last.
+always win because the asset catch-all stands behind the route table.
 
 Set it with `idf.py menuconfig` or in `sdkconfig.defaults`:
 ```
@@ -1121,7 +1121,7 @@ With "Require a password" on, an app (the Home Assistant integration)
 exchanges the admin password once for a key of its own, an app token
 (`http_server_manager/README.md` "App tokens"). The page names the apps
 that hold one and can sign one out. It sits where the password is set: All
-Settings > Web server, one row "App tokens" under "Web password"
+Settings > Web server, one row "App tokens" under "Admin password"
 (`appTokensFoot()`, appended to the group the way the Socket servers note
 is).
 
@@ -1152,6 +1152,489 @@ Probe: the firmware checkout's `tools/webui_preview/probe_app_tokens.mjs`
 (`APP TOKENS PROBE PASS`, 27 checks, in Chrome through playwright because
 the button's place is part of the claim; the mock's `appTokens`,
 `appTokenDeletes` and `appTokenRefuse`).
+
+## The security log, to read (2026-12-04)
+
+The device files who signed in, what was refused, what was changed and
+(2026-12-05) who downloaded trip data (`security_log/README.md`). The page
+shows it and does nothing else with
+it: All Settings > Security log has one row, "Records"
+(`securityLogFoot()`, appended to the group the way the App tokens row is).
+
+- the row says how many records of each kind the device holds ("4 sign-ins
+  and refusals, 8 changes, 2 trip data records", the singular for one) and
+  has one button, `View`, at the right edge. For the counts it asks for one
+  record (`GET /api/security/log?limit=1`), not for the log. A firmware
+  whose answer has no `data` count reads as 0 trip data records
+- what is kept, how much (the answer's `capacity`), that a record never
+  holds a password or a token, that a factory reset starts the log over and
+  why a request over Bluetooth reads 127.0.0.1 is in the info bubble beside
+  the label
+- `View` reads the whole log once (`securityLogView()`) and opens a wide
+  window: a filter (All, Sign-ins and refusals, Changes, Trip data: the
+  device's three classes) and the records, newest first, in a list that
+  scrolls inside the window. The filter works on what was read and asks the
+  device nothing
+- a trip data record says what it was in the owner's words (`SECLOG_DATA`):
+  "Trip data downloaded: the logged values" for the export an app reads,
+  "a GPS track" for a track, a log file by its name; "Trip data removed by
+  the logger: the oldest log file, to make room for a new one" for the
+  logger's own doing ("by the device itself"). A log file that somebody
+  deleted ("Trip data deleted: dl_1764892800.db") and a format of the card
+  ("SD card formatted (found: exfat)", with what the card was before) are
+  changes and are listed under Changes
+- a record is one row: what happened in words (`SECLOG_WORDS`, with the
+  record's detail behind it; a settings change names the group as the page
+  names it; a repeat says ", N times"), when, and from where (`from` and
+  the sender's address, or the way in words when the record has none: over
+  Bluetooth, at the console, with the button, by the device itself)
+- a record filed before the clock was set carries no time: the row says
+  "before the clock was set" with the start's number and the seconds into
+  it, never a date of 1970
+- an event name the page does not know (a newer firmware) is shown as
+  "Event of a newer firmware"
+- every text of a record goes onto the page as text. The detail of a
+  refused cross-site request is the `Origin` that a stranger's page sent
+- nothing in the window erases, edits or links: the four filter buttons
+  and `Close`. The device has no route that would erase
+- a read that fails when `View` is pressed is a toast, and no window opens
+- a device that does not answer `GET /api/security/log` (the page in front
+  of a firmware without the route) gets no row at all
+- the group's own setting (`cli`, the console command) is an advanced one
+
+Probe: the firmware checkout's `tools/webui_preview/probe_security_log.mjs`
+(`SECURITY LOG PROBE PASS`, 48 checks, in Chrome through playwright because
+the button's place and the list's scrolling on a phone are part of the
+claim; the mock's `securityLog` and `securityLogReads`).
+
+## What a change means for the owner's data (2026-12-05)
+
+EN 18031 asks that the user is told about a change that affects the
+protection or the privacy of personal information, with what changes and
+how it affects that protection (UNM-1, UNM-2). The page does it in two
+places.
+
+**At Submit.** `store.apply()` asks `protectNotes(pending)` before its
+dialog. `PROTECT` has one rule per settings group that can affect the
+data. A rule compares the stored document (read at that moment) with the
+staged one and adds a note per change: what changes, what that means, and
+whether the change opens something or records or sends more (`lower`).
+The dialog shows the notes under "What this changes for your data"
+(`protectList()`, a `lower` note in the warning colours) between the
+restart sentence and the buttons. With no note the dialog is the plain one
+it was. With sleep off, the dialog with the tick carries the notes too.
+Nothing has to be ticked for a note: it informs, the buttons stay Cancel
+and Continue.
+
+| Group | A note for |
+|---|---|
+| `http_server_manager` | "Require a password" on or off (not where the password is mandatory: the switch has no say there) |
+| `socket_manager`, `j2534_server` | a port switched on or off, opened to every network or taken back to WiCAN's own WiFi and USB (`protectPort()`) |
+| `log_sinks` | the device log over TCP (on, off, its reach), over UDP (on, another address, off), to the SD card (on, off) |
+| `ble_manager` | Bluetooth on or off, a new passkey, "Secure connections only" on or off; since 2026-12-05 the pairing window: the notes for "on" and for a new passkey say that pairing opens by itself for N minutes after the restart (when it will), and a change that leaves pairing always open (the window set to 0, "Remember paired phones" off) or brings the window back has a note of its own |
+| `wifi_manager` | a new access point password; a network made trusted or untrusted; a new network to join when the page asks for no password |
+| `vpn_manager` | the VPN on or off |
+| `data_logger` | the logger on or off; while it is on, the polled values and the CAN frames each on or off |
+| `data_destinations` | a destination that is new, switched on or has another address; one that is gone or switched off |
+| `mqtt_manager` | a broker to connect to (new, or another address), none any more |
+| `ha_webhooks` | the pushes on (or to another address), off |
+| `fw_update` | developer mode on or off (only in a firmware that checks signatures: `signing` of `/api/ota/status`); the automatic check off or on |
+
+Rules of the texts: a name that came from outside (a network's name, a
+destination's name, an address) goes onto the page as text; an address is
+shown as its host, never whole (a webhook's id and a key in a query stay
+out); a password or a passkey is never shown; a hidden value, which the
+device serves as `""` or `null`, counts as changed when the staged one is
+not empty. A group the device does not answer for adds nothing: its save
+fails a moment later and says why.
+
+Changes that do not go through Submit say it in their own dialog: the
+admin password (who is signed out), an app token revoked, the factory
+reset (what goes), the SD card's format, a backup restored. Quick Setup
+saves without the Submit dialog; its review screen has the two lines that
+apply there: "The car's values go to this broker" (with "not encrypted on
+the way (mqtt://)" when so) and, under a new home network on a device
+that asks for no password, "This page asks for no password".
+
+**At the next visit.** A change the owner did not make at this page (an
+app that took a token, another computer, the console, the device itself
+installing a firmware) is in the security log's change class. At its start
+the page asks for the newest change (`changesCheck()`,
+`GET /api/security/log?class=change&limit=1`) and compares its number with
+the mark this browser keeps for this device (`localStorage`,
+`wican-seen-<device id>`). Newer changes whose sender is not this browser
+(`who` is not the answer's `you`) are counted in a chip in the header, "3
+changes since your last visit" (`#chgnote`). A click opens the security log
+on Changes with those records marked "new" and, under each, what it means
+for the data (`seclogEffect()`: `SECLOG_EFFECT` per event, and for a
+settings change of a group of the table above "This group decides ...",
+`PROTECT_GROUPS`). Then the mark is the newest change and the chip goes.
+
+- a browser's first visit sets the mark and shows nothing
+- changes that came from this browser's own address move the mark without
+  a word: they were announced when they were made
+- a record without a sender (the console, the button, the device itself)
+  always counts
+- a log that started over (its next number is not above the mark: a
+  factory reset) counts all of its changes
+- a firmware whose answer has no `you`, or that has no security log, gets
+  no chip
+- a list that cannot be read when the chip is pressed is a toast; the chip
+  and the mark stay
+
+Limits: the mark is the browser's (another browser, or one whose storage
+was emptied, starts anew and shows nothing); two computers behind one
+address look alike to the device, so a change from the other one moves the
+mark like an own one; a settings record names the group, not the key, so
+the list says what the group decides and not which switch moved.
+
+Probe: the firmware checkout's `tools/webui_preview/probe_change_notice.mjs`
+(`CHANGE NOTICE PROBE PASS`, 57 checks, in Chrome through playwright; the
+mock's `securityLogYou`).
+
+## The factory reset's dialog (2026-12-04)
+
+System > Maintenance > Factory Reset asked for the word in a browser
+prompt. It is a dialog of the page now (`factoryResetDialog(sd)`), because
+the reset has an option:
+
+- the first paragraph says what goes (all settings and everything stored
+  on WiCAN) and, while the option is not ticked, "The SD card is kept."
+- one tick box, off: "Also erase what WiCAN wrote to the SD card, and its
+  backup key". That is the full reset, for a WiCAN that changes hands. The
+  detail is in the info bubble beside it: what goes from the card (logs,
+  GPX tracks, recorded CAN frames, device logs, backup copies), that the
+  owner's own files stay, what losing the key means for a backup that was
+  kept, and that files are deleted, not overwritten
+- with the box ticked and no card that WiCAN reads in the slot
+  (`GET /api/sdcard`, `state` other than `mounted`), one more line says
+  that only the key is erased and that a card put in later is not touched
+- the word `factory-reset` is typed into a field; the `Factory Reset`
+  button (right-aligned, red) is off until the field holds exactly that
+  word, spaces around it aside
+- the request carries `"full": true` only when the box is ticked; an
+  unticked box sends no `full` at all, so the page in front of an older
+  firmware still resets
+- `Cancel`, Escape and a click beside the dialog send nothing; the dialog
+  opens fresh every time (not ticked, the field empty)
+
+Probe: the firmware checkout's `tools/webui_preview/probe_factory_reset.mjs`
+(`FACTORY RESET PROBE PASS`, 29 checks, in Chrome through playwright: the
+dialog's fit on a phone with its extra line is part of the claim; the
+mock's `factoryResets` and the preset `sd`). On a unit the request is the
+firmware's stage `fullreset`; the dialog itself was not driven on a unit.
+
+## The admin password: the login form and the password dialog (2026-12-04)
+
+The device keeps a salted hash of the admin password and hands a browser
+that logs in a session cookie (`http_server_manager/README.md` "Admin
+password"). Until then the page had no login of its own: the browser's
+Basic prompt did the job, and the password was a field of the Web server
+group, staged with Submit.
+
+**The login form.** `boot()` asks `GET /api/auth/state` first. A device
+that asks for a password this browser has not shown gets the login form
+(`loginShow()`) over everything, and nothing else is asked: no status
+poll, no page. The device serves the page's own files without a login, so
+the form can load at all.
+
+- one field and `Log in` at the right edge under it; a hidden user name
+  field (`admin`) so a password manager files the password under a name;
+  `autocomplete="current-password"`
+- `POST /api/auth/login`: 200 reloads the page (the cookie is set by the
+  device, `HttpOnly`: no script reads it); 401 says "Wrong password.";
+  429 says that this device has to wait. A `retry_after` in either answer
+  is counted down on the button (`Log in (4 s)`), which stays disabled
+  meanwhile; 409 (the password was switched off meanwhile) reloads
+- every request of the page to its device carries `X-WiCAN-Page: 1` (a
+  wrapper around `fetch`): the device then answers a 401 without the Basic
+  challenge, so the browser's own prompt never comes up in front of the
+  form. A 401 on any route while the page is open (the login ended: a
+  restart, an hour without a request, a new password set elsewhere) brings
+  the form back by itself
+- `Log out` is a button in the header beside the theme button, shown only
+  while this browser is logged in with a session (`how` = `session`):
+  `POST /api/auth/logout`, then a reload, which shows the form
+- a firmware without `/api/auth/state` is asked nothing: no form, no
+  button, the browser's prompt as before
+
+**The password row.** All Settings > Web server has a row "Admin password"
+between "Require a password" and "App tokens" (`adminPasswordFoot()`):
+one line ("A password is set." or "No password is set. “Require a
+password” does nothing until one is.") and one button at the right edge,
+`Set password` or `Change password`. The password is no field of the form
+and is never part of Submit.
+
+- the dialog (`passwordDialog()`): the new password twice, and the current
+  one first while the device asks for a password. The length rule comes
+  from the device's `min_length` and is checked before anything is sent,
+  as is that the two are the same
+- `POST /api/auth/password`: 200 closes the dialog with a toast
+  ("Password set" / "Password changed"); a wrong current password (403)
+  and a wait (429, counted down on the button) are told in the dialog
+- a new password signs every app and every other browser out: the row
+  says so in the dialog's text, and the App tokens list under it is read
+  again. This browser stays logged in; when the password was set on an
+  open device with the switch already on, the page logs in with the new
+  password by itself
+- a device without the route gets no row
+
+Probe: `tools/webui_preview/probe_login.mjs` (`LOGIN PROBE PASS`, 29
+checks, in Chrome through playwright: the form covers the page and nothing
+is asked behind it, the countdown, login and logout across the page's own
+reload, the dialog with and without the current password, the buttons at
+the right edge on a desktop and on a phone, a login the device no longer
+knows, a firmware without the routes; the mock's `auth`, `authPosts` and
+`authGated`). It found two things on its first runs: the form's message
+line had taken the box of the page's `.note` class (it has its own class
+now, `.pwnote`), and the hidden `Log out` button was on the screen all the
+same, because the header buttons' `display` beats the `hidden` attribute
+(`#logoutbtn[hidden]{display:none}`; the probe asks what is on the screen,
+not the attribute).
+
+**A firmware that makes the password mandatory: the first password.** `GET
+/api/auth/state` says `mandatory` on a firmware built with the first-use
+rules (`http_server_manager/README.md` "A mandatory password"; off in a
+plain build). The page then differs in three places:
+
+- **no password stored yet** (`authFirst()`: `mandatory` and not
+  `password_set`): `boot()` shows the form "Set the admin password"
+  (`firstShow()`) where the login form would be, over everything, and asks
+  nothing else, because the device answers 401 to every other route. One
+  sentence says why ("This WiCAN shows nothing until it has an admin
+  password. This page and every app ask for it. 8 characters at least."),
+  the password twice (`autocomplete="new-password"`, the hidden user name
+  `admin` as in the login form), `Set password` at the right edge. The
+  length and that the two are the same are checked before anything is
+  sent. `POST /api/auth/password` with `new` alone; on 200 the page logs
+  in with the new password and reloads into the device's page. A 403
+  (somebody set a password meanwhile) reloads, which shows the login form;
+  any other answer is told under the fields. A 401 on a route while the
+  page is open brings this form, not the login form, while the state is
+  the first-password one
+- **All Settings > Web server** has no "Require a password" switch
+  (`opts.hide` of `settingsForm`): the device ignores it. The row "Admin
+  password" says "A password is set. It can be changed, not removed."
+- **the password dialog** asks for the current password whenever one is
+  stored, whatever the stored switch says
+
+Probe: `tools/webui_preview/probe_first_password.mjs` (`FIRST PASSWORD
+PROBE PASS`, 20 checks, on a desktop and on a phone: the form covers the
+page and nothing is asked behind it, the two checks before sending, the
+one request with the new password alone and the login across the reload,
+the row without the switch, the dialog with the current password, a stored
+password without a login gives the login form and not this one, and a
+plain firmware shows none of it; the mock's `auth` preset `mandatory`).
+
+**A device that is not set up: the setup form.** In a firmware with the
+factory default mode (`first_setup/README.md`; the same build option) a
+device whose access point still has the factory password starts its page
+for one purpose. `GET /api/auth/state` says `"setup":true`, and `boot()`
+shows `setupShow()` before anything else, in the login form's place
+(`#login[data-setup]`), in three views:
+
+- **the form** "Set up this WiCAN": one sentence ("WiCAN starts no Wi-Fi
+  and no service until its passwords are set. Nothing is stored before you
+  press its button."), the Wi-Fi password twice and the admin password
+  twice (each label with an info bubble that says what the password is
+  for), the line "The setup closes in m:ss unless it is used." and
+  `Continue` at the right edge. The lengths (`ap_min` to `admin_max` of
+  `GET /api/setup/state`) and that each pair is the same are checked before
+  anything is sent; every other rule is the device's, and its refusal (400)
+  is told under the fields. With `admin_set` the admin part is not shown
+  and not sent
+- **the step** "Press the button on WiCAN", after `POST
+  /api/setup/passwords` answered 200: the page waits. `Change the
+  passwords` goes back to the form (what was sent stays in the device
+  until other passwords replace it or the window closes)
+- **the end**: "Stored" (the device said `stored`: it restarts, its Wi-Fi
+  has the new password, and the text says to join again and log in), "The
+  setup has closed" (the form was open and the device is gone) or "WiCAN
+  does not answer" (the same while the page waited for the button: the text
+  covers both ways it can have ended)
+
+The page reads `GET /api/setup/state` every 3 s, and that is also what
+keeps the window open while somebody is at the form: the device's clock
+counts requests to the setup routes. Three reads without an answer end the
+form. No other route is asked: the device answers 403 to all of them.
+
+Probe: `tools/webui_preview/probe_factory_setup.mjs` (`FACTORY SETUP PROBE
+PASS`, 35 checks, on a desktop and on a phone: the form and its checks, the
+device's refusal, the bubble above the form, the press step, change and
+send again, stored, a device that has an admin password, a page loaded
+while the device waits for the button, a store that failed, a device that
+is gone in either step, one missed read, and that a device in normal use
+and one that waits for its first password show none of it; the mock's
+preset `setup`).
+
+## HTTPS: two settings, the way over, the fingerprint (2026-12-05)
+
+The device also answers at `https://` with a certificate it made for itself
+(`http_server_manager/README.md` "HTTPS"). The page's part sits in All
+Settings > Web server, above "Admin password":
+
+- **Two settings**, staged and sent with Submit like any other: "HTTPS"
+  (a switch, on) and "Plain http from the home network" (`Answered` or
+  `Sent on to https`). Their help texts say what each does and that WiCAN's
+  own Wi-Fi and the USB link are always answered in clear.
+- **A row "Encrypted connection"** (`httpsFoot()`, read from
+  `GET /api/auth/state`, its member `https`): one line that says which of
+  four states holds ("HTTPS is off: the page and the API are served in
+  clear only.", "HTTPS is on and did not start. The device log says why.",
+  "This page is on an encrypted connection.", "HTTPS is on. This page was
+  opened in clear."), and in the last case a button "Open over https" at
+  the right edge: a link to the same address with `https://` (and the port
+  when it is not 443), which keeps the page's place.
+- **A row "Certificate fingerprint"**: the SHA-256 fingerprint in a code
+  box that wraps, a Copy button at the right edge, and a bubble ("Is this
+  really my WiCAN?") that says why the browser warns once and what to
+  compare. No row without a fingerprint, and neither row on a firmware
+  without HTTPS (the state has no `https`). Looking stages nothing.
+- **The Submit dialog says what a change means** (`PROTECT`, the notes
+  above the list of changes): HTTPS switched off (a warning: the admin
+  password can be read on the home network), switched on (the browser
+  warns once, compare the fingerprint), plain http sent on to https (an app
+  that only speaks http stops working there), plain http answered again (a
+  warning).
+- **A page in clear that the device sends on moves by itself**
+  (`followToHttps()`). With "Sent on to https" every request of a page that
+  was opened in clear fails, because a page may not follow a redirect to
+  another scheme. The reconnect path asks `/api/auth/state` without
+  following; an answer that is a redirect moves the page to the same
+  address with `https://`. Once in 15 s at most, never while the device
+  answers, never in the preview.
+
+Probe: `tools/webui_preview/probe_https.mjs` (`HTTPS PROBE PASS`, in Chrome
+over the mock API on a local http server, a desktop and a phone: where the
+two rows sit, that the link and the Copy button end at the right edge and
+the group adds nothing to the page's width, the four states of the line, a
+port other than 443 in the link, no fingerprint row without a fingerprint,
+no row on a firmware without HTTPS, nothing staged by looking, the four
+Submit notes with their colours, and the move to https).
+
+## Secrets the device does not return (2026-12-03)
+
+The settings route hides four keys besides the passwords since 2026-12-03
+(`settings_manager/HTTP_API.md`): the Bluetooth passkey (a number, served as
+`null`), the dongle's SIM PIN and the two webhook addresses (served as `""`).
+The schema form engine (`formRow`) shows them the way it shows a password:
+
+- **The SIM PIN** joined `SECRET` (the name test): a masked field with
+  "show" and the placeholder "unchanged, type to replace".
+- **The webhook addresses** are in `HIDDEN_AT` (by component and key, because
+  "url" is no secret anywhere else): the same placeholder, typed in clear.
+- **The passkey** is in `HIDDEN_NUM`: the number field shows the placeholder
+  and sends `null` while nothing is typed. Before, an emptied number field
+  sent 0, which is the passkey 000000.
+- **Remove.** A blank keeps the stored value, so blanking a field no longer
+  removes it. The three text fields (`REMOVABLE`) have a Remove button: the
+  key is left out of the save and the device puts its default (empty) in.
+  The placeholder then reads "Will be removed when saved"; typing after it
+  takes the Remove back.
+
+What a person loses: the stored passkey, PIN and addresses cannot be read
+back on the page (the Home Assistant card still prints the registered
+address under "Webhook stats", from `GET /api/webhook`).
+
+Test: `tools/webui_preview/probe_hidden_secrets.mjs` (`HIDDEN SECRETS PROBE
+PASS`, 26 checks over the mock, which hides and keeps these keys the way the
+device does): each field empty with the placeholder, the stored value not on
+the page, an untouched save sends back what was served and the mock keeps
+its own, a typed value replaces it, a passkey typed and blanked again is
+`null` and never 0, Remove leaves the key out of the PUT.
+
+## The pairing row (2026-12-05)
+
+A new phone pairs only while pairing is open (`ble_manager/README.md`, "The
+pairing window"). The Bluetooth card says where pairing stands and lets the
+owner open it, in one row under the pairing note (`data-key="ble_pair_note"`,
+its own row: `data-own="1"`). It is shown while Bluetooth is on in the form
+and running on the device, and the device's `GET /api/ble` has
+`pairing_left_s` (a firmware without the window gets no row).
+
+| State (`GET /api/ble`) | Text | Button (right-aligned) |
+|---|---|---|
+| closed (`pairing_enabled` false) | "A new phone can pair only while pairing is open. A phone that is already paired connects as before." and an info bubble "About pairing" (what opens it, how long, the device's button, one phone an opening) | "Pair a new device": `POST /api/ble/pairing {"open":true}` |
+| open, with time left | "Pairing is open for 4 min 12 s: connect with the phone and type the passkey. The first phone that pairs closes it." The time counts down each second, and at 0 the row asks the device again | "Close pairing": `{"open":false}` |
+| open with no time to count (no window: `pairing_window_min` 0, or "Remember paired phones" off) | "Pairing is always open: no pairing window is set. Anybody in radio range can try the passkey." | "Close pairing" (it stays closed until it is opened again or the device restarts) |
+
+The buttons act at once and stage nothing (they change no setting); the
+answer is a toast, and a device that says no ("Bluetooth is off") is a
+toast with its words. Two settings sit in the card's advanced part:
+"Pairing window (minutes)" (`pairing_window_min`) and "Open pairing by
+itself" (`pairing_at_boot`, the old "Pairing at boot" under the words for
+what it does now), each with a help text.
+
+The Submit dialog's notes for the Bluetooth group know the window (the
+table in "What a change means for the owner's data" above), and the security log's
+list has words for the new event (`SECLOG_WORDS.ble_pairing`: "Bluetooth
+pairing opened", with its effect line in `SECLOG_EFFECT`).
+
+Test: the firmware checkout's `tools/webui_preview/probe_pairing_window.mjs`
+(`PAIRING WINDOW PROBE PASS`, 38 checks over the mock, which takes
+`window.__mockBle.pairing = { open, left_s }`, `window_s` and `no_window`
+and lists the posts in `__mockState.blePairing`).
+
+## The Bluetooth passkey note and the pairing note (2026-12-04)
+
+Item A7 of the EU cybersecurity list: the device refuses Bluetooth on with
+the factory passkey 123456, and failed pairings cost a growing wait
+(`ble_manager/README.md`, "A passkey of the owner's and the pairing
+guard"). The Bluetooth card (`bleForm()`) says both where the person is,
+with two notes spliced in right under the passkey field:
+
+- **The passkey note** (`data-key="ble_key_note"`, a warning): shown while
+  Bluetooth is on in the form and the passkey would be 123456. The
+  settings serve the passkey as `null`, so the page cannot see the stored
+  one: it asks `GET /api/ble` (`passkey_factory`) and shows the note when
+  the field is untouched and the device says so, or when 123456 is typed.
+  The button "Suggest a passkey" (right-aligned) puts a random number into
+  the field and stages it: `crypto.getRandomValues`, 100000 to 999999 (no
+  leading zero that could get lost on the way to the phone), never 123456,
+  without the bias of a plain modulo. Nothing is applied by the button:
+  the person reads the number, and Submit stores it. The field's help text
+  says that the factory code is not accepted while Bluetooth is on, and
+  that a new code unpairs every phone.
+- A Submit that still carries 123456 is refused by the device, and its
+  words reach the person through the usual toast ("Apply failed:
+  Bluetooth: Bluetooth needs a passkey of your own: ..."). The change
+  stays staged.
+- **The pairing note** (`data-key="ble_guard_note"`, a warning): shown from
+  the third failed pairing in a row (`pair_failed` of `GET /api/ble`; the
+  first two cost nothing and a person who mistypes once is not told off).
+  It says how many failed, how long WiCAN waits before it listens to a new
+  pairing again (`pair_wait_s` as seconds, minutes or hours), and that a
+  phone that is already paired connects as before. While a wait runs, the
+  button "Allow pairing now" (right-aligned) posts
+  `/api/ble/pairing/reset` and repaints; it stages nothing.
+
+**A fault found on the way, fixed in `settingsForm`.** The form's own
+`sync()` judged every row of the card by the schema's keys and the
+`visible` list. The notes a card splices in between the fields are no key
+of the schema, so a click on Show advanced (which calls `sync()` and not
+the card's `onDirty`) hid the Lean note and the data-pipe note of the
+Bluetooth card until the next change of a field, and under the memory
+profile Custom (every key visible) it showed them without a reason.
+A card that shows and hides such a row by itself now says so on the row
+(`row.dataset.own = "1"`, the Bluetooth card's four notes), and `sync()`
+leaves that row alone. A spliced row without the mark is judged like a
+field, as before: the logger card names its filter rows in `visible` and
+relies on it. Red before the change in `probe_blekey.mjs` (6 checks),
+green after. The first form of the fix (leave every row alone that is no
+key of the schema) broke exactly that logger card, and
+`probe_logger.mjs` said so with 4 red checks: a change in `settingsForm`
+is checked against every probe, not against the card it was made for.
+
+Test: `tools/webui_preview/probe_blekey.mjs` (`BLE KEY PROBE PASS`, 50
+checks over the mock, which refuses a save the way the device does and
+takes `window.__mockBle = { pair_failed, pair_wait_s }` for the guard): a
+new device (no note while off, the note with the button when switched on,
+the device's refusal on the page, the suggestion 41 times in range and
+staged, 123456 typed, a passkey of the owner's stored), a device with its
+own passkey (no note, Show advanced under every memory profile), a device
+from before the rule (the note at load, a save of another field refused),
+the pairing note (none at two failures, the words and the three units of
+the wait, the reset, the wait that is over, Bluetooth off).
 
 ## The new-car bar (2026-10-26)
 
@@ -1565,6 +2048,26 @@ row: read from the device, written back by `compile()` for rows of the CAN bus w
 while the interface is switched to the OBD chip and back. The second line of every row was regrouped the same day: each
 label and its field are one group (`.brf`), so a wrapped line never parts them. Probe: `probe_can_ids.mjs`
 (`CAN IDS PROBE PASS`, 28 checks).
+
+**Who a row's port answers ("Reachable from", 2026-12-04, `socket_manager`'s `allow_lan`).** A TCP or UDP server asks for
+no password, so it answers WiCAN's own access point and the USB link, and other networks only when its `allow_lan` is on
+(`socket_manager/README.md` "Who a server answers"). A TCP or UDP row shows that beside its port: a select with "WiCAN's
+own WiFi and USB" and "Every network WiCAN is on" (`BR_REACH`), and an info bubble with the reason and the risk
+(`REACH_INFO`). The row's value is its own once it has one, else what the server on its port holds, else off (`lanOf()`);
+two rows on one port move together. `compile()` writes `allow_lan` only where the server says something else, so opening
+the page stages nothing, and a slot taken over from a server that was switched off does not keep that server's answer
+under a row that shows the default. Under the row: "N attempts to reach this port from another network were refused since
+the last restart" from `GET /api/sockets` (`stats.refused_lan`), only while the row is not opened. All Settings shows the
+same key per server as "Expose on LAN" (the label J2534 had) and the log tail's `tcp_allow_lan` as "TCP sink on every
+network" with a help text.
+
+**An edit that is taken back is taken out of the stage (2026-12-04).** `stage()` staged a list when it differed from what
+the page had read and did nothing when it was the same again, so the first edit stayed staged: a port set to "Every
+network" and back was still opened by the Submit while its row showed the opposite, and the same held for a port number
+or a WebSocket path changed and changed back, since the card exists. The card now keeps what the device holds (`held`,
+taken before the staged edits are laid over it) and unstages a component whose compiled list equals it. Probe:
+`probe_reach.mjs` (`REACH PROBE PASS`, 30 checks; the check "a choice that is taken back is not left staged" was red before
+the change).
 
 Pure settings composition, ZERO firmware surface: each row is
 [interface ▾] ⇄ [connection ▾] with contextual fields (TCP/UDP → port,

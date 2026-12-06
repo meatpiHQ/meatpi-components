@@ -99,7 +99,9 @@ static void queues_reset(void)
 static void writer_task(void *arg)
 {
     (void)arg;
-    s_writer_err = ota_manager_begin(s_total);
+    /* the pipe's producer is the manifest's download, never an own build:
+       the signature is required whatever developer mode says */
+    s_writer_err = ota_manager_begin_strict(s_total);
 
     if (s_writer_err != ESP_OK && s_have_sha)
     {

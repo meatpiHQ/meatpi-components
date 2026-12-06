@@ -43,10 +43,17 @@ static const settings_field_t SERVER_ITEMS[] =
     SETTINGS_INT         ("max_clients", 1, 4, 2),
     SETTINGS_INT         ("keepalive_s", 0, 600, 30),
     SETTINGS_BOOL        ("enabled", false),
+    /* version 2 (2026-12-04): the home network and the VPN are answered
+       only with this on; the unit's own access point, the USB link and the
+       unit itself always are (socket_manager_sock.c) */
+    SETTINGS_BOOL        ("allow_lan", false),
 };
 
 /* Defaults per meatpi 2026-07-03: obd0 TCP:35000 enabled; slcan0 TCP:3333,
-   gvret0 TCP:23, udp0 UDP:17 parked (disabled). */
+   gvret0 TCP:23, udp0 UDP:17 parked (disabled). None of them names
+   allow_lan, so a new unit answers its own access point and USB only
+   (Ali, 2026-12-03); a unit that had version 1 gets allow_lan true for
+   every server it had switched on (on_migrate). */
 static const settings_field_t FIELDS[] =
 {
     SETTINGS_ARRAY("servers", SOCKET_MANAGER_MAX_SERVERS, SERVER_ITEMS,
@@ -116,16 +123,22 @@ static esp_err_t on_apply(const cJSON *settings)
     return ESP_OK;
 }
 
+static esp_err_t on_migrate(uint32_t from_version, cJSON *settings)
+{
+    return smp_migrate(from_version, settings);
+}
+
 esp_err_t sm_settings_register(void)
 {
     static const settings_descriptor_t DESC =
     {
         .name = "socket_manager",
-        .version = 1,
+        .version = 2,
         .fields = FIELDS,
         .field_count = sizeof(FIELDS) / sizeof(FIELDS[0]),
         .on_apply = on_apply,
         .on_validate = on_validate,
+        .on_migrate = on_migrate,
     };
 
     return settings_manager_register(&DESC);

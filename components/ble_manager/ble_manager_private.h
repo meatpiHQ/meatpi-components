@@ -161,6 +161,175 @@ const char *blm_ident_ram_migrated(uint8_t adv_mode, uint8_t phy_mask);
 bool blm_ident_address_private(const char *word);
 const char *blm_ident_address_word(bool private_address);
 
+/* ---- the pairing guard, the pure half (ble_manager_pairguard.c: host-tested;
+   2026-12-04, the EU cybersecurity list's item A7) ------------------------------
+   Bluetooth runs only with a passkey of the owner's own, and failed pairings
+   in a row cost a growing wait. The reasons and the numbers are in the file's
+   head and in README "The pairing guard". */
+
+#define BLM_FACTORY_PASSKEY 123456u
+
+/** on_validate: Bluetooth switched on with the factory passkey is refused
+ *  (the reason for the API and the page), NULL when it is fine. */
+const char *blm_ident_passkey_check(bool enabled, uint32_t passkey);
+
+#define BLM_PG_MAGIC     0x42504731u    /* the record is this guard's        */
+#define BLM_PG_FREE      2u             /* failures in a row that cost nothing */
+#define BLM_PG_BASE_S    60u            /* the wait behind the third          */
+#define BLM_PG_FACTOR    4u             /* ... times this for each further one */
+#define BLM_PG_CAP_S     86400u         /* ... up to a day                    */
+#define BLM_PG_FORGET_S  (7u * 86400u)  /* this long without a failure, in one
+                                           boot: the row is over              */
+#define BLM_PG_FAILS_MAX 1000u          /* the count's ceiling                */
+
+/** What outlives a restart (RTC memory on the unit). */
+typedef struct
+{
+    uint32_t magic;
+    uint16_t fails;      /* failed pairings in a row                       */
+    uint16_t key_tag;    /* blm_pg_key_tag of the passkey they were against */
+    uint32_t check;      /* over the three: RTC memory holds anything at
+                            power-on                                        */
+} blm_pg_record_t;
+
+typedef struct
+{
+    blm_pg_record_t *rec;
+    uint32_t until_s;      /* uptime second a pairing is heard again; 0 = now */
+    uint32_t last_fail_s;  /* uptime second of the last failure (or the boot) */
+} blm_pg_t;
+
+uint16_t blm_pg_key_tag(uint32_t passkey);
+bool     blm_pg_record_valid(const blm_pg_record_t *rec);
+/** The wait that follows the @p fails th failure in a row, seconds. */
+uint32_t blm_pg_wait_of(uint16_t fails);
+/** At boot: a record that is not valid, or that counted against another
+ *  passkey, starts empty; a kept count starts its wait again from @p now_s. */
+void     blm_pg_init(blm_pg_t *pg, blm_pg_record_t *rec, uint32_t passkey,
+                     uint32_t now_s);
+/** Seconds a new pairing must still wait, 0 = it is heard. */
+uint32_t blm_pg_left(blm_pg_t *pg, uint32_t now_s);
+/** A pairing in which the passkey was in play did not succeed. Returns the
+ *  wait that follows. */
+uint32_t blm_pg_fail(blm_pg_t *pg, uint32_t now_s);
+/** A pairing succeeded, or the owner lifted the wait: the row is over. */
+void     blm_pg_ok(blm_pg_t *pg);
+uint16_t blm_pg_fails(const blm_pg_t *pg);
+
+/* ---- the pairing guard at run time (ble_manager_pairing.c) -------------------- */
+
+/** At the stack bring-up, before the first connection: reads the kept
+ *  record against the passkey of this boot. */
+void     blm_pair_boot(uint32_t passkey);
+/** A new pairing is not heard yet; @p left_s (may be NULL) gets the rest. */
+bool     blm_pair_waiting(uint32_t *left_s);
+/** The backend put the passkey into play for a pairing on the link. */
+void     blm_pair_on_started(void);
+/** That pairing ended: with a secured link, or not. Without a pairing in
+ *  play it does nothing (a bonded phone whose key no longer fits is no
+ *  guess at the passkey). */
+void     blm_pair_on_result(bool secured);
+/** The link ended; a pairing still in play counts as failed. */
+void     blm_pair_on_link_down(void);
+/** A pairing was turned away because of the wait: one W line, paced. */
+void     blm_pair_on_refused(void);
+/** The owner lifts the wait and ends the row (the page, the console). */
+void     blm_pair_reset(void);
+void     blm_pair_status(uint16_t *fails, uint32_t *left_s);
+
+/* ---- the pairing window, the pure half (ble_manager_pairguard.c: host-tested;
+   2026-12-05, the EU cybersecurity list) ----------------------------------------
+   The passkey is a fixed number and every failed pairing tells a stranger
+   a little of it (the guard's file head). The window takes the stranger's
+   tries away: a new pairing is heard only for some minutes after the owner
+   did something that calls for one. Rules and numbers: README "The pairing
+   window". */
+
+#define BLM_PW_MIN_DEFAULT 5u   /* the setting's default, minutes */
+#define BLM_PW_MIN_MAX     60u
+
+typedef struct
+{
+    uint32_t window_s;   /* how long an opening lasts; 0 = it has no end      */
+    uint32_t until_s;    /* uptime second the opening ends (while it has one) */
+    bool     open;
+} blm_pw_t;
+
+/** How long an opening lasts, seconds: the setting's minutes; 0 (no end)
+ *  for 0 minutes and for a device that keeps no pairings (`bonding` off:
+ *  every connection pairs anew, a window would end Bluetooth there). */
+uint32_t blm_pw_window_s(uint32_t window_min, bool bonding);
+/** Whether a start opens pairing by itself. `pairing_at_boot` off: never.
+ *  Without a window: always (the behaviour before the window). With one:
+ *  at the first start with Bluetooth on (@p first_on) and at the first
+ *  start with a new passkey (@p new_key). */
+bool     blm_pw_opens_at_start(bool at_boot, uint32_t window_s, bool first_on,
+                               bool new_key);
+void     blm_pw_init(blm_pw_t *pw, uint32_t window_s);
+/** Opens pairing at @p now_s; an opening that is on starts its time again.
+ *  Returns the seconds it lasts, 0 = no end. */
+uint32_t blm_pw_open(blm_pw_t *pw, uint32_t now_s);
+void     blm_pw_close(blm_pw_t *pw);
+/** Pairing is open at @p now_s (an opening whose time is over ends here). */
+bool     blm_pw_is_open(blm_pw_t *pw, uint32_t now_s);
+/** Seconds the opening still lasts; 0 = closed, or open without an end. */
+uint32_t blm_pw_left(blm_pw_t *pw, uint32_t now_s);
+/** A pairing succeeded: an opening with an end is used up (one phone an
+ *  opening), one without an end stays. Returns whether pairing closed. */
+bool     blm_pw_on_paired(blm_pw_t *pw);
+
+/* ---- the pairing window at run time (ble_manager_pairing.c) -------------------- */
+
+/** At the stack bring-up: the window of this boot, and whether this start
+ *  opens it (@p why for the log: what the owner did). A stop and a start
+ *  of the stack within one boot leave the window as it is. */
+void     blm_pair_window_boot(uint32_t window_s, bool open, const char *why);
+/** The owner opens pairing. Returns the seconds it lasts, 0 = no end. */
+uint32_t blm_pair_window_open(ble_manager_pairing_by_t by, const char *who);
+void     blm_pair_window_close(void);
+/** Pairing is open; @p left_s (may be NULL) gets the rest, 0 = no end. */
+bool     blm_pair_window_is_open(uint32_t *left_s);
+/** How long an opening lasts on this boot, 0 = no end. */
+uint32_t blm_pair_window_s(void);
+/** A pairing was turned away because pairing is closed: one W line, paced,
+ *  and the security log. */
+void     blm_pair_on_closed(void);
+
+/* ---- a new passkey ends the stored pairings (2026-12-04, item A7) -------------
+   A pairing proves that its phone knew the passkey of that day. With a new
+   passkey the stored pairings (the bonds) are of the old one, and a phone
+   that was paired with the factory passkey must not stay a paired phone,
+   least of all one whose requests count as logged in. The unit keeps a tag
+   of the passkey its bonds belong to (NVS) and forgets every bond when the
+   passkey of a boot is another one. Pure: ble_manager_pairguard.c; the NVS
+   note and the log lines: ble_manager_bonds.c; the store: the backend. */
+
+/** One tag per passkey (one to one over 32 bits). No secret beyond what the
+ *  settings hold: the passkey itself is stored there. */
+uint32_t blm_bond_key_tag(uint32_t passkey);
+/** The stored pairings are of another passkey than @p passkey. A unit that
+ *  holds no tag yet (the first start with this rule) keeps what it has. */
+bool     blm_bonds_stale(bool have_tag, uint32_t tag, uint32_t passkey);
+
+/** At the stack bring-up: reads the tag against the passkey of this boot,
+ *  and notes that Bluetooth is on. */
+void     blm_bonds_boot(uint32_t passkey);
+/** This start is the first with Bluetooth on (asked after blm_bonds_boot():
+ *  the note of the last start said off, or there was none). */
+bool     blm_bonds_first_on(void);
+/** A start with Bluetooth off: noted, so that the start that follows the
+ *  owner switching it on is known as one (the pairing window opens then).
+ *  Writes only when the note says on. */
+void     blm_bonds_off(void);
+/** The backend has something to do once its store is up: bonds to forget,
+ *  or only the tag to write. */
+bool     blm_bonds_due(void);
+/** The stored pairings are to be forgotten (asked while blm_bonds_due()). */
+bool     blm_bonds_to_forget(void);
+/** The backend is done: @p forgotten pairings went, @p clean = the store
+ *  refused nothing. Writes the tag of this boot's passkey when clean. */
+void     blm_bonds_settle(int forgotten, bool clean);
+
 /* ---- link diagnostics, the pure half (ble_manager_diag.c: host-tested) -------
    The session log lines of 2026-11-08: who connected, the connection
    window, when the link was secured, when the app first wrote, how much
@@ -212,6 +381,8 @@ typedef struct
 {
     bool     enabled;
     bool     pairing_at_boot;
+    uint16_t pairing_window_min; /* v7: minutes pairing stays open once it
+                                    was opened; 0 = no end                */
     bool     bonding;          /* v2: keep long-term keys (reconnect w/o
                                   re-pairing); false = per-session only */
     bool     sc_only;          /* v3: require LE Secure Connections;
@@ -257,7 +428,8 @@ void blm_core_on_disconnect(int reason);
 void blm_core_on_tx(size_t len);
 bool blm_core_pairing_allowed(void);
 
-/* ---- GATT layer (ble_manager_gatt_nimble.c / ble_manager_gatt.c) ------------- */
+/* ---- GATT layer (ble_manager_gatt_nimble.c + ble_manager_host_nimble.c /
+        ble_manager_gatt.c) ---------------------------------------------- */
 
 esp_err_t blm_gatt_stack_up(const char *dev_name);    /* controller..adv    */
 void      blm_gatt_stack_down(void);
@@ -318,6 +490,14 @@ esp_err_t blm_adv_configure(uint8_t own_addr_type, const char *name,
                             int (*gap_cb)(struct ble_gap_event *, void *));
 void      blm_adv_start(void);   /* the configured set(s)                  */
 void      blm_adv_stop(void);    /* every instance (a central connected)   */
+
+/* ---- GAP for the host file (ble_manager_gatt_nimble.c, NimBLE only) ----------- */
+
+/** The GAP event handler of the link and of every advertising set. */
+int       blm_gap_event(struct ble_gap_event *event, void *arg);
+/** The link is gone without a DISCONNECT event (a host reset, the stack
+ *  going down): the link's flags and the TX state follow. */
+void      blm_gap_link_lost(void);
 
 /* ---- GATT service table (ble_manager_gatt_svc.c, NimBLE only) ----------------- */
 

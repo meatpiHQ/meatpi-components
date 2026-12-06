@@ -153,6 +153,31 @@ for a start whose confirm did not get through.
 | `fw_update_set_dongle_ops(ops)` | 2026-10-19: the dongle relay's four operations (endpoint, hold, expect_reboot, identify), wired by main from espnetlink_link. Without it `targets.dongle.verdict` is `not_built`. |
 | `fw_update_register_http()` / `_register_cli()` | The five routes (HTTP_API.md); the `fwupdate` command, registered by `on_apply` behind `cli`. |
 
+## A rollback, told once (2026-12-04)
+
+`fw_update_boot_rollback()` says whether THIS start is the first to see
+that the previous firmware is back, and who made it so: the bootloader (a
+new image that never confirmed itself; the boot check writes the record in
+this very start) or the new firmware itself (three crashes before it
+settled: it wrote the job record `rolled_back` by `app` and restarted into
+this one). The second case is read from the job record in NVS and marked
+there (`FWU_FLAG_ROLLBACK_SEEN`), not taken from the restart record: two
+firmwares need not lay out the PSRAM alike, and the restart tracker's state
+does not survive that (seen on the bench, 2026-12-04: an update that added
+40 KB of PSRAM `.bss` started with `prev state invalid` and boot 1). It is
+news only while the image that went back still sits in its slot, marked
+invalid, and another slot runs. A record that an image written since has
+outlived is old: it is marked without a word, so that no later start takes
+it for news (the bench's first run filed a rollback of days ago after a
+plain upload, because the unit then ran from the other slot). The
+composition root files the news in the security log (`firmware_rollback`).
+The decision is in the pure table (`fwu_boot_decide`, host-tested), and
+the path is run on a unit: the firmware's stage `fwupdate`, leg f10, has an
+image crash three times and reads the security log afterwards (the install
+and the way back once each, and nothing said again at the next start;
+2026-12-04). The bootloader's own fallback (`by the bootloader`) was not
+provoked.
+
 ## Files
 
 | File | Role |
@@ -186,9 +211,10 @@ right after `restart_tracker_init`; start after ota_manager_start.
 | `enabled` | `true` | the scheduled check (90 s after the network, then the interval); off = manual check and install still work, the HA keys read false / "" |
 | `channel` | `stable` | `stable`, `beta` or `alfa`: visible(stable) = {stable}, visible(beta) = {stable, beta}, visible(alfa) = all three |
 | `check_interval_h` | `24` | 1..168 |
-| `base_url` | `https://raw.githubusercontent.com/meatpiHQ/meatpi-devices/main/` | composes the manifest and notes URLs (`image.url` is absolute); `http://` accepted only away from the default (a bench root); must end with `/` |
+| `base_url` | `https://raw.githubusercontent.com/meatpiHQ/meatpi-devices/main/` | composes the manifest and notes URLs (`image.url` is absolute); must end with `/`. **https only since 2026-12-04**: a plain `http://` address is still a valid value (a device may have one stored, and a refusal in `on_validate` would reset the whole component at the next start), but nothing is asked over it: every check ends `not_https`, `targets.*.reason` says `not_https`, an install is refused with that code, and a W line at boot says so once. An image address in the manifest that is not https drops its release |
 | `cert_set` | `""` | a cert_manager set for a private release server; empty = the built-in bundle |
 | `cli` | `true` | the `fwupdate` command |
+| `developer_mode` | `false` | 2026-12-04 (a new key with a default, no version bump): the owner allows an UPLOADED firmware that MeatPi did not sign. Only `true` switches it on. It changes nothing for an update from the manifest, which always needs the signature (`ota_manager`, "The image's signature"), and nothing on a firmware that names no signing key. A W line at boot says when it is on; a factory reset switches it off. `fw_update_developer_mode()` is the value of this boot |
 
 `on_validate`: the URL rules, `cert_set` in `[a-z0-9_-]`. There is no
 cellular policy knob since 2026-10-19 (Ali): the lists are read on any

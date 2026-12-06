@@ -1,0 +1,13 @@
+# Software list entry (esp-idf-sbom). CherryUSB has no name in the vulnerability
+# database (checked 2026-12-03): the keyword below is what the extended scan
+# searches for. Change the version together with the vendored sources
+# (PROVENANCE.md).
+name: cherryusb
+version: 1.5.2
+supplier: 'Organization: MeatPi Electronics'
+originator: 'Organization: CherryUSB developers'
+description: The CherryUSB host and device stack, MeatPi's fork at commit bf7af0f6b044b4f6be99fd6c20e3e1a258fbd282 on upstream 1.5.2, with local changes (PROVENANCE.md).
+repository: https://github.com/meatpiHQ/CherryUSB
+license: Apache-2.0
+cve-keywords:
+  - cherryusb

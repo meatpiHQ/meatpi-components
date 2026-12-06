@@ -137,6 +137,26 @@ static esp_err_t http_open(void *ctx, const bleh_req_t *req)
     /* lets a handler know the request came over BLE (none checks today) */
     esp_http_client_set_header(s_client, "X-WiCAN-Transport", "ble");
 
+    /* A paired link cannot carry the admin password, so its requests
+       count as logged in by the link (2026-12-04, item A7): the web
+       server's link credential, which the server takes from the unit
+       itself only. Not on a link paired with the factory passkey; such a
+       request goes out bare and meets the password like any other. */
+    if (bleh_link_is_owners(s_secured, ble_manager_passkey_is_factory()))
+    {
+        char cred[HTTP_SERVER_MANAGER_LINK_CREDENTIAL_LEN];
+        char auth[sizeof("Bearer ") + sizeof(cred)];
+
+        if (http_server_manager_link_credential(cred, sizeof(cred)) == ESP_OK)
+        {
+            snprintf(auth, sizeof(auth), "Bearer %s", cred);
+            esp_http_client_set_header(s_client, "Authorization", auth);
+        }
+
+        memset(cred, 0, sizeof(cred));
+        memset(auth, 0, sizeof(auth));
+    }
+
     esp_err_t err = esp_http_client_open(s_client, (int)req->len);
 
     if (err != ESP_OK)

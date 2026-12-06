@@ -100,6 +100,7 @@ static void enforce_retention(dl_stream_t *st)
         }
 
         ESP_LOGI(TAG, "retention: deleted %s", scan.oldest);
+        dl_audit(DATA_LOGGER_AUDIT_RETENTION, NULL);
         scan_dir(&scan, st->prefix);
         st->files = (uint32_t)scan.count;
     }

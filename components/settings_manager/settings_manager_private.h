@@ -62,6 +62,32 @@ esp_err_t sm_schema_validate(const char *schema_json, const cJSON *data,
  */
 esp_err_t sm_schema_collect_defaults(const char *schema_json, cJSON **out);
 
+/* ---- document walks (settings_manager_json.c, pure / host-testable) ------- */
+
+/** The deepest a settings document may nest: a scalar is level 0, an object
+    or array one level more than the deepest thing it holds, so a document of
+    plain values is level 1. The deepest real document has 4 levels (the rules
+    of event_manager). Deeper ones are refused where a document comes in:
+    sm_validate_entry(), which the API's set, a backup's restore and the boot
+    pass all go through. */
+#define SM_JSON_MAX_DEPTH 12
+
+/** @brief True when @p doc nests no deeper than @p max_depth levels. The walk
+ *         stops at the bound, whatever the document holds. */
+bool sm_json_depth_ok(const cJSON *doc, int max_depth);
+
+/**
+ * @brief Deep equality of two documents, member names case sensitive, the
+ *        order of an object's members free, the order of an array's items
+ *        not. Every member is visited once (cJSON_Compare() visits it twice
+ *        per level of nesting). Documents that nest deeper than
+ *        SM_JSON_MAX_DEPTH are never equal.
+ */
+bool sm_json_equal(const cJSON *a, const cJSON *b);
+
+/** @brief sm_json_equal() with the bound as an argument (for the tests). */
+bool sm_json_equal_within(const cJSON *a, const cJSON *b, int max_depth);
+
 /* ---- field table -> JSON Schema (settings_manager_fields.c, pure) --------- */
 
 /**

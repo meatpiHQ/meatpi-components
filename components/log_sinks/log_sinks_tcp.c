@@ -40,6 +40,14 @@
  * flusher stood still for those 200 ms for the other client and for the
  * UDP and WebSocket sinks behind it.
  *
+ * Who is answered (2026-12-04, the EU cybersecurity list's item B3): the
+ * tail asks for no password, so a client is taken only when it comes
+ * through the unit's own access point or the USB network link, or is the
+ * unit itself (net_origin); the home network, an uplink and the VPN only
+ * when `tcp_allow_lan` is on. A refused client is accepted and closed at
+ * once and counted; one W line every LS_TCP_REFUSAL_LINE_S at most says
+ * so.
+ *
  * Recursion rule (log_sinks.c): nothing here logs per line or per batch.
  * The W lines are one per episode of one client (it fell behind, it caught
  * up, it is gone) and come from the flusher task, never from the log task.
@@ -51,6 +59,7 @@
 #include "freertos/task.h"
 #include "lwip/sockets.h"
 
+#include "net_origin.h"
 #include "tx_backlog.h"
 
 #include "log_sinks_private.h"
@@ -82,6 +91,10 @@ static const char *TAG = "log_sinks";
  * cut. */
 #define LS_TCP_BATCH 2048
 
+/* A client that is refused for where it comes from and keeps trying gets
+ * one W line this often at most. */
+#define LS_TCP_REFUSAL_LINE_S 10
+
 typedef struct
 {
     int          fd;        /* -1 = free                                   */
@@ -103,12 +116,45 @@ static tx_backlog_pool_t s_pool =
 
 static int s_listen_fd = -1;
 static volatile int s_clients;
+static volatile uint32_t s_refused_lan EXT_RAM_BSS_ATTR;
+static int64_t s_refusal_said_us EXT_RAM_BSS_ATTR; /* 0: no line yet */
 static TickType_t s_accept_at;          /* the listener's next look          */
 static TickType_t s_ask_at;             /* a stalled client's next attempt   */
 
 uint32_t ls_tcp_clients(void)
 {
     return (uint32_t)s_clients;
+}
+
+uint32_t ls_tcp_refused_lan(void)
+{
+    return s_refused_lan;
+}
+
+/* The accepted client @p fd came from somewhere the tail does not answer:
+   count it and say so, paced. The caller closes it. */
+static void refuse_lan(int fd)
+{
+    struct sockaddr_in peer = { 0 };
+    socklen_t plen = sizeof(peer);
+    char ip[16] = "?";
+    int64_t now = esp_timer_get_time();
+
+    s_refused_lan++;
+
+    if (s_refusal_said_us != 0 &&
+        now - s_refusal_said_us < (int64_t)LS_TCP_REFUSAL_LINE_S * 1000000)
+    {
+        return;
+    }
+
+    s_refusal_said_us = (now != 0) ? now : 1;
+    (void)getpeername(fd, (struct sockaddr *)&peer, &plen);
+    (void)inet_ntoa_r(peer.sin_addr, ip, sizeof(ip));
+    ESP_LOGW(TAG, "the tcp tail refused %s, which is not on the unit's own "
+             "access point or USB link (%lu since the start). To answer the "
+             "home network and the VPN: log_sinks.tcp_allow_lan", ip,
+             (unsigned long)s_refused_lan);
 }
 
 bool ls_tcp_waiting(void)
@@ -169,6 +215,14 @@ static void accept_poll(void)
         if (fd < 0)
         {
             return; /* EWOULDBLOCK: nobody waiting */
+        }
+
+        if (!ls_settings_config()->tcp_allow_lan &&
+            !net_origin_is_local(net_origin_of_socket(fd)))
+        {
+            refuse_lan(fd);
+            close(fd);
+            continue;
         }
 
         int slot = -1;
@@ -351,6 +405,10 @@ esp_err_t ls_tcp_open(uint16_t port)
         s_listen_fd = -1;
         return ESP_FAIL;
     }
+
+    /* every interface: who is answered is decided per client in
+       accept_poll(), because the unit takes a packet for any of its
+       addresses on any interface (net_origin.h) */
 
     /* non-blocking accepts: polled from the flusher lap */
     fcntl(s_listen_fd, F_SETFL,

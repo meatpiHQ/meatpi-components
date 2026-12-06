@@ -231,6 +231,25 @@ bool wifi_manager_mode_has_sta(void);
 bool wifi_manager_ap_password_is_factory(void);
 bool wifi_manager_mode_has_ap(void);
 
+/** The factory access point password itself (it is public: the same on
+ *  every device, printed in the manual). For the setup of a device, which
+ *  must refuse it as a new password. */
+const char *wifi_manager_factory_ap_password(void);
+
+/**
+ * @brief The access point of the setup window of a device that is not set
+ *        up yet: whatever the stored mode says, the next
+ *        wifi_manager_start() brings up the access point alone (no
+ *        station), WPA3 only (protected management frames required), for
+ *        one station. Name, password, channel and address are the stored
+ *        ones. Nothing is written to the settings: the next boot starts
+ *        from them again.
+ *
+ * Call after the settings' boot apply and BEFORE wifi_manager_start().
+ * @return ESP_ERR_INVALID_STATE before the boot apply or once started.
+ */
+esp_err_t wifi_manager_setup_ap(void);
+
 /**
  * Register the component's /api/wifi/status + /api/wifi/scan routes with
  * http_server_manager (HTTP_API.md §7). Called by main ONLY in compositions

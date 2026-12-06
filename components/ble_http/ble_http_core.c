@@ -209,6 +209,14 @@ size_t bleh_rsp_head(char *dst, size_t cap, int status, const char *ct,
     return ((size_t)n >= cap) ? cap - 1 : (size_t)n;
 }
 
+bool bleh_link_is_owners(bool secured, bool passkey_factory)
+{
+    /* a link paired with the factory passkey proves nothing: the number is
+       in the manual. Such a link exists only on a device that was set up
+       before a passkey of one's own became the rule for Bluetooth. */
+    return secured && !passkey_factory;
+}
+
 /* ---- emit helpers ------------------------------------------------------------------- */
 
 static bool emit_frame(bleh_core_t *c, uint8_t type, uint8_t flags,

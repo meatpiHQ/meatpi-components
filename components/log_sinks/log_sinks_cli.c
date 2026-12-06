@@ -88,11 +88,20 @@ static int cmd_logsinks(int argc, char **argv)
             continue;
         }
 
-        cmdline_printf("%-5s %-2d %-8lu %-8lu %-8lu %-8lu %s=%lu\n",
+        cmdline_printf("%-5s %-2d %-8lu %-8lu %-8lu %-8lu %s=%lu",
                        NAMES[i], st.enabled, (unsigned long)st.in,
                        (unsigned long)st.out, (unsigned long)st.dropped,
                        (unsigned long)st.buffered, DETAIL[i],
                        (unsigned long)st.detail);
+
+        if (i == LOG_SINKS_TCP)
+        {
+            /* not on the unit's own access point or USB link while
+               tcp_allow_lan is off */
+            cmdline_printf(" refused_lan=%lu", (unsigned long)st.refused);
+        }
+
+        cmdline_printf("\n");
     }
 
     return 0;

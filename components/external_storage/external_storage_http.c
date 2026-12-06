@@ -39,6 +39,7 @@
 #include "http_server_manager.h"
 
 #include "external_storage.h"
+#include "external_storage_private.h"
 
 static const char *TAG = "external_storage";
 
@@ -205,6 +206,12 @@ static esp_err_t format_handler(httpd_req_t *req)
     }
 
     ESP_LOGI(TAG, "format requested over HTTP");
+
+    /* who asked, and what the card was: the listener's record */
+    char who[40];
+
+    http_server_manager_peer_text(req, who, sizeof(who));
+    es_format_accepted(false, who, st.reason);
 
     cJSON *o = cJSON_CreateObject();
 

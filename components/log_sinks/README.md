@@ -11,7 +11,7 @@ the box.
 
 | Sink | Transport | Consumes |
 |---|---|---|
-| `tcp` | live log-tail **server** on the device (`nc <dut-ip> 5515`), up to 2 clients | anyone who connects |
+| `tcp` | live log-tail **server** on the device (`nc <dut-ip> 5515`), up to 2 clients | whoever connects from the unit's own access point or USB link; from any other network only with `tcp_allow_lan` |
 | `udp` | **push** to a configured collector `udp_host:udp_port`, one datagram per line batch (≤ 1400 B) | a remote listener (`nc -ul 5514`, rsyslog, etc.) |
 | `ws` | text frames on the websocket_manager `ws_log` channel (`/ws/log`) | the web UI / any WS client |
 | `file` | rotated plain-text files `/sd/devlog/devlog_<epoch>.log` | post-mortem reads |
@@ -49,6 +49,20 @@ Behavioral notes:
   every 100 ms and a stalled client every 5 ms, not on every line: both
   are round trips to the TCP/IP task, and the flusher has the log task's
   priority.
+- **Who the TCP tail answers (2026-12-04, `log_sinks_tcp.c`).** The tail
+  sends the device log to whoever connects and asks for no credential, so
+  it answers the unit's own access point, the USB network link and the unit
+  itself, and every other network (the home network, an uplink, the VPN)
+  only when `tcp_allow_lan` is on (EN 18031, item B3 of the plan). Where a
+  connection comes from is `net_origin`'s answer, by both of the
+  connection's addresses. A refused client is accepted and closed at once,
+  counted (`refused`, the `refused_lan` column of `logsinks`) and said in
+  the log, one W line every 10 s at most: `W the tcp tail refused
+  <address>, which is not on the unit's own access point or USB link (N
+  since the start). To answer the home network and the VPN:
+  log_sinks.tcp_allow_lan`. The UDP sink is a push to a collector the owner
+  named and takes nothing in; the WebSocket sink is behind the web server's
+  own rules.
 - `udp_host` is resolved lazily (5 s retry backoff) and then cached for
   the boot; a collector IP change needs a reboot or DHCP re-lease.
 - The sinks enumerate in `GET /api/logs/status` and toggle via
@@ -65,13 +79,13 @@ Behavioral notes:
 | `log_sinks_init()` | Register the `"log_sinks"` settings + log descriptors. |
 | `log_sinks_start()` | Register the four sinks with log_manager; bring up the gate-enabled engines. After `websocket_manager_start()` + `external_storage_start()`. |
 | `log_sinks_stop()` | Stop the network flusher (file writer parks on unmount). |
-| `log_sinks_stats(id, *out)` | Per-sink counters: `in` / `out` / `dropped` / `buffered` / `detail` (conservation: `in == out + dropped + buffered` once quiesced). For `tcp`, `out` = lines every connected client took (on the wire or waiting in its backlog), `dropped` = ring evictions plus the lines a client that was behind did not get. |
+| `log_sinks_stats(id, *out)` | Per-sink counters: `in` / `out` / `dropped` / `buffered` / `detail` / `refused` (conservation: `in == out + dropped + buffered` once quiesced; `refused` is the tcp sink's count of clients turned away, 0 for the others). For `tcp`, `out` = lines every connected client took (on the wire or waiting in its backlog), `dropped` = ring evictions plus the lines a client that was behind did not get. |
 | `log_sinks_file_flush()` | Event-driven file flush now (§11-sanctioned; CLI `logsinks flush`). |
 
 ## CLI (`logsinks`, gated by the `cli` setting)
 
 - `logsinks`: per-sink counter table (the conservation surface the
-  bench asserts).
+  bench asserts); the tcp row ends with `refused_lan=<n>`.
 - `logsinks flush`: flush the file sink now.
 - `logsinks emit <n> [gap_ms]`: emit `n` numbered `LSBENCH i/n` INFO
   lines (the bench's known generator; default 5 ms gap keeps the
@@ -80,7 +94,8 @@ Behavioral notes:
 ## Dependencies
 
 `tx_backlog` and `esp_timer` (a tail client's backlog and its stall
-clock), `log_manager` (sink registration), `settings_manager`,
+clock), `net_origin` (where a tail client connects from), `log_manager`
+(sink registration), `settings_manager`,
 `websocket_manager` (the `ws_log` channel, added to its defaults in
 settings v2 with a v1→v2 migration), `external_storage` (SD
 mount-follow), `cmdline_manager`, `lwip` (own TCP/UDP sockets: the
@@ -91,12 +106,13 @@ Boot order: `log_sinks_init()` after `settings_manager_init()`;
 `log_sinks_start()` after `websocket_manager_start()` and
 `external_storage_start()` (main places it next to `mqtt_can_start`).
 
-## Settings (`"log_sinks"`, version 1)
+## Settings (`"log_sinks"`, version 2)
 
 | Key | Type | Default | Notes |
 |---|---|---|---|
 | `tcp_enabled` | bool | `false` | live log-tail server gate |
 | `tcp_port` | int 1..65535 | `5515` | tail server port |
+| `tcp_allow_lan` | bool | `false` | version 2: the tail also answers the home network, an uplink and the VPN, not only the unit's own access point and USB link |
 | `udp_enabled` | bool | `false` | collector push gate |
 | `udp_host` | string ≤63 | `""` | collector host/IP: required when `udp_enabled` (`on_validate`) |
 | `udp_port` | int 1..65535 | `5514` | collector port |
@@ -106,6 +122,13 @@ Boot order: `log_sinks_init()` after `settings_manager_init()`;
 | `file_keep` | int 1..16 | `4` | retention: newest N files kept |
 | `file_flush_s` | int 5..3600 | `60` | coarse flush period (high-water flushes earlier; wear rule) |
 | `cli` | bool | `true` | register the `logsinks` command |
+
+**Version 1 to 2 (2026-12-04, `ls_settings_migrate` in
+`log_sinks_migrate.c`, pure, host-tested).** A stored version 1 document has
+no `tcp_allow_lan`. The migration sets it to the document's `tcp_enabled`:
+a tail that was switched on answered every network and keeps doing so, a
+tail that was off gets the new default. A document that already names the
+key keeps its value. A unit with no stored document gets the default.
 
 ## Memory footprint (measured 2026-07-26, `idf.py size-components`)
 
@@ -120,10 +143,14 @@ Boot order: `log_sinks_init()` after `settings_manager_init()`;
 
 ## Tests
 
-- **Host (`host_test/`, 14 tests):** the pure core, ring push/pop
+- **Host (`host_test/`, 18 tests, green on rpi001 2026-12-04):** the
+  pure core, ring push/pop
   roundtrip, FIFO, drop-oldest eviction counting, wrap integrity,
   oversized-record truncation, batcher whole-record budget +
-  never-wedges, rotation epoch monotonicity, retention victims/clamps.
+  never-wedges, rotation epoch monotonicity, retention victims/clamps;
+  and the settings migration from version 1 to 2 (a tail in use stays
+  open, a tail that is off gets the default, a value that is there is
+  kept, version 2 and bad arguments).
   (websocket_manager's host suite gained 3 migration tests for the
   `ws_log` default channel.)
 - **Live bench (`tools/testbench/log_sinks_bench_test.py`, runs on
@@ -142,3 +169,7 @@ Boot order: `log_sinks_init()` after `settings_manager_init()`;
   behind, a client that takes nothing for 10 s closed with its W line.
   No host test: the ring, the pool and the stall clock are `tx_backlog`'s
   and tested there.
+- **Who the tail answers (`.\test.ps1 reach`, firmware repo
+  `testing/reach.md`):** a client on the home network refused and counted
+  with `tcp_allow_lan` off, answered with it on, and a client on the unit's
+  own access point answered either way.

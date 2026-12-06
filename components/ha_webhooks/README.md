@@ -78,7 +78,16 @@ identical on every product built from the V6 core.
   registration forces a full **resync** so a new HA sees the complete
   state (since 2026-10-11 that full push also primes the diff caches,
   so the next push is a real diff; it used to go out whole once more,
-  the sta_ip bench caught it). The builders live in
+  the sta_ip bench caught it). The diff compares a section's members
+  with `settings_manager_json_equal()`, never with `cJSON_Compare()`
+  (2026-12-03): the `config` section is the Automate config file as it
+  is stored, a client's text with any key it likes, and the library's
+  compare doubles its time with every level of nested objects
+  (CVE-2026-67216; measured: a member of 18 levels cost the push task
+  643 ms of CPU at every push where 42 ms is usual). The walk used now visits a
+  member once; a member nested deeper than 12 levels counts as changed
+  and goes out with every push. The firmware repo's stage `nesting`
+  (legs H0 to H9) holds that on the unit. The builders live in
   `ha_webhooks_payload.c` (`hw_payload_build()`), the poster task,
   gzip and the failover in `ha_webhooks_post.c`. **`gps`** (2026-09-09): the contract §5.4 block
   `{latitude, longitude, accuracy, altitude, speed, heading, satellites}`
@@ -315,4 +324,7 @@ identical on every product built from the V6 core.
 See `HTTP_API.md` in this directory. Routes: `GET/POST/DELETE
 /api/webhook`. Settings: `/api/settings/ha_webhooks` (version 2: `enabled`,
 `url`, `url2`, `interval_s`, `data_mode`, `gzip`, `manual_override`,
-`cert_set`, `networks`, `rev`, `rev_sum`, `cli`).
+`cert_set`, `networks`, `rev`, `rev_sum`, `cli`). The two addresses carry
+the webhook id and are served as `""` by the settings route since
+2026-12-03 (`HTTP_API.md`, "Settings"); `GET /api/webhook` still returns
+them.

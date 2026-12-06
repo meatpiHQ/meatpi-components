@@ -2,31 +2,22 @@
  * @file test_session.c
  * @brief Host tests for the pure OTA session state machine: every
  *        transition rule, error latching, and backend-call accounting,
- *        against a recorder backend (no esp_ota).
+ *        against a recorder backend (no esp_ota). The signature's tests
+ *        are in test_session_sig.c; what both files use is declared in
+ *        test_session_support.h.
  */
 #include <string.h>
 
 #include "unity.h"
 
 #include "ota_manager_private.h"
+#include "test_session_support.h"
 
 /* ---- recorder backend ----------------------------------------------------------- */
 
-typedef struct
-{
-    int begins;
-    int writes;
-    int ends;
-    int aborts;
-    size_t bytes;
-    esp_err_t begin_rc;
-    esp_err_t write_rc;
-    esp_err_t end_rc;
-} rec_t;
+rec_t s_rec;
 
-static rec_t s_rec;
-
-static esp_err_t rec_begin(void *io, size_t total)
+esp_err_t rec_begin(void *io, size_t total)
 {
     (void)io;
     (void)total;
@@ -34,7 +25,7 @@ static esp_err_t rec_begin(void *io, size_t total)
     return s_rec.begin_rc;
 }
 
-static esp_err_t rec_write(void *io, const void *d, size_t l)
+esp_err_t rec_write(void *io, const void *d, size_t l)
 {
     (void)io;
     (void)d;
@@ -43,14 +34,14 @@ static esp_err_t rec_write(void *io, const void *d, size_t l)
     return s_rec.write_rc;
 }
 
-static esp_err_t rec_end(void *io)
+esp_err_t rec_end(void *io)
 {
     (void)io;
     s_rec.ends++;
     return s_rec.end_rc;
 }
 
-static void rec_abort(void *io)
+void rec_abort(void *io)
 {
     (void)io;
     s_rec.aborts++;
@@ -64,7 +55,7 @@ static const ota_session_ops_t REC_OPS =
     .abort = rec_abort,
 };
 
-static ota_session_t s_s;
+ota_session_t s_s;
 
 static void fresh(void)
 {
@@ -182,14 +173,14 @@ static void test_retry_after_failure_and_abort_resets(void)
 static uint32_t s_hash_sum;
 static uint32_t s_hash_n;
 
-static void rec_hash_reset(void *io)
+void rec_hash_reset(void *io)
 {
     (void)io;
     s_hash_sum = 0;
     s_hash_n = 0;
 }
 
-static void rec_hash_update(void *io, const void *d, size_t l)
+void rec_hash_update(void *io, const void *d, size_t l)
 {
     const uint8_t *p = d;
 
@@ -203,7 +194,7 @@ static void rec_hash_update(void *io, const void *d, size_t l)
     s_hash_n += (uint32_t)l;
 }
 
-static void rec_hash_final(void *io, uint8_t out[32])
+void rec_hash_final(void *io, uint8_t out[32])
 {
     (void)io;
     memset(out, 0, 32);
@@ -211,7 +202,7 @@ static void rec_hash_final(void *io, uint8_t out[32])
     memcpy(out + 4, &s_hash_n, 4);
 }
 
-static const ota_session_ops_t HASH_OPS =
+const ota_session_ops_t HASH_OPS =
 {
     .begin = rec_begin,
     .write = rec_write,
@@ -222,11 +213,11 @@ static const ota_session_ops_t HASH_OPS =
     .hash_final = rec_hash_final,
 };
 
-static const char *const WICAN_PREFIXES[] = { "wican-fw_obd_pro", "wican-pro" };
+const char *const WICAN_PREFIXES[2] = { "wican-fw_obd_pro", "wican-pro" };
 
 /** An image of @p total bytes: the header, the descriptor, then filler. */
-static void make_image(uint8_t *img, size_t total, uint16_t chip,
-                       uint32_t desc_magic, const char *name, const char *ver)
+void make_image(uint8_t *img, size_t total, uint16_t chip, uint32_t desc_magic,
+                const char *name, const char *ver)
 {
     memset(img, 0xA5, total);
     img[0] = 0xE9;
@@ -250,7 +241,7 @@ static void fresh_checked(void)
 }
 
 /** The digest the fake would compute over @p img. */
-static void expected_of(const uint8_t *img, size_t n, uint8_t out[32])
+void expected_of(const uint8_t *img, size_t n, uint8_t out[32])
 {
     rec_hash_reset(NULL);
     rec_hash_update(NULL, img, n);
@@ -380,7 +371,8 @@ static void test_digest_match_mismatch_and_none(void)
 
     /* a match: the image is activated */
     fresh_checked();
-    TEST_ASSERT_EQUAL(ESP_OK, ota_session_begin_ex(&s_s, sizeof(img), want));
+    TEST_ASSERT_EQUAL(ESP_OK, ota_session_begin_ex(&s_s, sizeof(img), want,
+                                                  OTA_SIG_POLICY_OFF));
     TEST_ASSERT_EQUAL(ESP_OK, ota_session_write(&s_s, img, 100));
     TEST_ASSERT_EQUAL(ESP_OK, ota_session_write(&s_s, img + 100, 300));
     TEST_ASSERT_EQUAL(ESP_OK, ota_session_end(&s_s));
@@ -390,7 +382,8 @@ static void test_digest_match_mismatch_and_none(void)
     /* a mismatch: nothing is activated, the slot is scratch again */
     fresh_checked();
     want[0] ^= 0x01;
-    TEST_ASSERT_EQUAL(ESP_OK, ota_session_begin_ex(&s_s, sizeof(img), want));
+    TEST_ASSERT_EQUAL(ESP_OK, ota_session_begin_ex(&s_s, sizeof(img), want,
+                                                  OTA_SIG_POLICY_OFF));
     TEST_ASSERT_EQUAL(ESP_OK, ota_session_write(&s_s, img, sizeof(img)));
     TEST_ASSERT_EQUAL(ESP_ERR_INVALID_CRC, ota_session_end(&s_s));
     TEST_ASSERT_EQUAL(OTA_MANAGER_FAILED, s_s.state);
@@ -406,7 +399,8 @@ static void test_digest_match_mismatch_and_none(void)
 
     /* the expectation does not outlive its session */
     fresh_checked();
-    TEST_ASSERT_EQUAL(ESP_OK, ota_session_begin_ex(&s_s, 0, want));
+    TEST_ASSERT_EQUAL(ESP_OK, ota_session_begin_ex(&s_s, 0, want,
+                                                  OTA_SIG_POLICY_OFF));
     ota_session_abort(&s_s);
     TEST_ASSERT_FALSE(s_s.expect_digest);
     TEST_ASSERT_EQUAL(ESP_OK, ota_session_begin(&s_s, 0));

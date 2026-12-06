@@ -3,9 +3,10 @@
  * @brief Host tests for fw_update's pure core: the version grammar and
  *        order, channel visibility, the manifest parse with its bounds,
  *        the selection rule (latest, stepping, yanked, dev builds, an
- *        unknown installed string), the layout verdict, the URL rules, the
- *        job record's codec and the boot decision table.
- *        Expected: 17 Tests 0 Failures 0 Ignored.
+ *        unknown installed string), the layout verdict and the URL rules.
+ *        The image head parser is in test_image.c, the job record's codec
+ *        and the boot decision table in test_record.c; all of them run
+ *        from here. Expected: 18 Tests 0 Failures 0 Ignored.
  */
 #include <stdio.h>
 #include <string.h>
@@ -16,6 +17,9 @@
 #include "fw_update_record.h"
 
 void test_image_head_parse(void); /* test_image.c */
+void test_record_codec(void);     /* test_record.c */
+void test_boot_decision_table(void);
+void test_state_words(void);
 
 void setUp(void)
 {
@@ -90,7 +94,7 @@ static void parse_ok(const char *doc)
 
     TEST_ASSERT_EQUAL_MESSAGE(FWU_PARSE_OK,
                               fwu_manifest_parse(doc, strlen(doc), "wican_pro",
-                                                 false, &s_m, err, sizeof(err)),
+                                                 &s_m, err, sizeof(err)),
                               err);
 }
 
@@ -276,32 +280,32 @@ static void test_manifest_refusals(void)
     static const char empty[] = HEAD("wican_pro") TAIL;
 
     TEST_ASSERT_EQUAL(FWU_PARSE_INVALID,
-                      fwu_manifest_parse("not json", 8, "wican_pro", false,
+                      fwu_manifest_parse("not json", 8, "wican_pro",
                                          &s_m, err, sizeof(err)));
     TEST_ASSERT_EQUAL(FWU_PARSE_INVALID,
                       fwu_manifest_parse(no_schema, strlen(no_schema), "wican_pro",
-                                         false, &s_m, err, sizeof(err)));
+                                         &s_m, err, sizeof(err)));
     TEST_ASSERT_EQUAL(FWU_PARSE_INVALID,
                       fwu_manifest_parse(schema2, strlen(schema2), "wican_pro",
-                                         false, &s_m, err, sizeof(err)));
+                                         &s_m, err, sizeof(err)));
     TEST_ASSERT_EQUAL_STRING("schema is not 1", err);
     TEST_ASSERT_EQUAL(FWU_PARSE_WRONG_DEVICE,
                       fwu_manifest_parse(other, strlen(other), "wican_pro",
-                                         false, &s_m, err, sizeof(err)));
+                                         &s_m, err, sizeof(err)));
     TEST_ASSERT_EQUAL(FWU_PARSE_INVALID,
                       fwu_manifest_parse(no_rel, strlen(no_rel), "wican_pro",
-                                         false, &s_m, err, sizeof(err)));
+                                         &s_m, err, sizeof(err)));
     TEST_ASSERT_EQUAL(FWU_PARSE_EMPTY,
                       fwu_manifest_parse(empty, strlen(empty), "wican_pro",
-                                         false, &s_m, err, sizeof(err)));
+                                         &s_m, err, sizeof(err)));
     TEST_ASSERT_EQUAL(FWU_PARSE_INVALID,
-                      fwu_manifest_parse(NULL, 0, "wican_pro", false, &s_m,
+                      fwu_manifest_parse(NULL, 0, "wican_pro", &s_m,
                                          err, sizeof(err)));
 }
 
 static void test_manifest_drops_a_malformed_release(void)
 {
-    /* http refused unless allowed, size 0, a short sha256, a bad version, a
+    /* an http image address, size 0, a short sha256, a bad version, a
        requires that is not below the version, a wipe without wipes: each
        drops its release and nothing else */
     static const char doc[] = HEAD("wican_pro")
@@ -324,7 +328,7 @@ static void test_manifest_drops_a_malformed_release(void)
     char err[64];
 
     TEST_ASSERT_EQUAL(FWU_PARSE_OK,
-                      fwu_manifest_parse(doc, strlen(doc), "wican_pro", false,
+                      fwu_manifest_parse(doc, strlen(doc), "wican_pro",
                                          &s_m, err, sizeof(err)));
     TEST_ASSERT_EQUAL(2, s_m.n);         /* 6.0.5 and 6.0.4 */
     TEST_ASSERT_EQUAL(5, s_m.dropped);   /* http, size 0, short sha, 6.00.7,
@@ -333,13 +337,13 @@ static void test_manifest_drops_a_malformed_release(void)
     TEST_ASSERT_EQUAL(0, s_m.rel[0].n_from); /* the wipe without wipes */
     TEST_ASSERT_EQUAL_STRING("6.0.4", s_m.rel[1].version_str);
 
-    /* the same document with http allowed keeps the first release */
-    TEST_ASSERT_EQUAL(FWU_PARSE_OK,
-                      fwu_manifest_parse(doc, strlen(doc), "wican_pro", true,
-                                         &s_m, err, sizeof(err)));
-    TEST_ASSERT_EQUAL(3, s_m.n);
-    TEST_ASSERT_EQUAL_STRING("6.1.0", s_m.rel[0].version_str);
-    TEST_ASSERT_EQUAL_STRING("http://10.42.1.1:8446/f.bin", s_m.rel[0].url);
+    /* until 2026-12-04 a bench root made the parser take the http image of
+       the first release; nothing does now: no release of the two that are
+       left has an address that is not https */
+    for (size_t i = 0; i < s_m.n; i++)
+    {
+        TEST_ASSERT_TRUE(fwu_url_is_https(s_m.rel[i].url));
+    }
 }
 
 static void test_manifest_bounds(void)
@@ -550,8 +554,23 @@ static void test_urls(void)
     TEST_ASSERT_TRUE(fwu_base_url_valid(
         "https://raw.githubusercontent.com/meatpiHQ/meatpi-devices/main/", &http));
     TEST_ASSERT_FALSE(http);
+    /* plain http stays a valid stored value (a refusal in the settings
+       check would reset the whole component at the next start); it is
+       never used, which is the next rule */
     TEST_ASSERT_TRUE(fwu_base_url_valid("http://10.42.1.1:8446/", &http));
     TEST_ASSERT_TRUE(http);
+
+    /* what may be fetched for an update: https with a host, nothing else */
+    TEST_ASSERT_TRUE(fwu_url_is_https("https://raw.githubusercontent.com/x/manifest.json"));
+    TEST_ASSERT_TRUE(fwu_url_is_https("https://10.42.1.1:8446/"));
+    TEST_ASSERT_FALSE(fwu_url_is_https("http://10.42.1.1:8446/wican_pro/firmware/manifest.json"));
+    TEST_ASSERT_FALSE(fwu_url_is_https("HTTPS://h/f.bin"));   /* the client reads lower case */
+    TEST_ASSERT_FALSE(fwu_url_is_https("https://"));
+    TEST_ASSERT_FALSE(fwu_url_is_https("https:///f.bin"));    /* no host */
+    TEST_ASSERT_FALSE(fwu_url_is_https("ftp://h/f.bin"));
+    TEST_ASSERT_FALSE(fwu_url_is_https(" https://h/f.bin"));
+    TEST_ASSERT_FALSE(fwu_url_is_https(""));
+    TEST_ASSERT_FALSE(fwu_url_is_https(NULL));
     TEST_ASSERT_FALSE(fwu_base_url_valid("https://x.y", NULL));      /* no slash */
     TEST_ASSERT_FALSE(fwu_base_url_valid("ftp://x.y/", NULL));
     TEST_ASSERT_FALSE(fwu_base_url_valid("https:///", NULL));        /* no host */
@@ -564,118 +583,6 @@ static void test_urls(void)
     TEST_ASSERT_TRUE(fwu_compose_url("https://h/m/", "/notes/6.1.0.md", out, sizeof(out)));
     TEST_ASSERT_EQUAL_STRING("https://h/m/notes/6.1.0.md", out);
     TEST_ASSERT_FALSE(fwu_compose_url("https://h/m/", "x", out, 12));
-}
-
-/* ---- the record ----------------------------------------------------------------- */
-
-static void test_record_codec(void)
-{
-    fwu_record_t r;
-
-    TEST_ASSERT_EQUAL(FWU_RECORD_LEN, sizeof(r));
-    memset(&r, 0, sizeof(r));
-    r.job_id = 7;
-    r.state = FW_JOB_REBOOTING;
-    r.slot_subtype = 0x11;
-    snprintf(r.from_version, sizeof(r.from_version), "6.0.3");
-    snprintf(r.to_version, sizeof(r.to_version), "6.1.0");
-    TEST_ASSERT_FALSE(fwu_record_valid(&r));
-    fwu_record_seal(&r);
-    TEST_ASSERT_TRUE(fwu_record_valid(&r));
-    TEST_ASSERT_EQUAL_HEX32(FWU_RECORD_MAGIC, r.magic);
-    TEST_ASSERT_EQUAL(1, r.version);
-
-    r.to_version[0] = '7'; /* a flipped byte */
-    TEST_ASSERT_FALSE(fwu_record_valid(&r));
-    r.to_version[0] = '6';
-    TEST_ASSERT_TRUE(fwu_record_valid(&r));
-    r.version = 2;
-    TEST_ASSERT_FALSE(fwu_record_valid(&r));
-    fwu_record_seal(&r); /* seal pins the version */
-    TEST_ASSERT_TRUE(fwu_record_valid(&r));
-    r.len = 100;
-    TEST_ASSERT_FALSE(fwu_record_valid(&r));
-    TEST_ASSERT_FALSE(fwu_record_valid(NULL));
-
-    /* a known CRC-32 vector */
-    TEST_ASSERT_EQUAL_HEX32(0xCBF43926u, fwu_crc32((const uint8_t *)"123456789", 9));
-}
-
-static void test_boot_decision_table(void)
-{
-    fwu_boot_in_t in;
-
-    memset(&in, 0, sizeof(in));
-    TEST_ASSERT_EQUAL(FWU_BOOT_NOTHING, fwu_boot_decide(&in));
-    TEST_ASSERT_EQUAL(FWU_BOOT_NOTHING, fwu_boot_decide(NULL));
-
-    in.have_record = true;
-    in.rec_state = FW_JOB_VERIFIED;
-    TEST_ASSERT_EQUAL(FWU_BOOT_NOTHING, fwu_boot_decide(&in));
-
-    /* the new image is not running: the bootloader fell back */
-    in.rec_state = FW_JOB_REBOOTING;
-    in.rec_slot = 0x11;
-    in.running_slot = 0x10;
-    in.last_invalid_known = true;
-    in.last_invalid_slot = 0x11;
-    TEST_ASSERT_EQUAL(FWU_BOOT_WRITE_ROLLED_BACK_BL, fwu_boot_decide(&in));
-
-    /* or it never ran at all */
-    in.last_invalid_known = false;
-    TEST_ASSERT_EQUAL(FWU_BOOT_WRITE_BOOT_FAILED, fwu_boot_decide(&in));
-    in.last_invalid_known = true;
-    in.last_invalid_slot = 0x10;
-    TEST_ASSERT_EQUAL(FWU_BOOT_WRITE_BOOT_FAILED, fwu_boot_decide(&in));
-
-    /* the first boot of the new image: pending */
-    in.running_slot = 0x11;
-    in.latest_planned = true;
-    in.latest_reason = FWU_REASON_OTA_APPLY;
-    TEST_ASSERT_EQUAL(FWU_BOOT_KEEP_PENDING, fwu_boot_decide(&in));
-
-    /* the partition rewrite's restart inside the first second: pending */
-    in.latest_reason = FWU_REASON_PARTITION_MIGRATE;
-    TEST_ASSERT_EQUAL(FWU_BOOT_KEEP_PENDING, fwu_boot_decide(&in));
-
-    /* a layout-changing job is confirmed at its first boot */
-    in.rec_flags = FWU_FLAG_LAYOUT_CHANGED;
-    in.latest_reason = FWU_REASON_OTA_APPLY;
-    TEST_ASSERT_EQUAL(FWU_BOOT_WRITE_VERIFIED, fwu_boot_decide(&in));
-    in.rec_flags = 0;
-
-    /* a settings submit two minutes in: the run was operated */
-    in.latest_reason = 2; /* CONFIG_APPLY */
-    TEST_ASSERT_EQUAL(FWU_BOOT_WRITE_VERIFIED, fwu_boot_decide(&in));
-
-    /* a rollback or a park retry says nothing */
-    in.latest_reason = FWU_REASON_OTA_ROLLBACK;
-    TEST_ASSERT_EQUAL(FWU_BOOT_KEEP_PENDING, fwu_boot_decide(&in));
-    in.latest_reason = FWU_REASON_PARK_RETRY;
-    in.brake_parks = true;
-    TEST_ASSERT_EQUAL(FWU_BOOT_ROLLBACK_APP, fwu_boot_decide(&in));
-
-    /* three quick crashes: roll back; one crash: pending */
-    in.latest_planned = false;
-    in.latest_reason = 0;
-    TEST_ASSERT_EQUAL(FWU_BOOT_ROLLBACK_APP, fwu_boot_decide(&in));
-    in.brake_parks = false;
-    TEST_ASSERT_EQUAL(FWU_BOOT_KEEP_PENDING, fwu_boot_decide(&in));
-
-    /* a layout-changing job is never rolled back */
-    in.brake_parks = true;
-    in.rec_flags = FWU_FLAG_LAYOUT_CHANGED;
-    TEST_ASSERT_EQUAL(FWU_BOOT_WRITE_VERIFIED, fwu_boot_decide(&in));
-}
-
-static void test_state_words(void)
-{
-    TEST_ASSERT_EQUAL_STRING("pending_verify", fwu_job_state_str(FW_JOB_PENDING_VERIFY));
-    TEST_ASSERT_EQUAL_STRING("rolled_back", fwu_job_state_str(FW_JOB_ROLLED_BACK));
-    TEST_ASSERT_EQUAL_STRING("idle", fwu_job_state_str(FW_JOB_IDLE));
-    TEST_ASSERT_EQUAL_STRING("bootloader", fwu_by_str(FWU_BY_BOOTLOADER));
-    TEST_ASSERT_EQUAL_STRING("app", fwu_by_str(FWU_BY_APP));
-    TEST_ASSERT_EQUAL_STRING("", fwu_by_str(FWU_BY_NONE));
 }
 
 void app_main(void)

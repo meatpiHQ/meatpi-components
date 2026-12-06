@@ -28,6 +28,7 @@ GND, internal pullup: polarity confirmed live 2026-07-04).
 | `external_storage_state_str()` / `_format_state_str()` | The wire words (pure). |
 | `external_storage_format_request()` | Formats a card WiCAN cannot read as FAT32 and mounts it; answers at once, the detect task does the work. `ESP_ERR_INVALID_STATE` for no card, a card that does not answer or a MOUNTED card (nothing readable is ever erased), `ESP_ERR_NOT_FINISHED` while one runs. |
 | `external_storage_set_callback(cb)` | The ONE mount-event callback (composition root → filesystem backend flip). Fires `false` BEFORE unmounting so consumers stop routing first. |
+| `external_storage_set_format_cb(cb)` | The ONE listener for a format that was ACCEPTED (2026-12-05): `cb(console, peer, found)` with who asked (the route: the sender's address; `sdcard --format --yes`: `console` true and no peer) and what the card was found to be (the status's `reason`). Called on the asking task once the request was accepted, never for a refused one. The composition root files it in the security log (`card_format`); this component does not know the log. |
 | `external_storage_register_http()` | `GET /api/sdcard`, `POST /api/sdcard/format` (`HTTP_API.md`). |
 
 Publishes `DEV_STATUS_BIT_SDCARD_MOUNTED`. A yanked card degrades `/sd`

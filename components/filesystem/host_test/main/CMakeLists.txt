@@ -5,7 +5,9 @@ set(comp_dir "${CMAKE_CURRENT_LIST_DIR}/../..")
 idf_component_register(
     SRCS "test_main.c"
          "test_path.c"
+         "test_tree.c"
          "${comp_dir}/filesystem_path.c"
+         "${comp_dir}/filesystem_tree.c"
     INCLUDE_DIRS "${comp_dir}/include" "${comp_dir}"
     REQUIRES unity
 )

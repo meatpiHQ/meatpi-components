@@ -38,7 +38,16 @@ values: that is what the UI should display.
 }
 ```
 
-- Password-typed keys (`*_password`) are **redacted to ""**: never returned.
+- Secrets are **never returned**. A key that ends in `_password`,
+  `private_key`, `preshared_key`, `auth_key`, `_token` or `api_key` reads
+  `""` in every component (also inside the rows of a table). Since
+  2026-12-03 four keys are hidden by component and name, because their
+  name alone does not say it: `ble_manager.passkey`, `espnetlink.sim_pin`,
+  `ha_webhooks.url` and `ha_webhooks.url2` (the two addresses carry the
+  webhook id, the shared secret of the Home Assistant link). The three
+  strings read `""`. The passkey is a number, and every number of its range
+  is a valid passkey, so it reads `null`: the key is there, its value is
+  not. The list is `SECRET_KEYS` in `api_http/api_http_util.c`.
 - `degraded:true` (boot pass fell back to defaults, §4.3 steps 4–5) and
   `pending_reboot:true` (persisted values differ from the boot-applied
   ones) are injected by the transport, not stored keys; PUT strips them
@@ -53,8 +62,14 @@ optional keys are filled from schema defaults, then the whole document is
 validated (schema + `on_validate`). **Never applies**: values take effect
 after the submit reboot.
 
-**Request**: the complete settings object. A redacted password field sent as
-`""` means "keep the stored value".
+**Request**: the complete settings object. What a GET served for a secret,
+sent back, means "keep the stored value": `""` for a string, `null` for the
+passkey. So a client that reads, edits and saves keeps every secret it did
+not type again. Any other value is a new one (`0` is the passkey 000000).
+A secret key that is **left out** follows the rule of every key: it takes
+its default, which is empty for the strings (and 123456 for the passkey).
+That is how a stored secret is removed: there is no other way to send
+"nothing" for a key whose blank means "keep".
 
 **Response 200**
 ```json
@@ -68,6 +83,9 @@ submit endpoint uses this to skip the reboot).
 |---|---|---|
 | 400 | `{"error":"channel: above maximum 13"}` | schema violation (validator message verbatim) |
 | 400 | `{"error":"sta_password set but sta_ssid is empty"}` | component `on_validate` rejection |
+| 400 | `{"error":"settings nested deeper than 12 levels"}` | the document nests deeper than 12 levels (2026-12-03). A scalar is level 0, an object or an array is one level more than the deepest thing it holds; the deepest real document has 4. Nothing is stored |
+| 400 | `{"error":"body is not JSON"}` | the body does not parse, or is not an object. That includes any text nested deeper than 24 levels, the firmware's limit for the JSON parser on every route (`CONFIG_CJSON_NESTING_LIMIT`, 2026-12-03; it was 1000) |
+| 400 | `{"error":"missing/oversized body"}` | no body, or one over 8 KB |
 | 404 | `{"error":"unknown component"}` | unregistered name |
 
 ## GET /api/settings/{name}/schema
@@ -137,6 +155,11 @@ from a newer firmware with extra components still restores the rest).
 ```
 Also `400 {"error":"not a WiCAN settings backup"}` when the body lacks
 `wican_backup`/`components`. Body cap 32 KB.
+
+A component whose `data` nests deeper than 12 levels is one of those
+per-component errors (`"settings nested deeper than 12 levels"`,
+2026-12-03), so the whole document is rejected. The backup as a whole may
+nest 24 levels, the parser's limit: a real one has 7.
 
 ## POST /api/settings/factory_reset
 

@@ -51,7 +51,7 @@ static void fill_self(fw_update_status_t *o, const fwu_manifest_t *m,
 
     if (!view_valid)
     {
-        strlcpy(o->reason, "no_manifest", sizeof(o->reason));
+        strlcpy(o->reason, fwu_no_list_reason(), sizeof(o->reason));
         return;
     }
 

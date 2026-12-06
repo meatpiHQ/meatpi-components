@@ -100,7 +100,34 @@ typedef struct
    the table's check is a fold of one value per name, a new name and the
    header go to the chip at once, and the adoption frees every name no
    carried record points at (dl_reg_sweep): after any restart the table
-   holds what is still written, nothing else. */
+   holds what is still written, nothing else.
+
+   The lock and the write-backs, since 2026-12-03. A cache line must not be
+   used by the other CPU while it is written to the chip (ESP32-S3 erratum
+   CACHE-126, "Cache Hit Error During Cache Write-Backs": the access counts
+   as a miss, the line is loaded a second time, and from then on a read can
+   take the wrong copy and a write can be lost). The IDF keeps the other CPU
+   off the line only for the partial lines at the two ends of a range that
+   is not aligned (Cache_WriteBack_Addr in esp_rom); a whole line it writes
+   back while the other CPU runs on. dl_core_commit_indices() wrote the two
+   rings' index lines back that way, after every batch, without the lock,
+   while a producer on the other core pushed: a ring's indices then read as
+   something else (a length of 0, a buffer at NULL, a slot far outside the
+   ring) and the unit crashed, in about half of the boots that logged a
+   burst of CAN frames (6.0.0-beta.15 to beta.17; ROBUSTNESS.md "A cache
+   line written back while the other core uses it"). The rule since then:
+   whoever reads or writes a line that is written back while the logger
+   runs holds s_lock, and so does the write-back. That is the two index
+   lines (push, pop, fill, dropped, the live length), the header's line
+   (the names' count) and a name's own lines (whether it is in use, the
+   writer's sweep of the file ids). A name's neighbours share only the
+   partial lines at its ends, which the IDF covers. The writer reads and
+   writes a name's lines without the lock when it writes one of the name's
+   records (the engine's write): a name's own lines go to the chip once,
+   when the name is added, and no record of it exists before that call
+   returned. The write-back at a restart (dl_core_commit) waits 200 ms for
+   the lock and then runs without it, as before: the reset that follows
+   drops the cache, and what reached the chip has its checks. */
 #define DL_PS_MAGIC   0x53504C44u /* "DLPS" */
 
 typedef struct
@@ -141,6 +168,25 @@ static bool     s_full_said;     /* the full table: said and latched once   */
 static bool     s_bad_said;      /* a name the log cannot hold: said once   */
 
 #define PS_C2M (ESP_CACHE_MSYNC_FLAG_DIR_C2M | ESP_CACHE_MSYNC_FLAG_UNALIGNED)
+
+/* the lock for a reader or a writer of a line that is written back while the
+ * logger runs (the notes above). Before dl_core_init() there is no lock and
+ * nobody to keep out */
+static void ps_lock(void)
+{
+    if (s_lock != NULL)
+    {
+        xSemaphoreTake(s_lock, portMAX_DELAY);
+    }
+}
+
+static void ps_unlock(void)
+{
+    if (s_lock != NULL)
+    {
+        xSemaphoreGive(s_lock);
+    }
+}
 
 /* the header and the name table to the PSRAM chip (the rings' slots have
  * their own write-backs) */
@@ -340,14 +386,30 @@ bool dl_core_pop(int st, dl_record_t *rec)
     return got;
 }
 
+/* a ring's counters are read under the lock like everything else in its
+ * index line (the envelope's notes: the lock and the write-backs) */
 uint32_t dl_core_fill(int st)
 {
-    return ring_of(st)->fill;
+    const dl_ring_t *r = ring_of(st);
+
+    ps_lock();
+
+    uint32_t fill = r->fill;
+
+    ps_unlock();
+    return fill;
 }
 
 uint32_t dl_core_dropped(int st)
 {
-    return ring_of(st)->dropped;
+    const dl_ring_t *r = ring_of(st);
+
+    ps_lock();
+
+    uint32_t dropped = r->dropped;
+
+    ps_unlock();
+    return dropped;
 }
 
 /* After a batch reached the card: the rings' indices go to the PSRAM chip,
@@ -357,10 +419,17 @@ uint32_t dl_core_dropped(int st)
  * of those places) and write them a second time. Two cache lines, once a
  * batch. A reset between the card's commit and this leaves that one batch
  * twice in the file; a reset before the commit leaves it queued, as it
- * should be. */
+ * should be.
+ *
+ * Under the lock since 2026-12-03: a producer on the other core must not
+ * touch an index line while it goes to the chip (the envelope's notes: the
+ * lock and the write-backs). The write-back itself runs with this core's
+ * interrupts off (esp_cache_msync), a few microseconds. */
 void dl_core_commit_indices(void)
 {
+    ps_lock();
     (void)esp_cache_msync(&s_ps.param_ring, 2 * sizeof(dl_ring_t), PS_C2M);
+    ps_unlock();
 }
 
 void dl_core_frame_ring_len(uint32_t want)
@@ -369,6 +438,8 @@ void dl_core_frame_ring_len(uint32_t want)
     {
         want = DL_CAN_RING_MAX;
     }
+
+    ps_lock();
 
     if (s_frame_ring.cap != want)
     {
@@ -380,6 +451,8 @@ void dl_core_frame_ring_len(uint32_t want)
         s_frame_ring.tail = 0;
         s_frame_ring.fill = 0;
     }
+
+    ps_unlock();
 }
 
 /* ---- the name table ------------------------------------------------------------ */
@@ -389,18 +462,51 @@ dl_param_entry_t *dl_core_param(int idx)
     return (idx >= 0 && idx < DL_MAX_PARAMS) ? &s_params[idx] : NULL;
 }
 
+/* a producer's question before it queues a value. Under the lock: the
+ * name's line may be on its way to the chip (a name added next to it, or
+ * this one, by a task on the other core) */
+bool dl_core_param_used(int idx)
+{
+    bool used = false;
+
+    if (idx >= 0 && idx < DL_MAX_PARAMS)
+    {
+        ps_lock();
+        used = s_params[idx].used;
+        ps_unlock();
+    }
+
+    return used;
+}
+
+/* under the lock: the sweep writes into every name's lines, also into those
+ * of a name that is being added on the other core and written to the chip
+ * at that moment. In steps: the table is four times the data cache, and a
+ * producer waits for one step, not for all of it */
+#define DL_FORGET_STEP 64
+
 void dl_core_forget_db_ids(void)
 {
-    for (int i = 0; i < DL_MAX_PARAMS; i++)
+    for (int first = 0; first < DL_MAX_PARAMS; first += DL_FORGET_STEP)
     {
-        s_params[i].db_id = 0;
+        ps_lock();
+
+        for (int i = first; i < first + DL_FORGET_STEP && i < DL_MAX_PARAMS;
+             i++)
+        {
+            s_params[i].db_id = 0;
+        }
+
+        ps_unlock();
     }
 }
 
 void dl_core_names(uint32_t *used, uint32_t *refused)
 {
-    *used = s_ps.reg_used;
+    ps_lock();
+    *used = s_ps.reg_used;   /* the header's line: a new name writes it back */
     *refused = s_reg_refused;
+    ps_unlock();
 }
 
 /* A name the table did not take. The producers' sinks cannot answer their

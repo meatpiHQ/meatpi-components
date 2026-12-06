@@ -118,6 +118,14 @@ bool   bleh_req_parse(const char *json, size_t n, bleh_req_t *out,
 size_t bleh_rsp_head(char *dst, size_t cap, int status, const char *ct,
                      int64_t len, const char *err);
 
+/** Whether a request that arrives on the link is forwarded as the owner's
+ *  (2026-12-04, the EU cybersecurity list's item A7): the link is paired
+ *  (encrypted and authenticated) and the passkey it was paired with is not
+ *  the factory one. Only then the request carries the web server's link
+ *  credential and passes where the admin password is asked for; otherwise
+ *  it is forwarded bare, and the server answers 401 when a password is set. */
+bool   bleh_link_is_owners(bool secured, bool passkey_factory);
+
 /* ---- the HTTP side (injected: esp_http_client on target, a fake on the host) ------ */
 
 typedef struct

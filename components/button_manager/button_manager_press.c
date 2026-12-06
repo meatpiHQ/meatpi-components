@@ -24,7 +24,8 @@
  * @file button_manager_press.c
  * @brief Pure press-tracking state machine (host-tested): count
  *        consecutive held ticks, report the long-press exactly once per
- *        press, re-arm on release. No GPIO, no RTOS.
+ *        press, re-arm on release; the short press at its release
+ *        (2026-12-05). No GPIO, no RTOS.
  */
 #include "button_manager_private.h"
 
@@ -56,4 +57,20 @@ bool btn_press_step(btn_press_t *p, bool pressed, uint32_t hold_ticks)
     }
 
     return false;
+}
+
+btn_event_t btn_press_event(btn_press_t *p, bool pressed, uint32_t hold_ticks,
+                            uint32_t short_min, uint32_t short_max)
+{
+    if (!pressed)
+    {
+        uint32_t held = p->held_ticks;
+        bool fired = p->fired;
+
+        btn_press_reset(p); /* release re-arms */
+        return (!fired && held >= short_min && held <= short_max)
+                   ? BTN_EVENT_SHORT : BTN_EVENT_NONE;
+    }
+
+    return btn_press_step(p, true, hold_ticks) ? BTN_EVENT_LONG : BTN_EVENT_NONE;
 }

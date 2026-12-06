@@ -38,6 +38,7 @@
 #include "http_server_manager.h"
 #include "log_manager.h"
 #include "restart_tracker.h"
+#include "security_log.h"
 #include "settings_manager.h"
 
 #include "api_http.h"
@@ -115,6 +116,20 @@ char *api_read_body(httpd_req_t *req, size_t max_len)
     return buf;
 }
 
+int api_recv_body(httpd_req_t *req, char *buf, size_t len)
+{
+    int r;
+    int silent = 0;
+
+    do
+    {
+        r = httpd_req_recv(req, buf, len);
+    }
+    while (r == HTTPD_SOCK_ERR_TIMEOUT && ++silent < API_BODY_SILENT_READS);
+
+    return r;
+}
+
 /* ---- delayed reboot (response must flush first) ------------------------------- */
 
 typedef struct
@@ -181,6 +196,17 @@ bool api_settings_take_changed(void)
 
 /* ---- /api/settings ------------------------------------------------------------- */
 
+/** The security log's record of a request: the event, what it was about
+ *  and the peer's address. Never what was written or read. */
+static void seclog(httpd_req_t *req, security_log_event_t event,
+                   const char *what)
+{
+    char who[40];
+
+    http_server_manager_peer_text(req, who, sizeof(who));
+    security_log_event(event, SECURITY_LOG_VIA_HTTP, who, what);
+}
+
 static esp_err_t settings_list_handler(httpd_req_t *req)
 {
     cJSON *list = NULL;
@@ -239,7 +265,7 @@ static esp_err_t settings_get_handler(httpd_req_t *req)
 
     if (!is_schema)
     {
-        api_util_redact(obj);
+        api_util_redact(name, obj);
         cJSON_AddBoolToObject(obj, "degraded",
                               settings_manager_is_degraded(name));
         cJSON_AddBoolToObject(obj, "pending_reboot",
@@ -287,7 +313,7 @@ static esp_err_t settings_put_handler(httpd_req_t *req)
         return api_send_error(req, "400 Bad Request", "body is not JSON");
     }
 
-    api_util_unredact(in, stored);
+    api_util_unredact(name, in, stored);
     cJSON_Delete(stored);
 
     /* strip the transport's own synthetic GET keys so a UI echoing the GET
@@ -312,6 +338,7 @@ static esp_err_t settings_put_handler(httpd_req_t *req)
     if (changed)
     {
         api_settings_note_changed();
+        seclog(req, SECURITY_LOG_SETTINGS, name); /* which document, by whom */
     }
 
     cJSON *resp = cJSON_CreateObject();
@@ -374,6 +401,8 @@ static esp_err_t settings_backup_get_handler(httpd_req_t *req)
              "attachment; filename=\"wican-%s-settings.json\"",
              dev_status_manager_device_id());
     httpd_resp_set_hdr(req, "Content-Disposition", s_disp);
+    /* every stored secret leaves the device with it */
+    seclog(req, SECURITY_LOG_BACKUP_EXPORT, "settings");
     return api_send_json(req, doc);
 }
 
@@ -478,6 +507,7 @@ static esp_err_t settings_backup_post_handler(httpd_req_t *req)
 
     cJSON_Delete(doc);
     cJSON_Delete(errors);
+    seclog(req, SECURITY_LOG_BACKUP_RESTORE, "settings");
 
     cJSON *resp = cJSON_CreateObject();
 
@@ -511,7 +541,11 @@ esp_err_t api_http_set_factory_reset(api_http_factory_reset_fn fn)
    SD card kept; the settings partition alone when nothing was supplied,
    the component on its own). Same as the CLI `factoryreset`. Requires the
    explicit confirm token so a stray POST can never wipe a device; the
-   UI's dialog supplies it. Responds, then reboots into defaults. */
+   UI's dialog supplies it. Responds, then reboots into defaults.
+   "full": true (2026-12-04) asks the supplied reset for its full form: the
+   backup key dropped, and the SD card's logs and backup copies removed at
+   the restart. Anything but a boolean there is refused: a request that
+   meant the full reset must not get the plain one without being told. */
 static esp_err_t settings_factory_reset_handler(httpd_req_t *req)
 {
     char *body = api_read_body(req, 256);
@@ -521,8 +555,11 @@ static esp_err_t settings_factory_reset_handler(httpd_req_t *req)
 
     const cJSON *confirm =
         cJSON_GetObjectItemCaseSensitive(in, "confirm");
+    const cJSON *jfull = cJSON_GetObjectItemCaseSensitive(in, "full");
     bool confirmed = cJSON_IsString(confirm) &&
                      strcmp(confirm->valuestring, "factory-reset") == 0;
+    bool full_bad = (jfull != NULL && !cJSON_IsBool(jfull));
+    bool full = cJSON_IsTrue(jfull);
 
     cJSON_Delete(in);
 
@@ -533,8 +570,20 @@ static esp_err_t settings_factory_reset_handler(httpd_req_t *req)
                               "{\"confirm\":\"factory-reset\"}");
     }
 
+    if (full_bad)
+    {
+        return api_send_error(req, "400 Bad Request",
+                              "full is true or false");
+    }
+
+    if (full && s_factory_reset == NULL)
+    {
+        return api_send_error(req, "400 Bad Request",
+                              "this firmware has no full reset");
+    }
+
     esp_err_t wipe_err = (s_factory_reset != NULL)
-                             ? s_factory_reset()
+                             ? s_factory_reset(full)
                              : settings_manager_factory_reset();
 
     if (wipe_err != ESP_OK)
@@ -546,6 +595,7 @@ static esp_err_t settings_factory_reset_handler(httpd_req_t *req)
     cJSON *resp = cJSON_CreateObject();
 
     cJSON_AddBoolToObject(resp, "reboot", true);
+    cJSON_AddBoolToObject(resp, "full", full);
 
     esp_err_t err = api_send_json(req, resp);
 

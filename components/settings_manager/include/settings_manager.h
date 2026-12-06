@@ -356,6 +356,23 @@ esp_err_t settings_manager_restore(const char *name, uint32_t version,
                                    const cJSON *in, bool dry_run,
                                    char *err, size_t err_len, bool *changed);
 
+/**
+ * @brief Whether two JSON values are equal: the compare the manager uses for
+ *        its own documents, for any component that has two documents to
+ *        compare. Use it instead of cJSON_Compare(), whose time doubles with
+ *        every level of nested objects (CVE-2026-67216 of cJSON 1.7.19).
+ *
+ * Numbers are equal within the relative epsilon, an object's members are
+ * matched by case-sensitive name in any order and their counts must match, an
+ * array's items are compared in order. Every member is visited once. Values
+ * that nest deeper than 12 levels are never equal, so "not equal" is the safe
+ * answer a caller must be able to live with (a write, a resend). NULL is
+ * equal to nothing.
+ *
+ * Pure: no lock, no heap, no state; any task, at most 13 nested calls deep.
+ */
+bool settings_manager_json_equal(const cJSON *a, const cJSON *b);
+
 #ifdef __cplusplus
 }
 #endif

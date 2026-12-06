@@ -6,6 +6,7 @@ set(comp_dir "${CMAKE_CURRENT_LIST_DIR}/../..")
 idf_component_register(
     SRCS "test_main.c"
          "test_image.c"
+         "test_record.c"
          "${comp_dir}/fw_update_core.c"
          "${comp_dir}/fw_update_version.c"
          "${comp_dir}/fw_update_record.c"

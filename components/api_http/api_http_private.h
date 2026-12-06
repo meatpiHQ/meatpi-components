@@ -41,14 +41,28 @@ extern "C" {
 
 /* ---- pure utilities (api_http_util.c: host-tested, no HTTP deps) ---------- */
 
-/** Redact every string value whose key ends in "_password" to "". */
-void api_util_redact(cJSON *obj);
+/**
+ * Hide the secrets of a settings object before it is served: a key that ends
+ * in one of the secret suffixes ("_password", "_token", ...) in any
+ * component, and the keys named for one component (the Bluetooth passkey,
+ * the SIM PIN, the webhook addresses; the list is in api_http_util.c). A
+ * string reads as "", a number as null. Rows of a table are walked one level
+ * deep.
+ * @param component  the settings component @p obj belongs to; NULL applies
+ *                   the suffix rule alone.
+ */
+void api_util_redact(const char *component, cJSON *obj);
 
 /**
- * PUT semantics for redacted fields: any "*_password" key in @p in whose
- * value is "" is replaced by the stored value from @p stored (when present).
+ * PUT semantics for the hidden fields: what a GET served for a secret (""
+ * for a string, null for a number), sent back in @p in, is replaced by the
+ * value from @p stored (when there is one), so a client that reads, edits
+ * and saves keeps every secret it did not type again. Any other value is a
+ * new one. A key that is absent is not touched (the settings manager fills
+ * it with its default: the way to empty a stored secret).
  */
-void api_util_unredact(cJSON *in, const cJSON *stored);
+void api_util_unredact(const char *component, cJSON *in,
+                       const cJSON *stored);
 
 /**
  * Parse "/api/settings/<name>" or "/api/settings/<name>/schema".
@@ -86,6 +100,20 @@ esp_err_t api_send_error(struct httpd_req *req, const char *status,
 /** Read the full request body (PSRAM heap, NUL-terminated). Caller frees.
  *  NULL when missing/too large/receive error. */
 char *api_read_body(struct httpd_req *req, size_t max_len);
+
+/** How many reads of an upload's body in a row may time out (5 s each, the
+ *  server's read timeout) before the client counts as gone: 30 s. */
+#define API_BODY_SILENT_READS 6
+
+/** One read of an upload's body, as httpd_req_recv() gives it, asked again
+ *  while the client is only slow: API_BODY_SILENT_READS reads in a row may
+ *  time out. Returns the last read's result: > 0 the bytes read, 0 the
+ *  client closed, < 0 an error (HTTPD_SOCK_ERR_TIMEOUT: nothing came for
+ *  that long). The upload handlers repeated a timed-out read without a
+ *  limit until 2026-12-06: a client that stopped in the middle of an upload
+ *  held the web server for as long as its connection lived (17 minutes on
+ *  the bench), and since HTTPS both servers wait behind one request. */
+int api_recv_body(struct httpd_req *req, char *buf, size_t len);
 
 /** Schedule restart_tracker_restart(reason, source, flags) after ~1 s so the
  *  HTTP response flushes first. Idempotent per boot (first wins). */

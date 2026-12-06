@@ -6,6 +6,8 @@ idf_component_register(
          "data_logger_store.c"
          "data_logger_settings.c"
          "data_logger_db.c"
+         "data_logger_db_salvage.c"
+         "data_logger_db_schema.c"
          "data_logger_append.c"
          "data_logger_mf4.c"
          "data_logger_blf.c"

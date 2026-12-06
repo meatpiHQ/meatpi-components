@@ -80,6 +80,7 @@ typedef struct
 {
     bool     enabled;
     bool     is_udp;
+    bool     allow_lan;   /* answers the home network and the VPN too */
     char     name[16];
     uint16_t port;
     uint8_t  max_clients;
@@ -87,8 +88,20 @@ typedef struct
 } smp_server_cfg_t;
 
 /** Parse one settings array item into @p out (code defaults for optional
- *  keys: max_clients=2, keepalive_s=30, enabled=false). Pure. */
+ *  keys: max_clients=2, keepalive_s=30, enabled=false, allow_lan=false).
+ *  Pure. */
 esp_err_t smp_parse_server(const cJSON *item, smp_server_cfg_t *out);
+
+/**
+ * The settings document of @p from_version made the current one, in place
+ * (on_migrate). Version 1 had no `allow_lan` and every server answered every
+ * network: each server that was switched on gets `allow_lan: true`, so a
+ * unit in use keeps what it had at the update (Ali, 2026-12-03); a server
+ * that was switched off gets `false`, what a new unit has. A server that
+ * brings the key keeps its value. A document without a `servers` array is
+ * left alone. Pure. ESP_ERR_INVALID_ARG: no document; ESP_ERR_NO_MEM.
+ */
+esp_err_t smp_migrate(uint32_t from_version, cJSON *settings);
 
 /* ---- a client's backlog (socket_manager_policy.c: host-tested) ------------ */
 
@@ -116,6 +129,31 @@ bool sm_tx_push(int fd, tx_backlog_t *b, const uint8_t *data, size_t len,
 
 /** The client has taken nothing for the stall limit (logs why). */
 bool sm_tx_gone(const tx_backlog_t *b, const char *name);
+
+/* ---- one server's sockets (socket_manager_sock.c) --------------------------
+ * Callers hold the net lock. @p idx is the server's slot (the log's pace). */
+
+struct sockaddr_in;
+
+/** Create, bind and (TCP) listen: the server's socket, non-blocking; -1 on
+ *  failure. Every interface: who is answered is judged below. */
+int sm_sock_open(const smp_server_cfg_t *cfg);
+
+/** An accepted client: non-blocking, no Nagle delay, keepalive. */
+void sm_sock_client_options(int fd, uint16_t keepalive_s);
+
+/** Whether the server answers the accepted client @p fd: always with
+ *  allow_lan, otherwise only the unit's own access point, the USB link and
+ *  the unit itself. false: counted in @p refused_lan and said in the log
+ *  (paced); the caller closes @p fd. */
+bool sm_sock_tcp_allowed(int idx, const smp_server_cfg_t *cfg, int fd,
+                         uint32_t *refused_lan);
+
+/** recvfrom() for a UDP server. A datagram the server does not answer (the
+ *  same rule) is read, counted in @p refused_lan and returned as 0. */
+int sm_sock_udp_recv(int idx, const smp_server_cfg_t *cfg, int fd, void *buf,
+                     size_t len, struct sockaddr_in *from,
+                     uint32_t *refused_lan);
 
 /* ---- net layer (socket_manager_net.c): indexed like the config array ------ */
 

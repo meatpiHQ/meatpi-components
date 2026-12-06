@@ -51,6 +51,7 @@
 #include "esp_partition.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
+#include "freertos/task.h"
 #include "sdkconfig.h"
 
 #include "log_manager.h"
@@ -255,7 +256,17 @@ esp_err_t filesystem_stop(void)
 }
 
 /* the factory reset's erase (filesystem_wipe): the whole partition, raw,
- * after the unmount; an internal-stack job (the cache is off per block) */
+ * after the unmount; an internal-stack job (the cache is off per block).
+ *
+ * In pieces, with a pause after each (2026-12-04). One call over the whole
+ * partition (5888 KB on the WiCAN PRO) took 8.8 s, in which the idle task
+ * of the erasing core never ran: the task watchdog said so 5 s in, with
+ * two E lines and a backtrace in the middle of every factory reset (the
+ * flash driver's own yield, one tick every 20 ms, goes to the tasks that
+ * queued up meanwhile). A piece takes about 0.4 s. */
+#define FS_WIPE_PIECE    (256U * 1024U) /* a multiple of the 4 KB sector */
+#define FS_WIPE_PAUSE_MS 30
+
 static esp_err_t wipe_job(void *arg)
 {
     (void)arg;
@@ -269,7 +280,26 @@ static esp_err_t wipe_job(void *arg)
         return ESP_ERR_NOT_FOUND;
     }
 
-    return esp_partition_erase_range(part, 0, part->size);
+    for (size_t off = 0; off < part->size; off += FS_WIPE_PIECE)
+    {
+        size_t len = part->size - off;
+
+        if (len > FS_WIPE_PIECE)
+        {
+            len = FS_WIPE_PIECE;
+        }
+
+        esp_err_t err = esp_partition_erase_range(part, off, len);
+
+        if (err != ESP_OK)
+        {
+            return err;
+        }
+
+        vTaskDelay(pdMS_TO_TICKS(FS_WIPE_PAUSE_MS));
+    }
+
+    return ESP_OK;
 }
 
 esp_err_t filesystem_wipe(void)
@@ -466,6 +496,70 @@ esp_err_t filesystem_delete(const char *path)
 
     FS_UNLOCK();
     return (rc == 0) ? ESP_OK : errno_to_esp(errno);
+}
+
+typedef struct
+{
+    const char *path;
+    uint32_t   *files;
+} tree_args_t;
+
+static esp_err_t tree_job(void *p)
+{
+    tree_args_t *a = p;
+
+    return filesystem_delete_tree(a->path, a->files);
+}
+
+esp_err_t filesystem_delete_tree(const char *path, uint32_t *out_files)
+{
+    fs_backend_t backend;
+    char         parent[FS_PATH_MAX];
+
+    if (out_files != NULL)
+    {
+        *out_files = 0;
+    }
+
+    esp_err_t err = check_path(path, &backend);
+
+    if (err != ESP_OK)
+    {
+        return err;
+    }
+
+    /* a backend's root has no parent: never the whole of /data or /sd */
+    if (fs_path_parent(path, parent, sizeof(parent)) != ESP_OK)
+    {
+        return ESP_ERR_INVALID_ARG;
+    }
+
+    if (backend == FS_BACKEND_INTERNAL && !fs_on_internal_stack())
+    {
+        tree_args_t a = { .path = path, .files = out_files };
+
+        return fs_run_internal(tree_job, &a);
+    }
+
+    fs_tree_count_t c = { 0 };
+
+    FS_LOCK();
+    err = fs_tree_remove(path, &c);
+    FS_UNLOCK();
+
+    if (out_files != NULL)
+    {
+        *out_files = c.files;
+    }
+
+    if (err == ESP_OK || c.files > 0 || c.dirs > 0)
+    {
+        ESP_LOGI(TAG, "%s: %lu file(s) and %lu folder(s) removed%s", path,
+                 (unsigned long)c.files, (unsigned long)c.dirs,
+                 (err == ESP_OK) ? "" : ", something is left");
+    }
+
+    return err;
 }
 
 static esp_err_t mkdirs_job(void *p)

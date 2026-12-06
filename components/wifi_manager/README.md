@@ -55,6 +55,8 @@ by the future button/input manager).
 | `wifi_manager_sta_try(ssid, password, channel)` | The connection trial (2026-10-06): join with credentials that are never saved, report, let go; `ESP_ERR_INVALID_ARG` out of range, `ESP_ERR_INVALID_STATE` one is running, `ESP_ERR_NOT_SUPPORTED` no station interface. `channel` (1..13, 0 = all) is the scan row's, scanned first and alone (2026-10-08): the access point cannot beacon while the station walks all thirteen channels, about 3 s, and that silence is what a phone on it drops on; the announced switch at the association is followed. The re-join of the configured network after a trial scans the channel it left first, the same way. |
 | `wifi_manager_sta_try_status(&out)` | The trial's state / result / address / reason / timing (`wifi_manager_try_t`). |
 | `wifi_manager_set_callbacks(cbs)` | STA up/down + AP client join/leave hooks (event-loop context). |
+| `wifi_manager_factory_ap_password()` | (2026-12-04) The factory access point password itself (it is public: the same on every device, printed in the manual), for a setup that must refuse it as a new password. |
+| `wifi_manager_setup_ap()` | (2026-12-04) The access point of the setup window ("The setup window's access point" below): the next `wifi_manager_start()` brings up the access point alone, WPA3 only, for one station. After the settings' boot apply and before the start, `ESP_ERR_INVALID_STATE` otherwise. Nothing is written to the settings. |
 
 ## Dependencies
 
@@ -156,6 +158,8 @@ so a PSRAM stack is compliant with §2.
   priority order, fallback pick, deprioritise after threshold, memory fade,
   success clears, all-failed keeps trying (round-robin), duplicate-SSID
   entries independent, roam never to the same SSID, sequential rotation.
+  Since 2026-12-04 also the setup window's shape (`wm_setup_shape()`, 2
+  tests).
 - **On-target (`test_apps/`):** composition boot (settings apply → start), AP
   comes up with derived SSID, scan returns JSON, invalid settings rejected via
   `settings_manager_set`, no-apply-at-runtime. Builds against the main partition
@@ -212,6 +216,27 @@ never come up). `wifi_manager_ap_password_is_factory()` lets consumers
 that write wifi_manager themselves (espnetlink_link's pairing store)
 detect the state and hold off with a clear warning instead of failing
 opaquely (field-hit 2026-09-07).
+
+## The setup window's access point (2026-12-04)
+
+In a firmware with the factory default mode (the component `first_setup`;
+item A1 of the EU cybersecurity list) a device whose access point still has
+the factory password starts no radio. When its button is held, the
+composition root calls `wifi_manager_setup_ap()` and then
+`wifi_manager_start()`: the access point comes up in the window's shape,
+whatever the stored settings say.
+
+| Field | In the window | Why |
+|---|---|---|
+| mode | the access point alone, no station entry | the device joins no network before it is set up |
+| `ap_auth` | WPA3 only (SAE, protected management frames required) | the password is the public factory one: with WPA2, whoever knows the password and hears a connection start can read it |
+| `ap_max_connections` | 1 | the person at the device |
+| `ap_hidden` | off | the name must be found |
+
+Name, password, channel and address stay the stored ones. The shape is put
+on the boot-applied config in RAM (`wm_setup_shape()`, pure, host-tested);
+nothing is written, so the next boot starts from the stored settings again.
+A phone or a computer without WPA3 cannot join the window.
 
 ## AP-client pause policy (2026-08-31)
 

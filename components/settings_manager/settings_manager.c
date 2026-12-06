@@ -43,8 +43,12 @@
 /* 40: the 33rd registrant (iperf_manager, 2026-07-11) silently pushed
    the LAST registrants (ha_webhooks, data_logger) off the 32-slot
    table: register() ESP_ERR_NO_MEM → degraded every boot. The
-   registry is PSRAM .bss, so headroom is effectively free. */
-#define SM_MAX_COMPONENTS 48
+   registry is PSRAM .bss, so headroom is effectively free.
+   64 since 2026-12-05: the plain build registers 45, a build with the
+   first-use rules 46 (first_setup's {cli}), two short of the 48 it
+   was, which is the line where the boot latches registry_headroom.
+   About 1 KB more of external RAM. */
+#define SM_MAX_COMPONENTS 64
 #define SM_NAME_MAX       32
 /* SM_ERR_LEN + sm_entry_t live in settings_manager_private.h (shared with
    the boot pass and backup/restore files) */
@@ -131,6 +135,19 @@ static bool name_is_valid(const char *name)
 esp_err_t sm_validate_entry(const sm_entry_t *e, const cJSON *candidate,
                             char *err, size_t err_len)
 {
+    /* first of all: a document that nests deeper than any real one is
+       refused before anything walks it (settings_manager_json.c) */
+    if (!sm_json_depth_ok(candidate, SM_JSON_MAX_DEPTH))
+    {
+        if (err != NULL && err_len > 0)
+        {
+            snprintf(err, err_len, "settings nested deeper than %d levels",
+                     SM_JSON_MAX_DEPTH);
+        }
+
+        return ESP_ERR_INVALID_ARG;
+    }
+
     esp_err_t r = sm_schema_validate(e->desc.schema, candidate,
                                      sm_storage_file_exists, err, err_len);
 
@@ -379,7 +396,7 @@ bool settings_manager_is_pending_reboot(const char *name)
     const sm_entry_t *e = sm_find_entry(name);
     bool pending = (e != NULL) && (e->applied != NULL) &&
                    (e->current != NULL) &&
-                   !cJSON_Compare(e->current, e->applied, true);
+                   !sm_json_equal(e->current, e->applied);
 
     sm_unlock();
     return pending;
@@ -554,7 +571,7 @@ esp_err_t settings_manager_set(const char *name, const cJSON *in,
 
     /* Identical to what is already persisted: skip the write (flash-wear dedup).
        changed=false lets the transport skip the post-submit reboot (§4.2). */
-    bool same = (e->current != NULL) && cJSON_Compare(e->current, candidate, true);
+    bool same = (e->current != NULL) && sm_json_equal(e->current, candidate);
 
     if (same && e->persisted_clean)
     {

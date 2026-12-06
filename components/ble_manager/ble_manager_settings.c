@@ -42,6 +42,16 @@ static const settings_field_t FIELDS[] =
     SETTINGS_INT("passkey", 0, 999999, 123456),
     SETTINGS_INT("tx_power_dbm", -12, 9, 9),
     SETTINGS_BOOL("pairing_at_boot", true),
+    /* v7 (2026-12-05, the EU cybersecurity list): the pairing window.
+       Minutes a new phone can pair once pairing was opened: by the start
+       behind "Bluetooth switched on", by the start with a new passkey
+       (both only with `pairing_at_boot` on), by the owner on the page or
+       with a short press of the button. A pairing that succeeds closes
+       it; a paired phone connects at any time. 0 = an opening has no end,
+       and with `pairing_at_boot` on every start is one: the behaviour
+       before v7. Not used while `bonding` is off (every connection pairs
+       anew there). README "The pairing window". */
+    SETTINGS_INT("pairing_window_min", 0, 60, 5),
     /* v6 (2026-11-02, Ali: behave as firmware 4.5x did). `address` = the
        address the device advertises with: `public` = the fixed hardware
        address (the station MAC + 2, what 4.x advertised: Home Assistant
@@ -135,6 +145,8 @@ static esp_err_t on_apply(const cJSON *settings)
         cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(settings, "enabled"));
     s_cfg.pairing_at_boot = !cJSON_IsFalse(
         cJSON_GetObjectItemCaseSensitive(settings, "pairing_at_boot"));
+    s_cfg.pairing_window_min = (uint16_t)get_int(settings, "pairing_window_min",
+                                                 BLM_PW_MIN_DEFAULT);
     s_cfg.bonding = !cJSON_IsFalse(
         cJSON_GetObjectItemCaseSensitive(settings, "bonding"));
     s_cfg.sc_only = !cJSON_IsFalse(
@@ -177,10 +189,11 @@ static esp_err_t on_apply(const cJSON *settings)
     return ESP_OK;
 }
 
-/* The one rule the schema cannot state: the Lean profile and the BLE 5
+/* The rules the schema cannot state: the Lean profile and the BLE 5
    words (extended advertising, a PHY other than 1M) do not go together,
-   and a custom scan cache is 0 or a usable size. The reason reaches the
-   UI and the API (standard §4.1). */
+   a custom scan cache is 0 or a usable size, and Bluetooth is on only
+   with a passkey that is not the factory one. The reason reaches the UI
+   and the API (standard §4.1). */
 static esp_err_t on_validate(const cJSON *settings, char *err, size_t err_len)
 {
     const char *why = blm_ident_ram_check(
@@ -188,6 +201,25 @@ static esp_err_t on_validate(const cJSON *settings, char *err, size_t err_len)
         blm_ident_adv_mode(get_str(settings, "advertising")),
         blm_ident_phy_mask(get_str(settings, "phy")),
         get_int(settings, "ble_scan_cache", 100));
+
+    if (why == NULL && s_configured)
+    {
+        /* item A7 (2026-12-04): Bluetooth is not switched on, and nothing
+           of it is saved while it is on, with the factory passkey. Only
+           once the boot pass has applied the stored object (wifi_manager's
+           rule for the factory AP password): the boot pass validates what
+           is stored and falls back to the defaults on a refusal, so a
+           device that was set up before the rule would lose its Bluetooth
+           settings at the update. It boots as it was and the page asks.
+           The API serves the passkey as null and a save that leaves it
+           null keeps the stored one, so what is judged here is the
+           passkey the device would hold. */
+        const cJSON *pk = cJSON_GetObjectItemCaseSensitive(settings, "passkey");
+
+        why = blm_ident_passkey_check(
+            cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(settings, "enabled")),
+            cJSON_IsNumber(pk) ? (uint32_t)pk->valuedouble : BLM_FACTORY_PASSKEY);
+    }
 
     if (why != NULL)
     {
@@ -206,7 +238,11 @@ static esp_err_t on_validate(const cJSON *settings, char *err, size_t err_len)
    v5 -> v6 (2026-11-02) added `address` and `security_request`: every
    stored object takes the defaults (public, on), the 4.x behaviour, through
    the fill-missing rule; a device that ran the v6 betas with the private
-   address keeps its bonds (they hold the public identity). The hook must
+   address keeps its bonds (they hold the public identity). v6 -> v7
+   (2026-12-05) added `pairing_window_min`: every stored object takes the
+   default (5 minutes) through the fill-missing rule, so a device that is
+   updated hears a new pairing only in the window from then on; its paired
+   phones connect as before. The hook must
    exist in any case: without it a version bump discards ALL stored
    settings and resets to defaults (settings_manager_boot §2). */
 static esp_err_t on_migrate(uint32_t from_version, cJSON *settings)
@@ -232,8 +268,10 @@ esp_err_t blm_settings_register(void)
     static const settings_descriptor_t DESC =
     {
         .name = "ble_manager",
-        .version = 6, /* v6: +address, +security_request (4.x parity, fill-
-                         missing defaults); v5: +ble_ram_profile and its
+        .version = 7, /* v7: +pairing_window_min (the pairing window, fill-
+                         missing default 5); v6: +address, +security_request
+                         (4.x parity, fill-missing defaults); v5:
+                         +ble_ram_profile and its
                          custom knobs (a stored BLE 5 choice migrates to
                          Full); v4: +phy, +advertising (BLE 5 as a choice,
                          4.2 defaults); v3: +sc_only; v2: +bonding */

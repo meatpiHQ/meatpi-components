@@ -231,7 +231,7 @@ esp_err_t fw_update_install(fw_update_target_t target, const char *version,
     if (!FWU->view_valid)
     {
         fwu_engine_unlock();
-        return refuse(why, "no_manifest", ESP_ERR_INVALID_STATE);
+        return refuse(why, fwu_no_list_reason(), ESP_ERR_INVALID_STATE);
     }
 
     if (!fwu_network_up())

@@ -168,12 +168,13 @@ typedef enum
 
 /**
  * Parse a manifest document. Releases with a malformed required field are
- * skipped and counted in `dropped`; the result is sorted newest first.
- * @param allow_http  accept http:// image URLs (a bench base_url)
+ * skipped and counted in `dropped`; the result is sorted newest first. An
+ * image address that is not https is such a field (2026-12-04: an update
+ * goes over https and nothing else).
  * @param err         a short reason for the log (nullable)
  */
 fwu_parse_rc_t fwu_manifest_parse(const char *json, size_t len,
-                                  const char *device_type, bool allow_http,
+                                  const char *device_type,
                                   fwu_manifest_t *out, char *err,
                                   size_t err_len);
 
@@ -219,8 +220,15 @@ fwu_layout_t fwu_layout_verdict(const fwu_release_t *r,
 /* ---- URLs ----------------------------------------------------------------------- */
 
 /** A base_url: http(s)://host..., printable ASCII, ends with '/'. @p is_http
- *  (nullable) says whether it is plain http. */
+ *  (nullable) says whether it is plain http. A plain http address is a
+ *  value a device may have stored: it stays valid as a setting and is
+ *  never used (fwu_url_is_https()). */
 bool fwu_base_url_valid(const char *base_url, bool *is_http);
+
+/** Whether @p url may be fetched for an update: it starts with `https://`
+ *  and names a host. The one rule every outgoing request of an update
+ *  passes (the release list, the notes, an image), 2026-12-04. */
+bool fwu_url_is_https(const char *url);
 
 /** base_url + a relative path. False when it does not fit. */
 bool fwu_compose_url(const char *base_url, const char *path, char *out,

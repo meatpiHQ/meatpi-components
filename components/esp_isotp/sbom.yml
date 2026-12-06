@@ -1,0 +1,15 @@
+# Software list entry (esp-idf-sbom): the isotp-c library inside this component.
+# The component itself (Espressif's esp_isotp 0.1.1 with local changes,
+# PROVENANCE.md) is described by idf_component.yml.
+manifests:
+  - manifest:
+      name: isotp-c
+      version: '2024'
+      supplier: 'Organization: MeatPi Electronics'
+      originator: 'Person: Li Shen'
+      description: The ISO 15765-2 transport library isotp-c as shipped in Espressif's esp_isotp 0.1.1 (it carries no version of its own, the year is the one of its copyright line), with local changes (PROVENANCE.md).
+      repository: https://github.com/SimonCahill/isotp-c
+      license: MIT
+      cve-keywords:
+        - isotp-c
+    dest: isotp-c

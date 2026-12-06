@@ -291,7 +291,7 @@ gained the GPS fallback provider; `wifi_manager_sta_reconnect()`.
 | `apn` | str ≤63 `""` | carrier settings relayed to the dongle's `lte_upstream_pppos` by the pairing pass in every mode (2026-10-07, Quick Setup's USB step; the USB modes since 2026-10-28); "" = the dongle keeps its own |
 | `apn_user` | str ≤32 `""` | |
 | `apn_password` | str ≤32 `""` | redacted on GET, "" on PUT keeps it (the api_http `_password` rule); rides along whenever `apn` or `apn_user` change (it cannot be read back from the dongle) |
-| `sim_pin` | str ≤8 `""` | the SIM's PIN (2026-10-13): sent to the dongle as its `apn_pin` in the same PUT, once per boot and only while the dongle's health reports `sim: "pin"`; the dongle answers `pin_wrong` when the SIM refuses it and neither side retries by itself (three wrong tries lock the SIM) |
+| `sim_pin` | str ≤8 `""` | the SIM's PIN (2026-10-13): sent to the dongle as its `apn_pin` in the same PUT, once per boot and only while the dongle's health reports `sim: "pin"`; the dongle answers `pin_wrong` when the SIM refuses it and neither side retries by itself (three wrong tries lock the SIM). Hidden like a password since 2026-12-03: a settings answer and a redacted backup carry `""`, a blank on a save keeps the stored PIN, and a save that leaves the key out removes it (the page's Remove button) |
 | `cli` | bool `true` | |
 
 Migration v1 → v2 (`espnl_settings_migrate`, host-tested): a v1 object

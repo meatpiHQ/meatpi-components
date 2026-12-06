@@ -305,11 +305,15 @@ static esp_err_t config_put_handler(httpd_req_t *req)
 
     body[len] = '\0';
 
-    /* validate BEFORE persisting (expressions, groups, bounds) */
-    static ap_config_t s_probe EXT_RAM_BSS_ATTR; /* too big for a stack */
+    /* validate BEFORE persisting (expressions, groups, bounds): parsed into
+       the core's one scratch table (569 KB, too big for a stack), which the
+       reload below loads into as well */
+    uint16_t n_pids = 0;
+    uint16_t n_params = 0;
     char perr[96] = "";
 
-    if (ap_config_parse(body, &s_probe, perr, sizeof(perr)) != ESP_OK)
+    if (ap_core_config_check(body, &n_pids, &n_params, perr,
+                             sizeof(perr)) != ESP_OK)
     {
         free(body);
         return ap_http_send_error(req, "400 Bad Request", perr);
@@ -335,13 +339,13 @@ static esp_err_t config_put_handler(httpd_req_t *req)
     }
 
     ESP_LOGI(TAG, "config updated + reloaded (%u pids, %u params)",
-             s_probe.n_pids, s_probe.n_params);
+             (unsigned)n_pids, (unsigned)n_params);
 
     cJSON *o = cJSON_CreateObject();
 
     cJSON_AddBoolToObject(o, "ok", true);
-    cJSON_AddNumberToObject(o, "pids", s_probe.n_pids);
-    cJSON_AddNumberToObject(o, "params", s_probe.n_params);
+    cJSON_AddNumberToObject(o, "pids", n_pids);
+    cJSON_AddNumberToObject(o, "params", n_params);
     return ap_http_send_json(req, o);
 }
 

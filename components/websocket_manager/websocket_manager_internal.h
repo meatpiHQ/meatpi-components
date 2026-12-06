@@ -65,6 +65,36 @@ typedef struct
 extern wsm_channel_t wsm_ch[WEBSOCKET_MANAGER_MAX_CHANNELS];
 extern SemaphoreHandle_t wsm_lock;
 
+/* What one client may have waiting: 64 KB, 2.6 s of a 1,100 frames/s CAN
+ * bus as slcan text, the size the TCP servers use. External RAM is cheap,
+ * so it is sized with room and is not a setting. */
+#define WSM_BACKLOG_BYTES 65536
+
+/* A client that moved no byte for this long is gone (a browser tab that
+ * was put to sleep, a phone that left the network): its slot and its buffer
+ * are wanted back. A slow client that still takes data stays. */
+#define WSM_STALL_CLOSE_MS 10000
+
+/* ---- a client that came over HTTPS (websocket_manager_secure.c) -------------
+ * All under wsm_lock except the kick. */
+
+/** The backlog's buffer is of the HTTPS clients' pool. */
+bool wsm_secure_owns(const tx_backlog_t *b);
+/** Give such a buffer back (what waited in it is gone with it). */
+void wsm_secure_return(tx_backlog_t *b);
+/** One frame behind what waits for the client, whole or not at all: false
+ *  when it finds no room (no buffer, or the backlog is full). */
+bool wsm_secure_queue(tx_backlog_t *b, const uint8_t *head, size_t head_len,
+                      const uint8_t *data, size_t len);
+/** Ask the HTTPS server's task to send what waits for its clients. Any
+ *  task, never blocks; one request is on its way at a time. */
+void wsm_secure_kick(void);
+/** ON the HTTPS server's task (a frame handler of that client): send what
+ *  waits for client @p c now, as far as its socket takes it without a wait.
+ *  For a frame that has to leave before the client is forgotten: the answer
+ *  to its close frame. */
+void wsm_secure_flush(wsm_channel_t *ch, int c);
+
 /** Under wsm_lock: forget the client in slot @p c of @p ch (its backlog's
  *  buffer goes back to the pool). Does not close anything. */
 void wsm_client_drop(wsm_channel_t *ch, int c);

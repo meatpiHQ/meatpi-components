@@ -33,7 +33,27 @@
 
 #define API_SETTINGS_PREFIX "/api/settings/"
 
-static bool key_is_password(const char *key)
+typedef struct
+{
+    const char *component;
+    const char *key;
+} secret_key_t;
+
+/* A secret the suffix rule cannot name (2026-12-03): the key's name says
+   nothing ("url"), or a suffix would take keys that are no secrets ("_pin"
+   is a GPIO number elsewhere). Named by component and key. The webhook
+   addresses carry the webhook id, which is the shared secret of the Home
+   Assistant link. config_backup_codec.c holds the same keys for a redacted
+   backup: a key added here goes there too. */
+static const secret_key_t SECRET_KEYS[] =
+{
+    { "ble_manager", "passkey" },   /* a number: served as null */
+    { "espnetlink",  "sim_pin" },
+    { "ha_webhooks", "url"     },
+    { "ha_webhooks", "url2"    },
+};
+
+static bool key_is_password(const char *component, const char *key)
 {
     /* secret-field suffixes: redacted in settings GETs, "" on PUT means
      * keep-stored. `public_key` fields deliberately NOT here: peers'
@@ -53,21 +73,46 @@ static bool key_is_password(const char *key)
         }
     }
 
+    if (component == NULL)
+    {
+        return false;
+    }
+
+    for (size_t i = 0; i < sizeof(SECRET_KEYS) / sizeof(SECRET_KEYS[0]); i++)
+    {
+        if (strcmp(SECRET_KEYS[i].component, component) == 0 &&
+            strcmp(SECRET_KEYS[i].key, key) == 0)
+        {
+            return true;
+        }
+    }
+
     return false;
 }
 
-void api_util_redact(cJSON *obj)
+/* a number holds no allocation of its own, so the node changes its kind in
+   place; the flag bits above the kind (a constant key string) stay */
+static void node_to_null(cJSON *item)
+{
+    item->type = (item->type & ~0xFF) | cJSON_NULL;
+    item->valuedouble = 0;
+    item->valueint = 0;
+}
+
+static void node_to_number(cJSON *item, const cJSON *from)
+{
+    item->type = (item->type & ~0xFF) | cJSON_Number;
+    item->valuedouble = from->valuedouble;
+    item->valueint = from->valueint;
+}
+
+void api_util_redact(const char *component, cJSON *obj)
 {
     cJSON *item = NULL;
 
     cJSON_ArrayForEach(item, obj)
     {
-        if (item->string != NULL && cJSON_IsString(item) &&
-            key_is_password(item->string))
-        {
-            cJSON_SetValuestring(item, "");
-        }
-        else if (cJSON_IsArray(item))
+        if (cJSON_IsArray(item))
         {
             /* bounded arrays of objects (rev 2.5 field tables): one
                nesting level, e.g. data_destinations[].auth_token */
@@ -77,9 +122,27 @@ void api_util_redact(cJSON *obj)
             {
                 if (cJSON_IsObject(el))
                 {
-                    api_util_redact(el);
+                    api_util_redact(component, el);
                 }
             }
+
+            continue;
+        }
+
+        if (item->string == NULL || !key_is_password(component, item->string))
+        {
+            continue;
+        }
+
+        if (cJSON_IsString(item))
+        {
+            cJSON_SetValuestring(item, "");
+        }
+        else if (cJSON_IsNumber(item))
+        {
+            /* no number can stand for "hidden" (every value of the range is
+               a valid one), so a secret number reads as null */
+            node_to_null(item);
         }
     }
 }
@@ -116,7 +179,8 @@ static const cJSON *stored_element(const cJSON *stored_arr, const cJSON *el,
     return cJSON_IsObject(by_idx) ? by_idx : NULL;
 }
 
-void api_util_unredact(cJSON *in, const cJSON *stored)
+void api_util_unredact(const char *component, cJSON *in,
+                       const cJSON *stored)
 {
     cJSON *item = NULL;
 
@@ -138,7 +202,7 @@ void api_util_unredact(cJSON *in, const cJSON *stored)
 
                     if (was != NULL)
                     {
-                        api_util_unredact(el, was);
+                        api_util_unredact(component, el, was);
                     }
                 }
 
@@ -148,9 +212,8 @@ void api_util_unredact(cJSON *in, const cJSON *stored)
             continue;
         }
 
-        if (item->string == NULL || !cJSON_IsString(item) ||
-            !key_is_password(item->string) ||
-            item->valuestring == NULL || item->valuestring[0] != '\0')
+        if (item->string == NULL ||
+            !key_is_password(component, item->string))
         {
             continue;
         }
@@ -158,9 +221,20 @@ void api_util_unredact(cJSON *in, const cJSON *stored)
         const cJSON *kept = cJSON_GetObjectItemCaseSensitive(stored,
                                                              item->string);
 
-        if (cJSON_IsString(kept) && kept->valuestring != NULL)
+        /* what the GET served for a secret, sent back, keeps the stored
+           value: "" for a string, null for a number. Anything else is a new
+           value and goes to the validator as it is. */
+        if (cJSON_IsString(item) && item->valuestring != NULL &&
+            item->valuestring[0] == '\0')
         {
-            cJSON_SetValuestring(item, kept->valuestring);
+            if (cJSON_IsString(kept) && kept->valuestring != NULL)
+            {
+                cJSON_SetValuestring(item, kept->valuestring);
+            }
+        }
+        else if (cJSON_IsNull(item) && cJSON_IsNumber(kept))
+        {
+            node_to_number(item, kept);
         }
     }
 }

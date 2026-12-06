@@ -108,11 +108,56 @@ bool ble_manager_is_enabled(void);
 bool ble_manager_is_connected(void);
 bool ble_manager_is_secured(void);   /* authenticated + encrypted pairing */
 
-/* ---- pairing window (runtime, ephemeral, like the legacy toggle) ---------- */
+/* ---- the pairing window (2026-12-05; README "The pairing window") ---------
+ * A new phone pairs only while pairing is open: for the minutes of the
+ * setting `pairing_window_min` after Bluetooth was switched on, after a new
+ * passkey, and after the owner asked (the page, the device's button). One
+ * phone an opening: a pairing that succeeds closes it. A phone that is
+ * paired connects at any time. With the setting at 0 an opening has no end
+ * (the behaviour before the window). Nothing of it is stored: a restart
+ * closes an opening. */
 
+/** Who asked for pairing to be opened (the security log names it). */
+typedef enum
+{
+    BLE_MANAGER_PAIRING_BY_DEVICE = 0, /**< the firmware itself               */
+    BLE_MANAGER_PAIRING_BY_PAGE,       /**< the web interface or the HTTP API */
+    BLE_MANAGER_PAIRING_BY_CONSOLE,
+    BLE_MANAGER_PAIRING_BY_BUTTON,     /**< the device's button               */
+} ble_manager_pairing_by_t;
+
+/** Opens pairing; an opening that is on starts its time again. @p who: the
+ *  asker's address for the security log, NULL without one. @p left_s (may
+ *  be NULL) gets the seconds it lasts, 0 = no end.
+ *  ESP_ERR_INVALID_STATE while Bluetooth does not run. */
+esp_err_t ble_manager_pairing_open(ble_manager_pairing_by_t by, const char *who,
+                                   uint32_t *left_s);
+/** ble_manager_pairing_open() by the firmware itself, for a caller that
+ *  has nothing to tell and nothing to learn. */
 void ble_manager_pairing_enable(void);
+/** Closes pairing (a pairing that is under way goes on). */
 void ble_manager_pairing_disable(void);
+/** Pairing is open now. */
 bool ble_manager_pairing_is_enabled(void);
+/** Seconds the opening still lasts; 0 = closed, or open without an end
+ *  (ble_manager_pairing_is_enabled() tells the two apart). */
+uint32_t ble_manager_pairing_left_s(void);
+
+/** The ONE listener for an opening that has an end: @p open = it began, or
+ *  it is over (its time, a pairing, a caller). The composition root shows
+ *  it on the LED. Called from the task that opened or closed pairing, from
+ *  the Bluetooth host task (a pairing) and from esp_timer's task (the
+ *  time): short, no long wait. Set before ble_manager_start(); NULL takes
+ *  it away. */
+typedef void (*ble_manager_pairing_cb_t)(bool open);
+esp_err_t ble_manager_set_pairing_cb(ble_manager_pairing_cb_t cb);
+
+/** The passkey of this boot is the factory one (123456), or the settings
+ *  were not applied. Bluetooth cannot be switched on with it since
+ *  2026-12-04; a device set up before that keeps running with it, and a
+ *  link paired with it is not the owner's for certain: ble_http does not
+ *  let its requests count as a login. */
+bool ble_manager_passkey_is_factory(void);
 
 /* ---- command line characteristics (future cmdline_manager registers) -------- */
 

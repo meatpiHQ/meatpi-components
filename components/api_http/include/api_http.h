@@ -73,8 +73,13 @@ void api_http_note_settings_changed(void);
  * partition alone (settings_manager_factory_reset(), the component on its
  * own). The route responds, then restarts, whichever ran. Called on the
  * HTTP task (an internal stack).
+ *
+ * @p full (2026-12-04): the request carried "full": true. The supplied
+ * reset then also drops the device's backup key and has the next start
+ * remove what the device wrote to the SD card (main_factory.h). Without a
+ * supplied reset the route refuses such a request (400).
  */
-typedef esp_err_t (*api_http_factory_reset_fn)(void);
+typedef esp_err_t (*api_http_factory_reset_fn)(bool full);
 esp_err_t api_http_set_factory_reset(api_http_factory_reset_fn fn);
 
 #ifdef __cplusplus

@@ -212,6 +212,7 @@ static int sdcard_format(bool yes)
         return 1;
     }
 
+    es_format_accepted(true, NULL, st.reason);
     cmdline_printf("Formatting");
 
     for (uint32_t waited = 0; waited < ES_FORMAT_WAIT_MS; waited += 250)

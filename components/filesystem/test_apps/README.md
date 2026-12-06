@@ -46,8 +46,8 @@ TEST DONE
 
 `INFO total_kib=5888` doubles as proof the main partition table is in use.
 First mount of a virgin partition logs `mount failed, formatting...`,
-expected. Last verified green: 2026-07-02 on WiCAN Pro (before the
-`INFO_SD` leg).
+expected. Last verified green: 2026-12-05 on WiCAN Pro (every marker above,
+`errors=0`, no W line; the first build of this app with ESP-IDF 6.1).
 
 `INFO_SD` is the volume of issue #982: a 32 GB card, FAT32, 1,897,503
 clusters of 16 KiB (31,088,689,152 bytes), one cluster in use. **Reproduced

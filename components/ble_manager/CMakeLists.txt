@@ -13,12 +13,17 @@ if(CONFIG_BT_ENABLED)
                  "ble_manager_channel.c"
                  "ble_manager_http.c"
                  "ble_manager_ctrl.c"
-                 "ble_manager_diag.c")
+                 "ble_manager_diag.c"
+                 "ble_manager_pairguard.c"
+                 "ble_manager_pairing.c"
+                 "ble_manager_bonds.c")
     if(CONFIG_BT_NIMBLE_ENABLED)
-        # GAP/security/notify path + the service table (stream channels
+        # GAP/security/notify path, the host's task and bring-up + the
+        # service table (stream channels
         # are NimBLE-only; the Bluedroid backend stubs them); the bond
         # store's writes on the flash worker (2026-11-01)
         list(APPEND blm_srcs "ble_manager_gatt_nimble.c"
+                             "ble_manager_host_nimble.c"
                              "ble_manager_gatt_tx.c"
                              "ble_manager_gatt_svc.c"
                              "ble_manager_gatt_adv.c"
@@ -38,10 +43,11 @@ idf_component_register(
     # (Legacy ble.c stays in this directory as the on-air reference: it is
     # deliberately NOT compiled.)
     # flash_jobs: the NimBLE host task runs on a PSRAM stack, its NVS work
-    # on the worker (2026-11-01)
+    # on the worker (2026-11-01). nvs_flash: the note of which passkey the
+    # stored pairings belong to (ble_manager_bonds.c, 2026-12-04)
     PRIV_REQUIRES bt settings_manager log_manager dev_status_manager esp_timer
                   http_server_manager esp_http_server espressif__cjson
-                  flash_jobs
+                  flash_jobs nvs_flash security_log
 )
 
 # WiCAN (2026-11-01, lever 3 of internal/TASK_ble_tailscale_margin.md): the

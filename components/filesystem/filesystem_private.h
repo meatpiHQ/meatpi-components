@@ -120,6 +120,30 @@ fs_lfs_kind_t fs_lfs_probe(const uint8_t *blk0, const uint8_t *blk1,
                            uint32_t *block_count);
 
 /**
+ * Remove the directory @p root with everything in it (2026-12-04; plain
+ * POSIX on a real path, host-tested on a real directory). The caller has
+ * validated the path and holds the lock. The root and the
+ * FS_TREE_DEPTH_MAX - 1 levels of directories below it are followed, and a
+ * path of FS_TREE_PATH_MAX bytes is the longest it builds: what lies deeper
+ * or has a longer name stays, and so do the directories above it.
+ *
+ * @return ESP_OK the tree is gone; ESP_ERR_NOT_FOUND there was none;
+ *         ESP_ERR_INVALID_ARG @p root is a file, empty or too long;
+ *         ESP_ERR_NO_MEM; ESP_FAIL something could not be removed (the
+ *         counts say what was). @p out nullable.
+ */
+#define FS_TREE_DEPTH_MAX 8
+#define FS_TREE_PATH_MAX  400
+
+typedef struct
+{
+    uint32_t files; /**< files removed                                */
+    uint32_t dirs;  /**< directories removed, the root among them     */
+} fs_tree_count_t;
+
+esp_err_t fs_tree_remove(const char *root, fs_tree_count_t *out);
+
+/**
  * A set of file descriptors (2026-11-14): the streams filesystem_open()
  * handed out on the SD card. The stream helpers run such a stream's
  * fread / fstat / fclose in line whatever the caller's stack is (the card

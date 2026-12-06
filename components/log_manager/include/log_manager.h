@@ -115,6 +115,26 @@ void log_manager_levels_capacity(size_t *used, size_t *cap);
  *  an ESP_LOGE somebody scrolled past). Either pointer may be NULL. */
 void log_manager_health(uint32_t *errors, uint32_t *warnings);
 
+/**
+ * A line that reports what the OTHER side of a connection did (2026-12-05).
+ *
+ * A stack this firmware wraps writes an E line when a peer breaks a
+ * handshake off: a browser that does not know the unit's certificate yet, a
+ * scanner. That is no fault of this unit, and the count above is the net
+ * for this unit's own faults. The component that owns those connections
+ * names the line: the stack's tag, a part of the line's text, and the task
+ * that serves those peers (a TaskHandle_t; NULL = whichever task writes
+ * it). From then on such an E or W line is neither written nor counted; the
+ * component counts the event itself and says what there is to say in its
+ * own words. Both strings must stay valid forever (literals). The same
+ * entry twice is one entry. ESP_ERR_NO_MEM (and an E line) when the table
+ * is full.
+ */
+esp_err_t log_manager_mute(const char *tag, const char *text, void *task);
+
+/** How many lines were left out for log_manager_mute() since boot. */
+uint32_t log_manager_muted_count(void);
+
 /* ---- sinks (§9.3) ---------------------------------------------------------- */
 
 /** Register a sink (struct must stay valid forever). Enabled by default. */

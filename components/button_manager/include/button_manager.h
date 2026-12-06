@@ -61,6 +61,14 @@ esp_err_t button_manager_stop(void);
 
 esp_err_t button_manager_set_longpress_cb(button_manager_longpress_cb_t cb);
 
+/** A SHORT PRESS WHILE RUNNING (2026-12-05): down for 0.1 to 1.5 s and let
+ *  go. Fired from the button task at the release, once. A hold that is
+ *  given up before the long press, and the release behind a long press,
+ *  fire nothing. What it does is the composition root's (the firmware
+ *  opens the Bluetooth pairing window). */
+typedef void (*button_manager_press_cb_t)(void);
+esp_err_t button_manager_set_press_cb(button_manager_press_cb_t cb);
+
 #ifdef __cplusplus
 }
 #endif

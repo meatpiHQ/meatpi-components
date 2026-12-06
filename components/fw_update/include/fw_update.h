@@ -256,6 +256,23 @@ esp_err_t fw_update_stop(void);
  */
 esp_err_t fw_update_boot_check(void);
 
+/** A rollback to the previous firmware that THIS start is the first to
+ *  see, and who made it: the bootloader (a new image that never confirmed
+ *  itself) or the new firmware itself (three crashes before it settled: it
+ *  wrote the job record and restarted into this one, whose boot check reads
+ *  it). Taken from the job record, not from the restart record: two
+ *  firmwares need not lay out the PSRAM alike, and the restart tracker's
+ *  state does not survive that. For the composition root's security log
+ *  entry (2026-12-04). */
+typedef enum
+{
+    FW_UPDATE_ROLLBACK_NONE = 0,
+    FW_UPDATE_ROLLBACK_BY_APP,
+    FW_UPDATE_ROLLBACK_BY_BOOTLOADER,
+} fw_update_rollback_t;
+
+fw_update_rollback_t fw_update_boot_rollback(void);
+
 /**
  * BOOT PATH, on the boot task (an internal stack: one otadata write), after
  * fw_update_init() and BEFORE obd_chip_start(). A running image the
@@ -318,6 +335,12 @@ esp_err_t fw_update_set_event_cb(fw_update_event_cb_t cb);
  *  composition root (espnetlink_link, usb_host_manager, wifi_manager). */
 typedef const char *(*fw_update_uplink_fn)(bool *is_cellular);
 esp_err_t fw_update_set_uplink_provider(fw_update_uplink_fn fn);
+
+/** Developer mode (the setting `developer_mode`, 2026-12-04): true when the
+ *  owner allows an uploaded firmware that MeatPi did not sign. The value of
+ *  this boot (settings are reboot-to-apply); false before the settings are
+ *  applied. main hands it to ota_manager_set_signing(). One word read. */
+bool fw_update_developer_mode(void);
 
 /** The /api/fw_update routes (main, before http_server_manager_start). */
 esp_err_t fw_update_register_http(void);

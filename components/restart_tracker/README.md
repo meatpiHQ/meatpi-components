@@ -59,7 +59,9 @@ appended like the others: records store the number).
 **The pre-restart hooks (2026-10-18; a table since 2026-10-27).**
 `restart_tracker_add_pre_restart_hook()` registers a function that
 `restart_tracker_mark_planned_restart()` calls first, in registration order,
-in the caller's context and outside the spinlock. Two consumers: fw_update
+in the caller's context and outside the spinlock. Three consumers:
+security_log writes the access events of the last seconds to its file
+(2026-12-04), fw_update
 confirms a pending image to the bootloader there (a settings submit two
 minutes after an update would otherwise make a rollback-enabled bootloader
 fall back), and mqtt_manager disconnects its client while a broker session
@@ -69,7 +71,9 @@ broker connected; IDF's own shutdown-handler table holds five entries and is
 full on this firmware, hence a table of our own). A hook must return within
 a second or two and may be called from a PSRAM-stack task, so a flash write
 inside it runs on an internal-stack helper. The table is bounded
-(`RESTART_TRACKER_PRE_RESTART_HOOKS`, 4), filled at boot from the main
+(`RESTART_TRACKER_PRE_RESTART_HOOKS`, 6 since 2026-12-04: three are
+taken, and the firmware raises its `registry_headroom` fault when fewer
+than two slots of a table are free), filled at boot from the main
 task; `restart_tracker_hooks_capacity()` exposes its occupancy on the
 `WICAN CAPS` boot line and in `/api/status.health.caps` (`rt_hooks`). The
 pure half (`rt_hooks_add` / `rt_hooks_run`, restart_tracker_core.c) is

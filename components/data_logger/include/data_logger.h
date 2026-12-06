@@ -131,6 +131,22 @@ typedef struct
  *  longer for the read to finish. httpd task context, after the response. */
 typedef void (*data_logger_reader_cb_t)(uint32_t rows);
 
+/** What was done with the recorded data, for whoever keeps a record of it
+ *  (the composition root files it in the security log, 2026-12-05). */
+typedef enum
+{
+    DATA_LOGGER_AUDIT_EXPORT = 0, /**< rows handed out by /api/logger/export  */
+    DATA_LOGGER_AUDIT_TRACK,      /**< a track handed out by /api/logger/gpx  */
+    DATA_LOGGER_AUDIT_RETENTION,  /**< the oldest file removed to make room:
+                                       the device's own rule (`max_files`)    */
+} data_logger_audit_t;
+
+/** @p peer: the requester's address as text, "" when the device did it
+ *  itself. The caller's task (the HTTP server's, the writer's): the
+ *  listener must not block. */
+typedef void (*data_logger_audit_cb_t)(data_logger_audit_t what,
+                                       const char *peer);
+
 /** Register descriptors (settings/log/events). No storage access. */
 esp_err_t data_logger_init(void);
 
@@ -191,6 +207,12 @@ esp_err_t data_logger_register_http(void);
 /** The export route tells @p cb about every read that carried rows
  *  (NULL = nobody listens). main wires it to sleep_manager_activity(). */
 esp_err_t data_logger_set_reader_cb(data_logger_reader_cb_t cb);
+
+/** The routes that hand recorded data out and the retention that removes a
+ *  file tell @p cb (NULL = nobody listens): once per request that carried
+ *  rows or points, once per file removed. main wires it to the security
+ *  log; this component does not depend on it. */
+esp_err_t data_logger_set_audit_cb(data_logger_audit_cb_t cb);
 
 /** `logger` CLI command; called internally on the settings apply when
  *  the `cli` field is true. */

@@ -74,6 +74,18 @@ typedef struct
                                    in ("" before; 2026-10-18)               */
     char     version[33];
     bool     piped;             /* the session is the pipe's (fw_update)    */
+    bool     signing;           /* this build names a key: images are judged
+                                   (2026-12-04)                             */
+    bool     unsigned_ok;       /* an upload is taken without a trusted
+                                   signature (no key, or developer mode)    */
+    char     signature[12];     /* the session's verdict once it ended:
+                                   "trusted", "none", "damaged",
+                                   "unknown_key"; "unchecked" before, ""
+                                   when the build names no key              */
+    char     origin[40];        /* who sent the session's image: the
+                                   uploader's address as the transport
+                                   named it (ota_manager_begin_from), ""
+                                   when it named nobody (2026-12-04)        */
 } ota_manager_status_t;
 
 /** Register the log descriptor. No flash access. */
@@ -90,6 +102,12 @@ esp_err_t ota_manager_stop(void);
  * ESP_ERR_INVALID_STATE while another session is RECEIVING.
  */
 esp_err_t ota_manager_begin(size_t total_size);
+
+/** The same, and the session remembers who sends the image (@p who: the
+ *  peer's address as text, cut at 39 characters; NULL or "" = nobody named).
+ *  ota_manager_status() gives it back as `origin` until the next session
+ *  begins: for the security log's record of an upload (2026-12-04). */
+esp_err_t ota_manager_begin_from(size_t total_size, const char *who);
 
 /** Stream image bytes (any chunking). Errors latch FAILED + abort flash. */
 esp_err_t ota_manager_write(const uint8_t *data, size_t len);
@@ -133,6 +151,47 @@ esp_err_t ota_manager_set_product(const char *product,
  *  `?sha256=`): `end()` fails with "sha256 mismatch" and nothing is
  *  activated when the bytes written differ. NULL disarms. */
 esp_err_t ota_manager_expect_sha256(const uint8_t sha256[32]);
+
+/* ---- the image's signature (2026-12-04) ---------------------------------------- */
+
+/**
+ * Whose images this firmware takes. The format is ESP-IDF's Secure Boot v2
+ * signature sector (`espsecure sign_data --version 2`, RSA-3072; ota_sig.h),
+ * the check is this component's.
+ */
+typedef struct
+{
+    /** The digests of the trusted public keys, 32 bytes each: what
+     *  `espsecure digest_sbv2_public_key` prints. The table must stay valid
+     *  for the life of the firmware. */
+    const uint8_t (*trusted)[32];
+    /** Their number. 0: this build names no key and no signature is looked
+     *  at (the contract before 2026-12-04). */
+    size_t trusted_count;
+    /** Developer mode, asked at the begin of an upload: true = the owner
+     *  allows an image without a trusted signature. NULL = never. Not asked
+     *  for the pipe: a download from the manifest always needs one. */
+    bool (*unsigned_ok)(void);
+} ota_manager_signing_t;
+
+/**
+ * Name the keys (main, after init, before any session). From then on
+ * `end()` judges the signature of what was received:
+ *  - an upload (`ota_manager_begin`) without a trusted signature fails with
+ *    the reason (`this firmware is not signed`, `... is not signed by
+ *    MeatPi`, `...'s signature is not valid`), ESP_ERR_NOT_ALLOWED, and
+ *    activates nothing, unless `unsigned_ok()` says the owner allows it;
+ *    then it is installed and a W line says so;
+ *  - the pipe's session fails the same way whatever `unsigned_ok()` says.
+ */
+esp_err_t ota_manager_set_signing(const ota_manager_signing_t *signing);
+
+/** True when this build names a key (a signature is looked at). */
+bool ota_manager_signing(void);
+
+/** True when an upload is taken without a trusted signature: the build
+ *  names no key, or developer mode is on. */
+bool ota_manager_unsigned_ok(void);
 
 /** Confirm the running image to the bootloader when it is NEW or
  *  PENDING_VERIFY (esp_ota_mark_app_valid_cancel_rollback). Callers:

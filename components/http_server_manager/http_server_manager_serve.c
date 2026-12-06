@@ -230,6 +230,25 @@ static esp_err_t serve_file(httpd_req_t *req, const http_asset_t *e,
     return result;
 }
 
+bool hsm_serve_is_embedded(const char *request_uri)
+{
+    char uri[HSM_PATH_MAX];
+    char fs_path[HSM_PATH_MAX];
+    size_t table_count = 0;
+    const http_asset_t *const *tables = hsm_asset_tables(&table_count);
+
+    if (request_uri == NULL ||
+        hsm_match_normalize(request_uri, uri, sizeof(uri)) != ESP_OK)
+    {
+        return false;
+    }
+
+    const http_asset_t *e =
+        hsm_match_resolve(tables, table_count, uri, fs_path, sizeof(fs_path));
+
+    return e != NULL && e->data_start != NULL;
+}
+
 esp_err_t hsm_serve_catchall(httpd_req_t *req)
 {
     char uri[HSM_PATH_MAX];

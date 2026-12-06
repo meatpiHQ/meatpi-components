@@ -67,6 +67,11 @@ void lm_ring_append(lm_ring_hdr_t *hdr, uint8_t *buf, const char *data,
 size_t lm_ring_read(const lm_ring_hdr_t *hdr, const uint8_t *buf, char *out,
                     size_t out_len);
 
+/** Is the formatted line @p line one of tag @p tag (whole) that says
+ *  @p text somewhere after it? PURE (log_manager_mute.c). */
+bool lm_line_is(const char *line, size_t len, const char *tag,
+                const char *text);
+
 #ifdef __cplusplus
 }
 #endif

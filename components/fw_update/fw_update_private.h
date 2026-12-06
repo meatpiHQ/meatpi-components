@@ -76,12 +76,21 @@ typedef struct
     uint8_t  channel;           /**< FWU_CH_*                                */
     uint32_t check_interval_h;  /**< 1..168                                  */
     char     base_url[FWU_BASE_URL_LEN];
-    bool     base_is_http;      /**< a bench root: http image URLs accepted  */
+    bool     base_is_http;      /**< plain http: kept as stored, never used  */
     char     cert_set[FWU_CERT_SET_LEN];
+    bool     developer_mode;    /**< an upload is taken without our signature */
 } fwu_config_t;
 
 esp_err_t fwu_settings_register(void);
 const fwu_config_t *fwu_settings_config(void);
+
+/** Why there is no release list to act on: `not_https` when the stored
+ *  address is plain http (nothing is asked over it, 2026-12-04), else
+ *  `no_manifest` (not checked yet, or the check failed). */
+static inline const char *fwu_no_list_reason(void)
+{
+    return fwu_settings_config()->base_is_http ? "not_https" : "no_manifest";
+}
 bool fwu_settings_is_configured(void);
 
 /* ---- the record store and the flash helper (fw_update_boot.c) -------------------- */

@@ -301,7 +301,7 @@ void fwu_dongle_check(const fwu_config_t *cfg)
     {
         char why[64];
         fwu_parse_rc_t rc = fwu_manifest_parse(r.body, r.len, FWU_DONGLE_DEVICE_TYPE,
-                                               cfg->base_is_http, &FWD->view, why,
+                                               &FWD->view, why,
                                                sizeof(why));
 
         FWD->view_valid = rc == FWU_PARSE_OK;
@@ -424,7 +424,7 @@ esp_err_t fwu_dongle_validate_install(const char *version, uint32_t flags,
 
     if (!FWD->view_valid)
     {
-        return refuse(why, "no_manifest", ESP_ERR_INVALID_STATE);
+        return refuse(why, fwu_no_list_reason(), ESP_ERR_INVALID_STATE);
     }
 
     if (!dongle_pushable(&FWD->ep))
@@ -587,7 +587,7 @@ void fwu_dongle_status_fill(fw_update_status_t *o)
     }
     else
     {
-        strlcpy(o->dongle_reason, "no_manifest", sizeof(o->dongle_reason));
+        strlcpy(o->dongle_reason, fwu_no_list_reason(), sizeof(o->dongle_reason));
     }
 
     bool cellular = false;

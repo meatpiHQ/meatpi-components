@@ -1,5 +1,6 @@
 idf_component_register(
     SRCS "log_manager.c"
+         "log_manager_mute.c"
          "log_manager_ring.c"
          "log_manager_settings.c"
     INCLUDE_DIRS "include"

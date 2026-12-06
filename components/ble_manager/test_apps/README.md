@@ -34,7 +34,7 @@ The DUT only prints readiness/link markers: the real assertions run from
    `bluetoothctl remove <mac>`):
 
    ```
-   python3 tools/testbench/ble_bench.py --passkey 123456
+   python3 tools/testbench/ble/ble_bench.py --passkey 421337
    ```
 
 ## Pass criteria + results (2026-07-04, first flight)

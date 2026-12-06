@@ -34,7 +34,9 @@
 
 #include "dev_status_manager.h"
 #include "log_manager.h"
+#include "http_server_manager.h"
 #include "restart_tracker.h"
+#include "security_log.h"
 
 #include "config_backup.h"
 #include "config_backup_private.h"
@@ -99,6 +101,15 @@ void cb_schedule_restart(void)
     {
         restart_task(NULL); /* inline: the response is lost, the restore is not */
     }
+}
+
+void cb_seclog(void *req, int event, const char *what)
+{
+    char who[40];
+
+    http_server_manager_peer_text(req, who, sizeof(who));
+    security_log_event((security_log_event_t)event, SECURITY_LOG_VIA_HTTP,
+                       who, what);
 }
 
 /* ---- lifecycle --------------------------------------------------------------------------- */

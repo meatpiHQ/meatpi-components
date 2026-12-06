@@ -38,6 +38,11 @@
  * in a backlog and leaves in order, pushed from here on the socket's
  * writable event so it leaves on a quiet bus too. Only a client that took
  * nothing at all for 10 s is closed, from this task's tick.
+ *
+ * Who a server answers (2026-12-04, socket_manager_sock.c): the unit's own
+ * access point, the USB link and the unit itself; everybody else only
+ * when the server's row says allow_lan. Judged per accepted connection
+ * and per datagram, counted in refused_lan.
  */
 #include <errno.h>
 #include <string.h>
@@ -85,66 +90,7 @@ static StaticTask_t s_tcb;                /* internal: FreeRTOS object */
 static StackType_t  s_stack[6144] EXT_RAM_BSS_ATTR;
 static volatile bool s_running;
 
-/* ---- socket helpers -------------------------------------------------------- */
-
-static void set_nonblock(int fd)
-{
-    int fl = fcntl(fd, F_GETFL, 0);
-
-    fcntl(fd, F_SETFL, fl | O_NONBLOCK);
-}
-
-static void set_keepalive(int fd, uint16_t idle_s)
-{
-    int on = 1;
-    int idle = (idle_s > 0) ? idle_s : 30;
-    int intvl = 5;
-    int cnt = 3;
-
-    /* interactive request/response streams (ELM327 apps): a response
-       often leaves the chip as two small writes (data line, then the
-       prompt after its multi-ECU wait) - with Nagle on, the second one
-       sits until the peer ACKs the first (delayed ACK: 40-200 ms). Ship
-       every write at once; the bridge already batches by chunk. */
-    setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &on, sizeof(on));
-    setsockopt(fd, SOL_SOCKET, SO_KEEPALIVE, &on, sizeof(on));
-    setsockopt(fd, IPPROTO_TCP, TCP_KEEPIDLE, &idle, sizeof(idle));
-    setsockopt(fd, IPPROTO_TCP, TCP_KEEPINTVL, &intvl, sizeof(intvl));
-    setsockopt(fd, IPPROTO_TCP, TCP_KEEPCNT, &cnt, sizeof(cnt));
-}
-
-/** Create + bind (+listen) one server socket. Plaintext, INADDR_ANY (v1). */
-static int open_listener(const smp_server_cfg_t *cfg)
-{
-    int fd = socket(AF_INET, cfg->is_udp ? SOCK_DGRAM : SOCK_STREAM,
-                    cfg->is_udp ? IPPROTO_UDP : IPPROTO_TCP);
-
-    if (fd < 0)
-    {
-        return -1;
-    }
-
-    int on = 1;
-
-    setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &on, sizeof(on));
-
-    struct sockaddr_in addr =
-    {
-        .sin_family = AF_INET,
-        .sin_addr.s_addr = htonl(INADDR_ANY),
-        .sin_port = htons(cfg->port),
-    };
-
-    if (bind(fd, (struct sockaddr *)&addr, sizeof(addr)) != 0 ||
-        (!cfg->is_udp && listen(fd, 2) != 0))
-    {
-        close(fd);
-        return -1;
-    }
-
-    set_nonblock(fd);
-    return fd;
-}
+/* ---- clients (the sockets themselves: socket_manager_sock.c) ---------------- */
 
 static void close_client(sm_server_t *srv, int slot)
 {
@@ -222,6 +168,15 @@ static void handle_tcp_accept(sm_server_t *srv, const smp_server_cfg_t *cfg)
         return;
     }
 
+    /* who the server answers (B1): before the count, a client that is
+       refused for where it is takes no place */
+    if (!sm_sock_tcp_allowed((int)(srv - s_srv), cfg, fd,
+                             &srv->stats.refused_lan))
+    {
+        close(fd);
+        return;
+    }
+
     if (smp_accept_decision(client_count(srv), cfg->max_clients)
             == SMP_REJECT)
     {
@@ -232,8 +187,7 @@ static void handle_tcp_accept(sm_server_t *srv, const smp_server_cfg_t *cfg)
         return;
     }
 
-    set_nonblock(fd);
-    set_keepalive(fd, cfg->keepalive_s);
+    sm_sock_client_options(fd, cfg->keepalive_s);
 
     for (int i = 0; i < SOCKET_MANAGER_MAX_CLIENTS; i++)
     {
@@ -289,14 +243,13 @@ static void handle_tcp_rx(sm_server_t *srv, const smp_server_cfg_t *cfg,
 static void handle_udp_rx(sm_server_t *srv, const smp_server_cfg_t *cfg)
 {
     uint8_t buf[SOCKET_MANAGER_CHUNK_SIZE];
-    struct sockaddr_in from;
-    socklen_t from_len = sizeof(from);
-    int n = recvfrom(srv->fd, buf, sizeof(buf), 0,
-                     (struct sockaddr *)&from, &from_len);
+    struct sockaddr_in from = { 0 };
+    int n = sm_sock_udp_recv((int)(srv - s_srv), cfg, srv->fd, buf,
+                             sizeof(buf), &from, &srv->stats.refused_lan);
 
     if (n <= 0)
     {
-        return;
+        return; /* nothing, or a datagram the server does not answer (B1) */
     }
 
     if (!srv->has_peer && srv->sub == NULL)
@@ -415,7 +368,7 @@ static void net_task(void *arg)
             /* (re)create the listener with bounded backoff */
             if (srv->fd < 0 && esp_timer_get_time() >= srv->retry_at_us)
             {
-                srv->fd = open_listener(cfg);
+                srv->fd = sm_sock_open(cfg);
 
                 if (srv->fd >= 0)
                 {

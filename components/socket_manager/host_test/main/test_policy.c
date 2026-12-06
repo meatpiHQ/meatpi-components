@@ -3,6 +3,7 @@
  * @brief Host tests for socket_manager's pure policy layer: backoff
  *        progression, accept decisions, config parse + cross-item rules.
  */
+#include <stdbool.h>
 #include <string.h>
 
 #include "unity.h"
@@ -52,7 +53,150 @@ static void test_parse_fills_code_defaults(void)
     TEST_ASSERT_EQUAL(2, cfg.max_clients);   /* code default */
     TEST_ASSERT_EQUAL(30, cfg.keepalive_s);  /* code default */
     TEST_ASSERT_FALSE(cfg.enabled);          /* code default */
+    TEST_ASSERT_FALSE(cfg.allow_lan);        /* code default: the unit's
+                                                own access point and USB */
     cJSON_Delete(item);
+}
+
+static void test_parse_reads_allow_lan(void)
+{
+    cJSON *on = cJSON_Parse(
+        "{\"name\":\"obd0\",\"proto\":\"tcp\",\"port\":35000,"
+         "\"allow_lan\":true}");
+    cJSON *off = cJSON_Parse(
+        "{\"name\":\"obd0\",\"proto\":\"tcp\",\"port\":35000,"
+         "\"allow_lan\":false}");
+    /* anything that is not the boolean true leaves the server closed */
+    cJSON *odd = cJSON_Parse(
+        "{\"name\":\"obd0\",\"proto\":\"tcp\",\"port\":35000,"
+         "\"allow_lan\":\"yes\"}");
+    smp_server_cfg_t cfg;
+
+    TEST_ASSERT_EQUAL(ESP_OK, smp_parse_server(on, &cfg));
+    TEST_ASSERT_TRUE(cfg.allow_lan);
+    TEST_ASSERT_EQUAL(ESP_OK, smp_parse_server(off, &cfg));
+    TEST_ASSERT_FALSE(cfg.allow_lan);
+    TEST_ASSERT_EQUAL(ESP_OK, smp_parse_server(odd, &cfg));
+    TEST_ASSERT_FALSE(cfg.allow_lan);
+    cJSON_Delete(on);
+    cJSON_Delete(off);
+    cJSON_Delete(odd);
+}
+
+/* ---- the settings migration (version 1 -> 2, 2026-12-04) ------------------------- */
+
+static bool lan_of(const cJSON *doc, int idx)
+{
+    const cJSON *servers = cJSON_GetObjectItemCaseSensitive(doc, "servers");
+    const cJSON *item = cJSON_GetArrayItem(servers, idx);
+
+    return cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(item, "allow_lan"));
+}
+
+static void test_migrate_v1_keeps_the_servers_in_use_open(void)
+{
+    /* the factory table of version 1 as a unit in use has it stored, with
+       a server its owner added */
+    cJSON *doc = cJSON_Parse(
+        "{\"servers\":["
+         "{\"name\":\"obd0\",\"proto\":\"tcp\",\"port\":35000,"
+          "\"max_clients\":2,\"keepalive_s\":30,\"enabled\":true},"
+         "{\"name\":\"slcan0\",\"proto\":\"tcp\",\"port\":3333,"
+          "\"enabled\":false},"
+         "{\"name\":\"udp3300\",\"proto\":\"udp\",\"port\":3300,"
+          "\"enabled\":true}]}");
+    char err[96] = "";
+    smp_server_cfg_t cfg;
+
+    TEST_ASSERT_NOT_NULL(doc);
+    TEST_ASSERT_EQUAL(ESP_OK, smp_migrate(1, doc));
+
+    /* a server that was switched on answers every network as before; the
+       one that was switched off gets what a new unit has, and says so with
+       a key of its own (a later pass must not read it as "not decided") */
+    TEST_ASSERT_TRUE(lan_of(doc, 0));
+    TEST_ASSERT_FALSE(lan_of(doc, 1));
+    TEST_ASSERT_TRUE(cJSON_IsFalse(cJSON_GetObjectItemCaseSensitive(
+        cJSON_GetArrayItem(cJSON_GetObjectItemCaseSensitive(doc, "servers"), 1),
+        "allow_lan")));
+    TEST_ASSERT_TRUE(lan_of(doc, 2));
+
+    /* nothing else moved, and the result is a document the validator and
+       the parser take */
+    const cJSON *servers = cJSON_GetObjectItemCaseSensitive(doc, "servers");
+
+    TEST_ASSERT_EQUAL(3, cJSON_GetArraySize(servers));
+    TEST_ASSERT_EQUAL(ESP_OK, smp_validate_servers(servers, err, sizeof(err)));
+    TEST_ASSERT_EQUAL(ESP_OK,
+                      smp_parse_server(cJSON_GetArrayItem(servers, 0), &cfg));
+    TEST_ASSERT_EQUAL_STRING("obd0", cfg.name);
+    TEST_ASSERT_EQUAL(35000, cfg.port);
+    TEST_ASSERT_TRUE(cfg.enabled);
+    TEST_ASSERT_TRUE(cfg.allow_lan);
+    TEST_ASSERT_EQUAL(ESP_OK,
+                      smp_parse_server(cJSON_GetArrayItem(servers, 1), &cfg));
+    TEST_ASSERT_FALSE(cfg.enabled);
+    TEST_ASSERT_FALSE(cfg.allow_lan);
+    cJSON_Delete(doc);
+}
+
+static void test_migrate_keeps_a_value_that_is_there(void)
+{
+    /* a version 1 document that names the key (a backup edited by hand):
+       its word stands */
+    cJSON *doc = cJSON_Parse(
+        "{\"servers\":["
+         "{\"name\":\"a\",\"proto\":\"tcp\",\"port\":1,\"enabled\":true,"
+          "\"allow_lan\":false},"
+         "{\"name\":\"b\",\"proto\":\"tcp\",\"port\":2,\"enabled\":true},"
+         "{\"name\":\"c\",\"proto\":\"tcp\",\"port\":3,\"enabled\":false,"
+          "\"allow_lan\":true}]}");
+
+    TEST_ASSERT_EQUAL(ESP_OK, smp_migrate(1, doc));
+    TEST_ASSERT_FALSE(lan_of(doc, 0));
+    TEST_ASSERT_TRUE(lan_of(doc, 1));
+    TEST_ASSERT_TRUE(lan_of(doc, 2));
+
+    /* a second pass changes nothing (a power cut between the migration
+       and its save repeats it) */
+    TEST_ASSERT_EQUAL(ESP_OK, smp_migrate(1, doc));
+    TEST_ASSERT_FALSE(lan_of(doc, 0));
+    TEST_ASSERT_TRUE(lan_of(doc, 1));
+    TEST_ASSERT_TRUE(lan_of(doc, 2));
+    cJSON_Delete(doc);
+}
+
+static void test_migrate_v2_and_odd_documents(void)
+{
+    /* the current version is left alone: its servers say what they mean */
+    cJSON *v2 = cJSON_Parse(
+        "{\"servers\":[{\"name\":\"a\",\"proto\":\"tcp\",\"port\":1}]}");
+    cJSON *none = cJSON_Parse("{}");
+    cJSON *odd = cJSON_Parse("{\"servers\":[7,\"x\",null]}");
+    cJSON *not_array = cJSON_Parse("{\"servers\":\"all\"}");
+    cJSON *scalar = cJSON_Parse("7");
+
+    TEST_ASSERT_EQUAL(ESP_OK, smp_migrate(2, v2));
+    TEST_ASSERT_FALSE(lan_of(v2, 0));
+    TEST_ASSERT_NULL(cJSON_GetObjectItemCaseSensitive(
+        cJSON_GetArrayItem(cJSON_GetObjectItemCaseSensitive(v2, "servers"), 0),
+        "allow_lan"));
+
+    /* no servers stored: the defaults fill them in afterwards */
+    TEST_ASSERT_EQUAL(ESP_OK, smp_migrate(1, none));
+    TEST_ASSERT_NULL(cJSON_GetObjectItemCaseSensitive(none, "servers"));
+
+    /* items that are no objects are the validator's to refuse */
+    TEST_ASSERT_EQUAL(ESP_OK, smp_migrate(1, odd));
+    TEST_ASSERT_EQUAL(ESP_OK, smp_migrate(1, not_array));
+
+    TEST_ASSERT_EQUAL(ESP_ERR_INVALID_ARG, smp_migrate(1, scalar));
+    TEST_ASSERT_EQUAL(ESP_ERR_INVALID_ARG, smp_migrate(1, NULL));
+    cJSON_Delete(v2);
+    cJSON_Delete(none);
+    cJSON_Delete(odd);
+    cJSON_Delete(not_array);
+    cJSON_Delete(scalar);
 }
 
 static void test_parse_rejects_bad_name(void)
@@ -155,6 +299,10 @@ void run_policy_tests(void)
     RUN_TEST(test_accept_until_max_then_reject);
     RUN_TEST(test_parse_fills_code_defaults);
     RUN_TEST(test_parse_rejects_bad_name);
+    RUN_TEST(test_parse_reads_allow_lan);
+    RUN_TEST(test_migrate_v1_keeps_the_servers_in_use_open);
+    RUN_TEST(test_migrate_keeps_a_value_that_is_there);
+    RUN_TEST(test_migrate_v2_and_odd_documents);
     RUN_TEST(test_valid_server_set_accepted);
     RUN_TEST(test_duplicate_name_rejected);
     RUN_TEST(test_enabled_port_clash_rejected);

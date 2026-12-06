@@ -1,0 +1,14 @@
+# Software list entry (esp-idf-sbom): the vendored sensor driver inside this
+# component (icm42670/PROVENANCE.md).
+manifests:
+  - manifest:
+      name: icm42670
+      version: 2.1.0~1
+      supplier: 'Organization: MeatPi Electronics'
+      originator: 'Organization: Espressif Systems (Shanghai) CO LTD'
+      description: Espressif's ICM-42670 driver from esp-bsp (commit 7198face), without its sensor hub glue.
+      repository: https://github.com/espressif/esp-bsp
+      license: Apache-2.0
+      cve-keywords:
+        - icm42670
+    dest: icm42670

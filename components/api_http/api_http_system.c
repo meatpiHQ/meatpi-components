@@ -248,6 +248,9 @@ static esp_err_t status_handler(httpd_req_t *req)
     log_manager_health(&errors, &warnings);
     cJSON_AddNumberToObject(health, "log_errors", errors);
     cJSON_AddNumberToObject(health, "log_warnings", warnings);
+    /* E and W lines left out because the component that serves a
+       connection named them as the other side's doing (2026-12-05) */
+    cJSON_AddNumberToObject(health, "log_muted", log_manager_muted_count());
 
     dev_status_flash_t fl;
 

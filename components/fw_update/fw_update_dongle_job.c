@@ -211,7 +211,7 @@ void fwu_dongle_install(const fwu_cmd_t *cmd)
 
     char why[64];
     fwu_parse_rc_t prc = fwu_manifest_parse(r.body, r.len, FWU_DONGLE_DEVICE_TYPE,
-                                            cfg->base_is_http, &FWD->view, why,
+                                            &FWD->view, why,
                                             sizeof(why));
 
     free(r.body);

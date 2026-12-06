@@ -30,6 +30,11 @@
  *
  * Path safety is the filesystem component's own validation (no "..",
  * known prefixes); the settings partition is not reachable through it.
+ *
+ * A file of recorded data (filesystem_api_recorded(): the data logger's
+ * folder on the card) that is handed out, removed or replaced here is a
+ * record of the security log (2026-12-05): `data_read` or `data_deleted`
+ * with the file's name and the requester's address.
  */
 #include <stdlib.h>
 #include <string.h>
@@ -44,6 +49,7 @@
 #include "filesystem.h"
 #include "http_server_manager.h"
 #include "multipart_upload.h"
+#include "security_log.h"
 
 #include "api_http_private.h"
 
@@ -106,6 +112,25 @@ static esp_err_t fs_error(httpd_req_t *req, esp_err_t err)
     }
 
     return api_send_error(req, "400 Bad Request", "invalid path");
+}
+
+/** The security log's record of what a request did with a file of recorded
+ *  data: the event, the file's name and the peer's address. Nothing for a
+ *  path that is not one. */
+static void fs_seclog(httpd_req_t *req, security_log_event_t event,
+                      const char *path)
+{
+    if (!filesystem_api_recorded(path))
+    {
+        return;
+    }
+
+    char        who[SECURITY_LOG_WHO_LEN];
+    const char *base = strrchr(path, '/');
+
+    http_server_manager_peer_text(req, who, sizeof(who));
+    security_log_event(event, SECURITY_LOG_VIA_HTTP, who,
+                       (base != NULL) ? base + 1 : path);
 }
 
 static esp_err_t fs_send_ok(httpd_req_t *req)
@@ -227,6 +252,10 @@ static esp_err_t fs_download_handler(httpd_req_t *req)
                    : fs_error(req, ESP_ERR_NOT_FOUND);
     }
 
+    /* the file is about to leave the device: said before the first byte, so
+       that a download that is cut off half way is a record too */
+    fs_seclog(req, SECURITY_LOG_DATA_READ, path);
+
     /* save-as filename = the basename */
     const char *base = strrchr(path, '/');
     char disposition[160];
@@ -318,6 +347,21 @@ static esp_err_t fs_upload_handler(httpd_req_t *req)
                               "invalid path (POST /api/fs/upload?path=...)");
     }
 
+    /* A folder the HTTP surface never reaches (the certificate sets, the
+       device's own backup copies) is 404 here like on every other route.
+       Until 2026-12-03 this route alone did not ask: a file sent to
+       /data/certs/<set>/client.crt was stored, and the certificate set had
+       a part nobody gave it through the certificate routes. The body is
+       not read: the server drops it behind the answer. */
+    if (filesystem_api_hidden(path))
+    {
+        return api_send_error(req, "404 Not Found", "not found");
+    }
+
+    /* a file of recorded data that is there already: this upload takes its
+       place, which is the end of what it held */
+    bool replaces = filesystem_api_recorded(path) && filesystem_exists(path);
+
     fs_upload_ctx_t ctx = { .err = ESP_OK };
     esp_err_t err = filesystem_write_open(path, &ctx.ws);
 
@@ -380,7 +424,7 @@ static esp_err_t fs_upload_handler(httpd_req_t *req)
 
             xSemaphoreTake(s_chunk_lock, portMAX_DELAY);
 
-            int r = httpd_req_recv(req, s_chunk, (int)want);
+            int r = api_recv_body(req, s_chunk, want);
 
             if (r > 0)
             {
@@ -388,8 +432,10 @@ static esp_err_t fs_upload_handler(httpd_req_t *req)
                                                    (size_t)r);
                 ctx.len += (size_t)r;
             }
-            else if (r != HTTPD_SOCK_ERR_TIMEOUT)
+            else
             {
+                /* the client closed, the connection broke, or nothing came
+                   for 30 s (api_recv_body): the file is not kept */
                 err = ESP_FAIL;
             }
 
@@ -419,6 +465,11 @@ static esp_err_t fs_upload_handler(httpd_req_t *req)
     ESP_LOGI(TAG, "uploaded %u bytes -> %s", (unsigned)ctx.len, path);
     config_backup_touch(); /* the copies on the device follow a few seconds later */
 
+    if (replaces)
+    {
+        fs_seclog(req, SECURITY_LOG_DATA_DELETED, path);
+    }
+
     cJSON *resp = cJSON_CreateObject();
 
     cJSON_AddBoolToObject(resp, "ok", true);
@@ -447,6 +498,7 @@ static esp_err_t fs_delete_handler(httpd_req_t *req)
 
     ESP_LOGI(TAG, "deleted %s", path);
     config_backup_touch();
+    fs_seclog(req, SECURITY_LOG_DATA_DELETED, path);
     return fs_send_ok(req);
 }
 

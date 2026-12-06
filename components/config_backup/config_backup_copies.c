@@ -257,14 +257,6 @@ static void load_manifests(bool sd, const char *sd_dir)
 
 /* ---- the hold after a factory reset (issue #987) ------------------------------------- */
 
-static bool boot_follows_factory_reset(void)
-{
-    restart_tracker_record_t r;
-
-    return restart_tracker_get_latest_record(&r) == ESP_OK && r.was_planned &&
-           r.planned_reason == RESTART_TRACKER_PLANNED_REASON_FACTORY_RESET;
-}
-
 /* before the first sweep of the boot after a factory reset: a copy with a
  * settings part is kept whole (both manifests say so, so the hold survives
  * the next boots); a second reset on a held copy keeps the older hold */
@@ -494,7 +486,11 @@ static void worker(void *arg)
     (void)arg;
     vTaskDelay(pdMS_TO_TICKS(CB_BOOT_DELAY_MS));
 
-    if (boot_follows_factory_reset())
+    /* this boot follows the reset, or an earlier boot did and never ran
+       this worker (the factory default mode: config_backup_reset.c) */
+    bool noted = cb_reset_noted_take();
+
+    if (cb_boot_follows_factory_reset() || noted)
     {
         hold_after_factory_reset(); /* before the first sweep */
     }

@@ -201,16 +201,16 @@ static esp_err_t ws_pre_handshake(httpd_req_t *req)
     }
 
     int fd = httpd_req_to_sockfd(req);
-    httpd_handle_t server = http_server_manager_handle();
 
     xSemaphoreTake(wsm_lock, portMAX_DELAY);
 
     /* reap ghosts first: belt and braces behind the close hook, which takes
      * a client out the moment its session ends */
-    for (int i = 0; server != NULL && i < WEBSOCKET_MANAGER_MAX_CLIENTS; i++)
+    for (int i = 0; i < WEBSOCKET_MANAGER_MAX_CLIENTS; i++)
     {
         if (ch->fds[i] >= 0 &&
-            wsm_client_is_ghost(server, ch->fds[i], ch->since[i]))
+            wsm_client_is_ghost(http_server_manager_server_of(ch->fds[i]),
+                                ch->fds[i], ch->since[i]))
         {
             ESP_LOGD(TAG, "%s: stale client reaped (fd %d)", cfg->name,
                      ch->fds[i]);
@@ -288,7 +288,7 @@ static void send_control(int idx, int fd, uint8_t opcode,
 
     if (broken)
     {
-        httpd_handle_t server = http_server_manager_handle();
+        httpd_handle_t server = http_server_manager_server_of(fd);
 
         if (server != NULL)
         {
@@ -341,6 +341,18 @@ static esp_err_t ws_control(httpd_req_t *req, int idx, httpd_ws_frame_t *frame)
     send_control(idx, fd, 0x08, payload, (frame->len >= 2) ? 2 : 0);
 
     xSemaphoreTake(wsm_lock, portMAX_DELAY);
+
+    /* a client over HTTPS: its frames wait for that server's task, and this
+       handler runs on it. The echo leaves now: forgetting the client gives
+       its buffer back with whatever still waits in it */
+    for (int c = 0; c < WEBSOCKET_MANAGER_MAX_CLIENTS; c++)
+    {
+        if (wsm_ch[idx].fds[c] == fd && http_server_manager_fd_is_secure(fd))
+        {
+            wsm_secure_flush(&wsm_ch[idx], c);
+        }
+    }
+
     bool was_ours = client_remove(&wsm_ch[idx], fd);
     xSemaphoreGive(wsm_lock);
 

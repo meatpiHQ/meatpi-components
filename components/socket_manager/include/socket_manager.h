@@ -38,6 +38,11 @@
  *    RX from any client merges into the one subscriber queue (transparent-
  *    bridge behavior; per-client addressing is out of scope v1).
  *  - UDP: RX from anyone on the port; TX to the last peer heard from.
+ *  - Who is answered (2026-12-04): the unit's own access point, the USB
+ *    network link and the unit itself; the home network, an uplink and the
+ *    VPN only when the server's `allow_lan` is on. A refused TCP client is
+ *    accepted and closed at once, a refused datagram dropped; both count
+ *    in `refused_lan`.
  *  - Reboot-to-apply (standard §4.2): servers are built once at start() from
  *    the boot-applied settings; changing them = persist + reboot.
  *
@@ -82,6 +87,9 @@ typedef struct
     uint32_t tx_drops;     /* stalled send: chunk dropped, client kept   */
     uint32_t reconnects;   /* listener (re)creations after failure         */
     uint32_t refused;      /* connections refused at max_clients           */
+    uint32_t refused_lan;  /* connections and datagrams refused because
+                              they did not come through the unit's own
+                              access point or USB link (allow_lan off)     */
 } socket_stats_t;
 
 /** Register settings ("socket_manager") + log descriptors. No sockets yet. */

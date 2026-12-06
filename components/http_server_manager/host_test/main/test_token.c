@@ -46,6 +46,32 @@ void test_token_format(void)
     TEST_ASSERT_FALSE(hsm_token_format_ok("wct_0011223344556677 899aabbccddeeff"));
 }
 
+/* the link credential has the token's form under its own prefix, so
+   neither is ever taken for the other (item A7) */
+void test_link_credential_format(void)
+{
+    static const uint8_t RND[HSM_TOKEN_HEX / 2] =
+    {
+        0x00, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77,
+        0x88, 0x99, 0xAA, 0xBB, 0xCC, 0xDD, 0xEE, 0xFF,
+    };
+    char out[HSM_LINK_LEN + 1];
+
+    hsm_link_format(RND, out);
+    TEST_ASSERT_EQUAL_STRING("wcl_00112233445566778899aabbccddeeff", out);
+    TEST_ASSERT_EQUAL_UINT(36, strlen(out));
+    TEST_ASSERT_TRUE(hsm_link_format_ok(out));
+    TEST_ASSERT_FALSE(hsm_token_format_ok(out));
+    TEST_ASSERT_FALSE(hsm_link_format_ok(TOKEN_A));
+
+    TEST_ASSERT_FALSE(hsm_link_format_ok(NULL));
+    TEST_ASSERT_FALSE(hsm_link_format_ok(""));
+    TEST_ASSERT_FALSE(hsm_link_format_ok("secret99"));
+    TEST_ASSERT_FALSE(hsm_link_format_ok("wcl_00112233445566778899aabbccddeef"));
+    TEST_ASSERT_FALSE(hsm_link_format_ok("wcl_00112233445566778899aabbccddeeff0"));
+    TEST_ASSERT_FALSE(hsm_link_format_ok("wcl_00112233445566778899AABBCCDDEEFF"));
+}
+
 void test_token_name_rule(void)
 {
     char name31[HSM_TOKEN_NAME_MAX];
@@ -149,53 +175,4 @@ void test_token_query_value_is_decoded(void)
     TEST_ASSERT_EQUAL_STRING("Home Assistant", b);
     TEST_ASSERT_EQUAL_STRING("100%", c);
     TEST_ASSERT_EQUAL_STRING("a%zzb", d);
-}
-
-/* a judge that accepts the password as 1 and one token as 2, and counts
-   what it was shown */
-static int s_seen;
-
-static int judge(const char *secret, void *ctx)
-{
-    (void)ctx;
-    s_seen++;
-
-    if (strcmp(secret, "secret99") == 0)
-    {
-        return 1;
-    }
-
-    return (strcmp(secret, TOKEN_A) == 0) ? 2 : 0;
-}
-
-void test_auth_scan_hands_over_every_secret(void)
-{
-    /* base64("ha:" TOKEN_A) */
-    static const char BASIC_TOKEN[] =
-        "Basic aGE6d2N0XzAwMTEyMjMzNDQ1NTY2Nzc4ODk5YWFiYmNjZGRlZWZm";
-
-    s_seen = 0;
-    TEST_ASSERT_EQUAL_INT(0, hsm_auth_scan(NULL, NULL, judge, NULL));
-    TEST_ASSERT_EQUAL_INT(0, s_seen);
-
-    TEST_ASSERT_EQUAL_INT(1, hsm_auth_scan("Bearer secret99", NULL, judge, NULL));
-    TEST_ASSERT_EQUAL_INT(2, hsm_auth_scan("Bearer " TOKEN_A, NULL, judge, NULL));
-    TEST_ASSERT_EQUAL_INT(2, hsm_auth_scan(BASIC_TOKEN, NULL, judge, NULL));
-    TEST_ASSERT_EQUAL_INT(2, hsm_auth_scan(NULL, "wican_auth=" TOKEN_A, judge,
-                                           NULL));
-    TEST_ASSERT_EQUAL_INT(0, hsm_auth_scan("Bearer nope", NULL, judge, NULL));
-
-    /* a refused header does not hide a good cookie, and the second of two
-       cookies is looked at when the first is refused */
-    s_seen = 0;
-    TEST_ASSERT_EQUAL_INT(2, hsm_auth_scan("Bearer nope",
-                                           "wican_auth=old; wican_auth=" TOKEN_A,
-                                           judge, NULL));
-    TEST_ASSERT_EQUAL_INT(3, s_seen);
-
-    /* the first accepted secret ends the scan */
-    s_seen = 0;
-    TEST_ASSERT_EQUAL_INT(1, hsm_auth_scan("Bearer secret99",
-                                           "wican_auth=" TOKEN_A, judge, NULL));
-    TEST_ASSERT_EQUAL_INT(1, s_seen);
 }

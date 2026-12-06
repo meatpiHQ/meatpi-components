@@ -28,7 +28,7 @@ on the card. The table below says what happens to each place per case.
 
 | # | Case | Before | Now | Still at risk |
 |---|---|---|---|---|
-| 1 | Power cut / EN reset **mid-commit, sqlite** | `journal_mode=MEMORY` and the port compiled with `SQLITE_NO_SYNC`: a torn commit left the file malformed; the logger reopened the same file forever and dropped every record | The port syncs again (`SQLITE_NO_SYNC 0`: `esp32_Sync` = fflush+fsync), `journal_mode=PERSIST` (rollback journal on the card, header zeroed per commit: no create/delete churn) + `synchronous=FULL`: a commit is atomic, the next open rolls a hot journal back | the batch in flight (≤ `flush_ms` of samples) |
+| 1 | Power cut / EN reset **mid-commit, sqlite** | `journal_mode=MEMORY` and the port compiled with `SQLITE_NO_SYNC`: a torn commit left the file malformed; the logger reopened the same file forever and dropped every record | Meant since 2026-09-07: the port syncs, `journal_mode=PERSIST` + `synchronous=FULL`, a commit is atomic and the next open rolls a hot journal back. **Found 2026-12-03: not so** ("What the SQLite port does not do" below). The flush and `fsync` after each batch are real (`esp32_Sync`), but no PRAGMA runs and the port keeps the rollback journal in RAM, so a cut in the middle of a commit can leave a torn file. A torn file is caught when a table scan at resume or a later write meets the damage (case 5: set aside, salvaged), not before | the batch in flight (≤ `flush_ms` of samples); a file torn by the cut (case 5 for what SQLite can still read). **Counted with 350 power cuts on 2026-12-04** ("A power cut while the SQLite file is written" below): the file was damaged by 66 % of the cuts under a full-rate burst and by 10 % with light traffic, the firmware noticed one damaged file in five, and rows it had counted as written were gone after 23 % of the cuts under the burst |
 | 2 | Power cut mid-write, **text** files (csv / jsonl / candump / asc) | the torn last line stayed; the next boot appended after it | resume cuts the file back to its last newline (`dl_recover_text_keep`, `truncate()`) before appending | the torn line + the batch in flight |
 | 3 | Power cut mid-write, **binary .wdl** | a torn record made everything after it unreadable; the next boot appended after the garbage | resume walks the file and truncates to the last complete record (`dl_recover_wdl_scan`); files over 16 MB are not resumed (the walk is a full read): a new file starts. `wdl_dump.py` already stops at a torn tail | the torn record + the batch in flight |
 | 4 | Power cut, **mf4 / blf** | single-use files with in-place header patches per commit | unchanged: a cut leaves stale header counts, readers see fewer records | the batch in flight |
@@ -47,8 +47,8 @@ on the card. The table below says what happens to each place per case.
 
 The rings already batch in PSRAM; the write cadence is `batch_rows` (256)
 or `flush_ms`. `flush_ms` now defaults to **5000 ms** (was 1000): five
-times fewer commits, and with case 1 fixed each commit is one journal
-write + two fsyncs, so the card sees far fewer, larger, atomic writes.
+times fewer commits, each one the changed pages and a sync, so the card
+sees far fewer, larger writes (not atomic ones: case 1).
 The trade: a power cut costs up to 5 s of samples; a crash or a restart
 costs nothing (cases 6 to 8). The param ring grew to 2048 records so a
 5 s batch at the fastest autopid rate is a small fraction of it.
@@ -62,10 +62,14 @@ costs nothing (cases 6 to 8). The param ring grew to 2048 records so a
 - **Trust nothing that answers nothing.** With `SQLITE_OMIT_INTEGRITY_CHECK`
   in the port, `PRAGMA quick_check` returned no row and the first build
   set every good file aside. The port now builds the check, yet it still
-  answers nothing (open question, `rc 101`), so a missing answer counts
-  as *unknown*, never as corrupt, and the effective resume check is the
+  answers nothing (`rc 101`), so a missing answer counts as *unknown*,
+  never as corrupt, and the effective resume check is the
   `SELECT COUNT(*)` scan of each table that `sq_open` runs anyway: it
-  walks the whole b-tree and returns `SQLITE_CORRUPT` on a torn file.
+  walks a b-tree and returns `SQLITE_CORRUPT` on a torn one. The open
+  question was answered on 2026-12-03: the port's file layer answers
+  every PRAGMA itself, so none runs ("What the SQLite port does not do"
+  below). And SQLite may count a table by its smallest index, so the scan
+  does not see all damage to the table itself.
 
 ## Boot safety
 
@@ -74,8 +78,9 @@ costs nothing (cases 6 to 8). The param ring grew to 2048 records so a
   the boot path.
 - A corrupt or unreadable file is set aside inside the writer task; the
   main loop, HTTP and everything else never wait for it.
-- `quick_check` runs only for files ≤ 8 MB (≈ a few seconds on the
-  card); bigger files are trusted until a write fails.
+- `quick_check` is asked only for files ≤ 8 MB (≈ a few seconds on the
+  card); bigger files are trusted until a write fails. It does not run
+  today ("What the SQLite port does not do" below).
 - Salvage is attempted **once**, right after detection: a crash during
   salvage leaves `<name>.corrupt` (never retried) and a valid, partial
   `<name>.db` that the next boot simply resumes.
@@ -201,6 +206,227 @@ what a unit can meet in one run; then the first refused name is a W line
 and the fault `logger_names_full`, every refusal counts in
 `names.refused`, and a restart (not a power cut) frees the table.
 
+## A cache line written back while the other core uses it (2026-12-03)
+
+The write-back of the indices (above, 2026-11-22) brought a fault of its
+own, in the firmware from 6.0.0-beta.15 to beta.17: with the logger on and
+a busy CAN stream the unit restarted on its own, and frames could be
+written wrongly.
+
+Found by the `live` stage's logger bench (leg 4: three bursts of 20000
+frames from the console right after a restart) when it ran again; every
+`live` report from 2026-10-14 to 2026-12-03 had skipped it ("USB-NCM
+192.168.82.1 not up"). Measured with a loop of that leg (a planned restart,
+the log files removed, three bursts; `internal/dl_ring_race/tools/dl_loop.py`):
+
+| Image | Rounds | Ended in a reset nobody asked for |
+|---|---|---|
+| 6.0.0-beta.17 as released | 14 | 8 |
+| the same code in the build of 2026-12-03 | 14 | 7 |
+| a test image, the write-back as released | 10 | 5 |
+| the test image, the write-back under the lock | 14 | 0 |
+| the test image, the write-back through the IDF's frozen path | 14 | 0 |
+| this change | 20 | 0 |
+
+The crashes had no one place: `IntegerDivideByZero` in the push (the ring's
+length read as 0), `StoreProhibited` in the push's copy (the ring's buffer
+read as NULL, or as a wild address), `LoadProhibited` in the pop and in the
+binary engine's write (a record of no known kind), once `Cache error`. In
+rounds that went through, the count of written frames ran up to 61010,
+where it is 60110 to 60122 in every round with the fix (the 60000 queued
+and the bench bus's own): more frames were written than had arrived.
+
+**The cause** is the ESP32-S3 erratum CACHE-126, "Cache Hit Error During
+Cache Write-Backs" (chip revisions v0.0 to v0.2, no fix scheduled): while a
+cache line is written back, an access to that line by an interrupt of the
+same CPU or by the other CPU counts as a miss. The line is loaded a second
+time, and from then on a read can take the wrong copy and a write can be
+lost. The errata page says the IDF works around it; the source says how far
+(`Cache_WriteBack_Addr` in `esp_rom/patches/esp_rom_cache_esp32s2_esp32s3.c`,
+the same in IDF 6.0.2 and 6.1): the cache is frozen for the other CPU only
+for the partial lines at the two ends of a range that is not aligned to the
+line size. A whole line goes through the ROM's plain write-back, with this
+CPU's interrupts off (`esp_cache_msync`) and nothing that keeps the other
+CPU away. `dl_core_commit_indices()` wrote two whole lines back, the two
+rings' indices, after every batch and without the lock, while the CAN drain
+task on the other core pushed records and read and wrote those very lines.
+
+A probe settled what is at risk (`internal/dl_ring_race/`, two PSRAM lines,
+a task that owns their content, a task on the other core that writes them
+back, 6 s a mode): on one core, under one mutex, and through the frozen
+path there was no wrong word in 27,000 to 210,000 write-backs; a task that
+works on OTHER lines (of the same cache set or another) is not disturbed
+(226,000 write-backs each); the plain write-back against the SAME lines
+from the other core took the unit down every time, also when the other
+task only read them. So the lines that are being written back are the ones
+at risk, and a reader counts as much as a writer.
+
+**The rule since** (`data_logger_envelope.c`, the notes "The lock and the
+write-backs"): whoever reads or writes a line that is written back while
+the logger runs holds the logger's lock, and so does the write-back.
+
+- `dl_core_commit_indices()` writes the two index lines back under the
+  lock. A push or a pop on the other core waits for it: the write-back
+  itself takes a few microseconds.
+- The readers of those lines that took no lock take it now: a ring's fill
+  and its dropped count (the writer's loop, `GET /api/logger`, the
+  console's pacing), the live length of the CAN ring.
+- The header's line (the names' count) and a name's lines go to the chip
+  when a name is added, under the lock as before. Their readers hold it
+  now: the names' count for `/api/logger`, the "is this name in use" of
+  every value pushed (`dl_core_param_used()`), and the writer's sweep of
+  the file ids at a new file, which takes the lock in steps of 64 names so
+  that a producer never waits for the whole table.
+
+What stays as it was:
+
+- The writer reads and writes a name's lines without the lock when it
+  writes one of the name's records. A name's own lines go to the chip
+  once, when the name is added, and no record of it exists before that
+  call returned; a neighbour's write-back shares only the partial lines at
+  its ends with it, which the IDF covers.
+- The write-back at a restart (`dl_core_commit()`) waits 200 ms for the
+  lock and then runs without it: a restart never waits for a producer, the
+  reset that follows drops the cache, and what reached the chip has its
+  checks (the record's CRC, the rings' sanity, the names' check).
+- `log_manager` and `restart_tracker` write their PSRAM state back the
+  same way (after every log line, at every change of the restart record)
+  while tasks on the other core can touch it. No fault is tied to them;
+  they are not part of this change.
+
+## A database file that is not the logger's (2026-12-03)
+
+The card comes out of the unit, and a file can be uploaded to it
+(`/api/fs`). A SQLite database file carries SQL of its own, its schema:
+triggers, views, the expressions of an index or of a default value. SQLite
+compiles that text and runs it when the file is used. Until this change the
+logger went on in any `.db` file that had the name of its series, so SQL from
+a file on the card ran inside the unit (bench, `.\test.ps1 logdbfile`, the
+firmware before the change):
+
+| What the file carried | What happened |
+|---|---|
+| a trigger on `frames` | it ran with every frame the logger wrote: 255 rows written by the file's own SQL |
+| a trigger that calls a SQL function of the port (`shox96_0_2c`) | it ran, 277 rows: the port's functions could be called from a file |
+| a view in the place of a table | the stream stood still: "views may not be indexed", a retry every 10 s, no frame written, 7 errors, no fault |
+
+Now a file from the card is not trusted:
+
+- **Every connection is hardened** (`dl_sq_harden` in
+  `data_logger_db_schema.c`: the writer's, and both ends of the salvage
+  copy) with the settings sqlite.org names for a file
+  that is not trusted (`sqlite.org/security.html`): no trigger fires, no
+  view opens, a function in a schema runs only if SQLite marks it
+  harmless, the schema table cannot be written, and the limits (statement
+  length, columns, expression depth, the parser's stack and more) are
+  sized for the logger's own statements. The build options set the same
+  as the floor (`sqlite3/config_ext.h`).
+- **A file is resumed only when its schema is the logger's own, word for
+  word** (`dl_sq_file_verdict`: every row of `sqlite_master` must be one of
+  the seven objects the logger creates, with the SQL text the logger
+  writes). Anything else makes the file a stranger. So does a schema that
+  cannot be read, for example a file that asks for the write-ahead log,
+  which this build does not have.
+- **A stranger is treated like a corrupt file** (case 5): set aside as
+  `<name>.corrupt`, byte for byte as it was, the fault
+  `logger_file_corrupt` names it, the rows SQLite can read from the
+  logger's own tables are copied into a fresh file of the old name (by a
+  hardened connection: nothing of the file's SQL runs), and logging goes
+  on in a new file.
+- **An error that says nothing about the file** (the card, the unit's
+  memory) gives no verdict: the file is closed and tried again, never set
+  aside for that.
+- **The port's own SQL functions are gone**, and SQLite itself is 3.54.1
+  with eight more years of fixes (`sqlite3/PROVENANCE.md`).
+- **A file written by an earlier firmware is the logger's own**: its
+  schema has the same words, and the logger goes on in it (the bench keeps
+  a file of 6.0.0-beta.17 as a fixture for this).
+
+What this does not cover: a file whose schema is right and whose pages are
+made to hit a fault inside SQLite. Against that stand SQLite 3.54.1's own
+checks and the hardened settings; the per-page check the logger asks for
+(`cell_size_check`) does not run today (next section).
+
+## What the SQLite port does not do (found 2026-12-03)
+
+Found while the SQLite update was tested, true for every release so far, and
+not changed with the update: each is a decision of its own. The details and
+the measurements are in `sqlite3/PROVENANCE.md`.
+
+1. **No PRAGMA runs.** The port's file layer answers every PRAGMA itself,
+   so SQLite takes it as handled. For the logger: `quick_check` at resume
+   and `cell_size_check` never ran, and `journal_mode` and `synchronous`
+   are SQLite's defaults whatever `sq_open` asks for. With a port that
+   passes them on (a test build) the check of a 0.5 MB file took 0.8 s
+   and the stream wrote 260 frames/s against 263 to 273.
+2. **The rollback journal is in RAM**, never on the card. A power cut in
+   the middle of a commit leaves nothing to roll back with (case 1). What
+   that costs was counted on 2026-12-04, next section.
+3. **The page cache holds no pages** (1 KB against pages of 4 KB). This is
+   the likely reason the SQLite stream writes about 260 frames/s.
+
+## A power cut while the SQLite file is written: the count (2026-12-04)
+
+The bench `log_powercut_bench.py` (firmware repo, `testing/log_powercut_bench.md`)
+cuts the unit's supply while the writer commits and reads every file a cut
+left with SQLite on a PC: the integrity check, the rows from before the cut,
+the frames' numbers without a gap, and the rows the unit had counted as
+written. 350 cuts on the bench unit with its own card, SQLite 3.54.1, the
+port unchanged, `flush_ms` 5000, `batch_rows` 256:
+
+| | Under a burst (20000 frames, about 0.8 commits a second) | Light traffic (a commit every 5 s) |
+|---|---|---|
+| Cuts | 250 | 100 |
+| The file clean | 86 (34 %, 95 % range 29 to 40 %) | 90 (90 %, 83 to 94 %) |
+| The file damaged | 164 (66 %) | 10 (10 %, 6 to 17 %) |
+| ... and the firmware noticed (case 5: set aside, a fresh file) | 30 | 2 |
+| ... and the firmware went on writing in it | 134 (54 % of the cuts) | 8 (8 %) |
+| Rows counted as written that are not in the file | after 57 cuts (23 %): 2118 rows, median 42 | after 2 cuts: 81 rows |
+| A whole file lost (no row readable, on the unit or on a PC) | 2 | 1 |
+
+What follows for the cases above:
+
+- **Case 1 is real and frequent**, not a corner. The commit is not atomic:
+  rows of the batch in flight are in a clean file in part (86 of 86 clean
+  files under the burst), and a commit that had returned is not on the card
+  for certain.
+- **Case 5 catches one damaged file in five.** The firmware meets the
+  damage only when its table scan at the reopen or a later write runs into
+  it. `quick_check`, which it asks for at every reopen, is one of the
+  PRAGMAs the port does not run (`quick_check gave no answer (rc 101);
+  trusting the file` in every silent case).
+- **A damaged file that is not noticed is written on.** Of the 142 such
+  files, 96 are whole again after `REINDEX` (only the time index
+  `frames_ts` was wrong) and 46 have damage in the table or its tree. A
+  read by time fails with an error on 50 of them and gives another row
+  count than the table holds on 88.
+- **The rows are nearly always still readable on a PC**: `tools/db_recover.py`
+  (firmware repo) read every row a walk of the table reads from each of the
+  142 files and from 29 of the 32 the unit had set aside. In 3 cuts the unit
+  took the file for one that is not the logger's and set it aside whole,
+  and no row of it can be read.
+- Every boot behind a cut was a power-on, the unit was back in 8.1 s, and
+  it logged no E line of its own.
+
+Not covered: one unit and one card; a hard cut only (no slowly sagging
+supply); the SQLite format only. **The port was not changed with this
+count**: it is the base for that decision and for the repeat run behind it.
+
+**Decided on 2026-12-04: the port stays as it is for now.** The manual's
+Logger page says what a power cut can do to a SQLite file and names
+`tools/db_recover.py`. Looked into, nothing built: whether the firmware can
+see the supply fall early enough to hold back the next write. The battery
+voltage it reads sits ahead of the input diode and its capacitors, so a
+threshold on it (the chip's ADC monitor interrupt) fires within about 1 to
+5 ms of an unplug, and the capacitors behind the diode carry the unit for
+about as long (estimated from the schematic, not measured). The count says a
+file is open to damage for some hundreds of milliseconds of every batch (one
+random cut in ten hit it with a commit every 5 s). So a voltage watch can
+keep a write from starting on a supply that sags slowly (a starter motor, a
+weak battery), which this count did not try; it cannot let a write that is
+running finish when the plug is pulled. That takes a commit that is atomic
+on the card (the journal) or more energy on the board.
+
 ## Surfaces
 
 - `GET /api/logger`: `names{used, cap, refused}` (the name table: what it
@@ -227,6 +453,40 @@ and the fault `logger_names_full`, every refusal counts in
   (test_recover.c), the export's query values (test_main.c); 49 tests
   pass (2026-11-22). The name table's rules (test_registry.c, 7 cases,
   2026-11-29); 58 tests pass.
+- Bench, 2026-12-03, a file that is not the logger's and the SQLite update
+  ("A database file that is not the logger's"): `.\test.ps1 logdbfile`
+  (`tools/testbench/system/log_dbfile_bench.py`) on the bench unit. Per case
+  a file is put on the card under the name the logger would go on in, the
+  logger is started and 200 frames are sent from the console.
+
+  | Build | Verdict | What happened |
+  |---|---|---|
+  | before (image `58e5ef90...`, SQLite 3.25.2) | `LOG DBFILE FAIL` | the table of that section: a file's trigger ran with every frame (255 and 277 rows), a view stopped the stream; no file was set aside, no fault. The earlier firmware's own file passed |
+  | SQLite 3.54.1 with the option list of 2018 | not reached | the unit restarted at the first statement on every existing file and parked after three crashes (`SQLITE_OMIT_TEMPDB`, `sqlite3/PROVENANCE.md`) |
+  | this change (image `96616a1f...`, SQLite 3.54.1) | `LOG DBFILE PASS`, 35 checks, 118 s (`test-reports/2026-12-03_2230_logdbfile.md`) | the four stranger files (a trigger, a trigger calling a function of the port, a view, a file that asks for the write-ahead log) set aside byte for byte, each with its fault; 0 rows written by a file's SQL; the 200 frames of every case in a file of the logger's; the rows of the logger's tables copied (3 of 3); the file of 6.0.0-beta.17 carried on from 400 to 600 frames, no fault |
+
+  On the same image: `.\test.ps1 lognames` and `.\test.ps1 logburst` pass,
+  the logger bench over the USB link passes (`DATALOG PASS`, 25 checks),
+  and 10000 frames go into a new `.db` file at 263 frames/s, as on
+  6.0.0-beta.17 as released. No E line of data_logger besides the ones the
+  cases ask for, no unexpected reset, stack headroom `dl_writer` 5280 B and
+  `dl_can` 1008 B, the internal heap's floor 44 KB.
+- Bench, 2026-12-03, a burst of CAN frames right after a restart ("A
+  cache line written back while the other core uses it"): `.\test.ps1
+  logburst` (`tools/testbench/system/log_burst_bench.py`) on the bench
+  unit: per round a planned restart and three bursts of 20000 frames from
+  the console; the round's files are decoded and must hold every frame
+  once, in the order it was queued.
+
+  | Build | Rounds | Verdict | What the files held |
+  |---|---|---|---|
+  | 6.0.0-beta.17 as released (image `6a7c9f0c...`) | 1: the rounds end at the first reset | `LOG BURST FAIL`, twice (over the bench AP, `test-reports/2026-12-03_1940_logburst.md`, and over the USB link) | not reached: the unit restarted during the bursts both times (`LoadProhibited` in `dl_writer`, 10 s after the start) |
+  | this change (image `58e5ef90...`) | 8 | `LOG BURST PASS`, 39 checks, 253 s (`test-reports/2026-12-03_1934_logburst.md`) | 60000 of 60000 frames in every round, once each and in order, none damaged; 69 to 73 frames of the bench bus besides; nothing dropped. Round 1 went on in a file that was on the card (268 KB) and crossed its rotation |
+
+  No E line of data_logger, no unexpected reset in 10 planned restarts,
+  stack headroom `dl_writer` 6880 B and `dl_can` 1104 B, the internal
+  heap's floor 40 KB.
+
 - Bench, 2026-11-29, the name table (issue #1107): `.\test.ps1 lognames`
   (`tools/testbench/system/log_names_bench.py`) on the bench unit, the
   logger on as sqlite with `autopid_log` changed (the reporter's

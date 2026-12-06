@@ -75,6 +75,7 @@ static const char *code_text(const char *code)
         { "busy_upload", "a firmware upload is in progress" },
         { "no_network", "the device is not connected to a network" },
         { "no_manifest", "no release list yet: check for updates first" },
+        { "not_https", "the release list address is plain http: updates go over https only" },
         { "unknown_version", "no such release in the manifest" },
         { "not_visible", "that release is not on the selected channel" },
         { "yanked", "that release was withdrawn" },

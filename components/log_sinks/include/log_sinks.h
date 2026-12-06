@@ -30,6 +30,9 @@
  * Four sinks, each behind its own default-false settings gate:
  *  - "tcp":  a live log-tail TCP server on the device (nc <ip> 5515),
  *            the j2534_server ownership model: own listener, own port.
+ *            It asks for no password: it answers the unit's own access
+ *            point, the USB link and the unit itself, and the home
+ *            network and the VPN only with `tcp_allow_lan` on.
  *  - "udp":  push to a configured collector host:port (one datagram per
  *            batch of lines), the classic remote-syslog shape.
  *  - "ws":   text frames on the websocket_manager `ws_log` channel
@@ -76,6 +79,10 @@ typedef struct
     uint32_t buffered;  /* lines currently queued in the ring            */
     uint32_t detail;    /* tcp: connected clients; udp: send failures;
                            ws: connected clients; file: rotations        */
+    uint32_t refused;   /* tcp: clients refused because they did not
+                           come through the unit's own access point or
+                           USB link (tcp_allow_lan off, 2026-12-04);
+                           0 for the other sinks                        */
 } log_sinks_stats_t;
 
 typedef enum

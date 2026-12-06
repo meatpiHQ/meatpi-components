@@ -45,6 +45,11 @@
  * The socket belongs to the web server, which reads it and may close it.
  * Every send here happens under wsm_lock, and the server's session close
  * hook (websocket_manager_ws.c) takes that lock before the socket closes.
+ *
+ * A client that came over HTTPS (2026-12-05) is not written to from here:
+ * its frames wait in its backlog for the HTTPS server's own task
+ * (websocket_manager_secure.c). Which of the two servers a socket belongs
+ * to is asked per socket (http_server_manager_server_of).
  */
 #include <string.h>
 
@@ -62,18 +67,10 @@
 
 static const char *TAG = "websocket_manager";
 
-/* What one client that is behind may have waiting: 64 KB, 2.6 s of a 1,100
- * frames/s CAN bus as slcan text, the size the TCP servers use. External
- * RAM is cheap, so it is sized with room and is not a setting. A buffer is
- * lent when a client first falls behind and goes back when it has caught
- * up: the pool is the number of clients that may be behind at once. */
-#define WSM_BACKLOG_BYTES 65536
+/* A buffer (WSM_BACKLOG_BYTES, websocket_manager_internal.h) is lent when a
+ * client first falls behind and goes back when it has caught up: the pool
+ * is the number of clients that may be behind at once. */
 #define WSM_BACKLOG_POOL  4
-
-/* A client that moved no byte for this long is gone (a browser tab that
- * was put to sleep, a phone that left the network): its slot and its buffer
- * are wanted back. A slow client that still takes data stays. */
-#define WSM_STALL_CLOSE_MS 10000
 
 #define WSM_FLUSH_TICK_MS 5    /* how often a waiting backlog is pushed */
 
@@ -134,17 +131,30 @@ typedef enum
    is meant for */
 static void mark_in_use(void *arg)
 {
-    httpd_handle_t server = http_server_manager_handle();
+    int fd = (int)(intptr_t)arg;
+    httpd_handle_t server = http_server_manager_server_of(fd);
 
     if (server != NULL)
     {
-        (void)httpd_sess_update_lru_counter(server, (int)(intptr_t)arg);
+        (void)httpd_sess_update_lru_counter(server, fd);
     }
 }
 
+/* under wsm_lock: a backlog of a client that came over HTTPS holds
+   something, the flush task asks that server's task to send it */
+static bool s_secure_waits EXT_RAM_BSS_ATTR;
+
 void wsm_tx_reset(tx_backlog_t *b)
 {
-    tx_backlog_return(&s_pool, b);
+    if (wsm_secure_owns(b))
+    {
+        wsm_secure_return(b);
+    }
+    else
+    {
+        tx_backlog_return(&s_pool, b);
+    }
+
     tx_backlog_clear(b);
 }
 
@@ -152,6 +162,13 @@ tx_backlog_result_t wsm_tx_push_raw(wsm_channel_t *ch, int c,
                                     const uint8_t *head, size_t head_len,
                                     const uint8_t *data, size_t len)
 {
+    if (http_server_manager_fd_is_secure(ch->fds[c]))
+    {
+        /* queued in order behind what waits; the caller's kick has it sent */
+        return wsm_secure_queue(&ch->backlog[c], head, head_len, data, len)
+                   ? TX_BACKLOG_SENT : TX_BACKLOG_DROPPED;
+    }
+
     /* a control frame (a pong, the close frame before a close) does not
        wait for the pace: the session may end right after it */
     tx_backlog_pace_now(&ch->backlog[c]);
@@ -176,9 +193,27 @@ static wsm_verdict_t push_one(const wsm_channel_cfg_t *cfg, wsm_channel_t *ch,
 {
     tx_backlog_t *b = &ch->backlog[c];
     uint32_t dropped_before = b->dropped;
-    tx_backlog_result_t r =
-        tx_backlog_sock_push(ch->fds[c], MSG_DONTWAIT, b, &s_pool, head,
-                             head_len, data, len, now, NULL);
+    tx_backlog_result_t r = TX_BACKLOG_SENT;
+
+    if (http_server_manager_fd_is_secure(ch->fds[c]))
+    {
+        /* a client of the HTTPS server: the frame waits for that server's
+           task. The stall clock is that task's too (it knows what the
+           client took) */
+        if (head_len + len > 0 &&
+            !wsm_secure_queue(b, head, head_len, data, len))
+        {
+            b->dropped++;
+            r = TX_BACKLOG_DROPPED;
+        }
+
+        s_secure_waits = s_secure_waits || b->len > 0;
+    }
+    else
+    {
+        r = tx_backlog_sock_push(ch->fds[c], MSG_DONTWAIT, b, &s_pool, head,
+                                 head_len, data, len, now, NULL);
+    }
 
     if (r == TX_BACKLOG_ERROR)
     {
@@ -250,9 +285,8 @@ esp_err_t wsm_ws_send(int idx, const uint8_t *data, size_t len)
 {
     const wsm_channel_cfg_t *cfg = wsm_core_config(idx);
     wsm_channel_t *ch = &wsm_ch[idx];
-    httpd_handle_t server = http_server_manager_handle();
 
-    if (server == NULL || cfg == NULL)
+    if (http_server_manager_handle() == NULL || cfg == NULL)
     {
         return ESP_ERR_INVALID_STATE;
     }
@@ -292,6 +326,8 @@ esp_err_t wsm_ws_send(int idx, const uint8_t *data, size_t len)
         {
             continue;
         }
+
+        httpd_handle_t server = http_server_manager_server_of(fd);
 
         if (httpd_ws_get_fd_info(server, fd) != HTTPD_WS_CLIENT_WEBSOCKET)
         {
@@ -342,12 +378,14 @@ esp_err_t wsm_ws_send(int idx, const uint8_t *data, size_t len)
        hook takes the lock */
     for (int i = 0; i < n_closing; i++)
     {
-        (void)httpd_sess_trigger_close(server, closing[i]);
+        (void)httpd_sess_trigger_close(
+            http_server_manager_server_of(closing[i]), closing[i]);
     }
 
     for (int i = 0; i < n_in_use; i++)
     {
-        (void)httpd_queue_work(server, mark_in_use, (void *)(intptr_t)in_use[i]);
+        (void)httpd_queue_work(http_server_manager_server_of(in_use[i]),
+                               mark_in_use, (void *)(intptr_t)in_use[i]);
     }
 
     if (waiting && s_task != NULL)
@@ -364,13 +402,14 @@ esp_err_t wsm_ws_send(int idx, const uint8_t *data, size_t len)
  *  wrote and that waits for a subscriber. true while something still waits. */
 static bool flush_all(void)
 {
-    httpd_handle_t server = http_server_manager_handle();
     int closing[WEBSOCKET_MANAGER_MAX_CHANNELS * WEBSOCKET_MANAGER_MAX_CLIENTS];
     int n_closing = 0;
     bool waiting = false;
+    bool secure_waits;
     int64_t now = esp_timer_get_time();
 
     xSemaphoreTake(wsm_lock, portMAX_DELAY);
+    s_secure_waits = false;
 
     for (int i = 0; i < WEBSOCKET_MANAGER_MAX_CHANNELS; i++)
     {
@@ -401,12 +440,23 @@ static bool flush_all(void)
     }
 
     waiting = wsm_rx_feed() || waiting;
+    secure_waits = s_secure_waits;
 
     xSemaphoreGive(wsm_lock);
 
-    for (int i = 0; server != NULL && i < n_closing; i++)
+    for (int i = 0; i < n_closing; i++)
     {
-        (void)httpd_sess_trigger_close(server, closing[i]);
+        httpd_handle_t server = http_server_manager_server_of(closing[i]);
+
+        if (server != NULL)
+        {
+            (void)httpd_sess_trigger_close(server, closing[i]);
+        }
+    }
+
+    if (secure_waits)
+    {
+        wsm_secure_kick(); /* the HTTPS server's task sends what waits */
     }
 
     return waiting;

@@ -22,78 +22,194 @@
 
 /**
  * @file http_server_manager_settings.c
- * @brief settings_manager descriptor for http_server_manager: the admin
- *        password (meatpi 2026-07-19, the basic-password successor to
- *        the parked pairing-token design). Disabled by default; when
- *        enabled every inbound HTTP request / WS handshake must present
- *        the password (Basic/Bearer header or `wican_auth` cookie).
- *        `auth_password` ends in `_password` -> the api_http redaction
- *        rules cover it automatically (GET returns "", "" on PUT keeps
- *        the stored secret). Reboot-to-apply like all settings.
+ * @brief settings_manager descriptor for http_server_manager: the switch
+ *        of the admin password (`auth_enabled`, off by default; when on,
+ *        every inbound HTTP request and WebSocket handshake must show the
+ *        password, an app token or a login session). Reboot-to-apply like
+ *        all settings.
+ *
+ *        Version 2 (2026-12-04): the password is no setting any more. In
+ *        version 1 the file held it in clear (`auth_password`); the device
+ *        now keeps a salted hash in a record of its own
+ *        (http_server_manager_cred.c) and a new password is set with
+ *        `POST /api/auth/password`. The step from version 1 makes that
+ *        record from the stored password and takes the password out of the
+ *        file.
+ *
+ *        Version 3 (2026-12-05): `https` (the HTTPS server, on) and
+ *        `plain_http` (what a request in clear from the home network gets:
+ *        `serve` or `redirect`). Two new keys that take their defaults in
+ *        a stored file of version 2: nothing to carry over.
+ *
+ *        Where the product makes the password mandatory
+ *        (http_server_manager_set_password_mandatory()) the switch has no
+ *        say. A stored `auth_enabled` false is still read and written
+ *        without complaint: every unit that never had a password holds it,
+ *        and so does every backup of one.
  */
 #include <string.h>
+
+#include "esp_attr.h"
+#include "esp_log.h"
 
 #include "settings_manager.h"
 
 #include "http_server_manager_private.h"
+#include "http_server_manager_tls.h"
+
+static const char *TAG = "http_server_manager";
 
 static const settings_field_t FIELDS[] =
 {
     /* the gate switch: off = open device (the historic behavior) */
     SETTINGS_BOOL("auth_enabled", false),
-    SETTINGS_STR ("auth_password", 64, ""),
+    /* version 3 (2026-12-05): the HTTPS server beside the one in clear */
+    SETTINGS_BOOL("https", true),
+    /* a request in clear from the home network or the VPN: served, or sent
+       on to https. The unit itself, its own access point and the USB link
+       are served in clear whatever this says */
+    SETTINGS_STR_ENUM("plain_http", "serve,redirect", "serve"),
 };
 
 static bool s_enabled;
-static char s_password[65];
+/* the product's rule, set once before the start */
+static bool s_mandatory EXT_RAM_BSS_ATTR;
+/* the setup window: the one prefix that answers */
+static char s_only[24] EXT_RAM_BSS_ATTR;
+static bool s_applied;   /* the boot apply ran: a later migration is a
+                            backup being restored, not the boot pass */
+
+void http_server_manager_set_password_mandatory(bool mandatory)
+{
+    s_mandatory = mandatory;
+}
+
+bool hsm_auth_mandatory(void)
+{
+    return s_mandatory;
+}
+
+esp_err_t http_server_manager_serve_only(const char *prefix)
+{
+    if (prefix == NULL || prefix[0] == '\0')
+    {
+        s_only[0] = '\0';
+        return ESP_OK;
+    }
+
+    size_t n = strlen(prefix);
+
+    if (prefix[0] != '/' || prefix[n - 1] != '/' || n >= sizeof(s_only))
+    {
+        return ESP_ERR_INVALID_ARG;
+    }
+
+    memcpy(s_only, prefix, n + 1);
+    ESP_LOGW(TAG, "the setup window: only the page and the routes under %s "
+             "answer", s_only);
+    return ESP_OK;
+}
+
+const char *hsm_only_prefix(void)
+{
+    return s_only[0] != '\0' ? s_only : NULL;
+}
 
 bool hsm_auth_enabled(void)
 {
-    return s_enabled && s_password[0] != '\0';
+    return hsm_ask(s_mandatory, s_enabled, hsm_cred_present()) ==
+           HSM_ASK_CREDENTIAL;
 }
 
-const char *hsm_auth_password(void)
+bool hsm_auth_first(void)
 {
-    return s_password;
+    return hsm_ask(s_mandatory, s_enabled, hsm_cred_present()) ==
+           HSM_ASK_FIRST;
 }
 
 static esp_err_t on_validate(const cJSON *settings, char *err,
                              size_t err_len)
 {
-    const cJSON *en = cJSON_GetObjectItemCaseSensitive(settings,
-                                                       "auth_enabled");
-    const cJSON *pw = cJSON_GetObjectItemCaseSensitive(settings,
-                                                       "auth_password");
+    return hsm_settings_check(settings, err, err_len);
+}
 
-    if (cJSON_IsTrue(en) &&
-        (!cJSON_IsString(pw) || strlen(pw->valuestring) < 4))
+/* Version 1 -> 2 (the document's part is hsm_settings_migrate, pure and
+ * host-tested). The settings manager calls this at boot for a stored file
+ * of version 1, and when a backup of version 1 is restored (a dry run
+ * included). Only the boot pass may touch the record: there the password
+ * becomes the record BEFORE the manager writes the file without it, and a
+ * power cut in between repeats the step with the same outcome. A restored
+ * backup of version 1 loses its `auth_password`: the device keeps the
+ * password it has (README "A backup does not hold the admin password"). */
+static esp_err_t on_migrate(uint32_t from_version, cJSON *settings)
+{
+    char clear[HSM_PW_MAX + 1];
+    esp_err_t err = hsm_settings_migrate(from_version, settings, clear,
+                                         sizeof(clear));
+
+    if (err == ESP_ERR_INVALID_SIZE)
     {
-        snprintf(err, err_len,
-                 "auth_enabled requires auth_password (>= 4 chars)");
-        return ESP_ERR_INVALID_ARG;
+        /* longer than version 1 could store: no password of this device */
+        ESP_LOGW(TAG, "the settings file held a password longer than %d "
+                 "bytes: it is not carried over", HSM_PW_MAX);
+        err = ESP_OK;
     }
 
-    return ESP_OK;
+    if (err == ESP_OK && clear[0] != '\0' && !s_applied)
+    {
+        esp_err_t kept = hsm_cred_import_v1(clear);
+
+        if (kept == ESP_OK)
+        {
+            hsm_tokens_retag_v1(clear);
+            ESP_LOGI(TAG, "the admin password of the settings file is now "
+                     "a salted hash in a record of its own");
+        }
+        else
+        {
+            /* no way back: the manager stores the migrated file or the
+               defaults, neither holds the password */
+            ESP_LOGW(TAG, "the admin password of the settings file could "
+                     "not be carried over (%s): set it again",
+                     esp_err_to_name(kept));
+        }
+    }
+
+    memset(clear, 0, sizeof(clear));
+    return err;
 }
 
 static esp_err_t on_apply(const cJSON *settings)
 {
-    const cJSON *item;
-
     s_enabled = cJSON_IsTrue(
         cJSON_GetObjectItemCaseSensitive(settings, "auth_enabled"));
-    item = cJSON_GetObjectItemCaseSensitive(settings, "auth_password");
-    s_password[0] = '\0';
+    s_applied = true;
 
-    if (cJSON_IsString(item))
-    {
-        strncpy(s_password, item->valuestring, sizeof(s_password) - 1);
-        s_password[sizeof(s_password) - 1] = '\0';
-    }
+    const cJSON *https = cJSON_GetObjectItemCaseSensitive(settings, "https");
+    const cJSON *plain = cJSON_GetObjectItemCaseSensitive(settings,
+                                                          "plain_http");
 
-    /* the app tokens (2026-11-29, issue #1106): read once the password is
-       known; tokens made under another password are dropped there */
+    /* read at the server's start, which follows the boot's apply pass */
+    hsm_tls_configure(!cJSON_IsFalse(https),
+                      cJSON_IsString(plain) && plain->valuestring != NULL &&
+                          strcmp(plain->valuestring, "redirect") == 0);
+
+    /* the password's record, then the app tokens (2026-11-29, issue
+       #1106): tokens made under another password are dropped there */
+    hsm_cred_boot();
     hsm_tokens_boot();
+    hsm_login_boot();
+
+    if (s_mandatory && !hsm_cred_present())
+    {
+        ESP_LOGW(TAG, "no admin password is stored: the page asks for one, "
+                 "every other request is refused until it is set");
+    }
+    else if (s_enabled && !hsm_cred_present())
+    {
+        ESP_LOGW(TAG, "\"Require a password\" is on and no password is "
+                 "stored: the device is open until one is set");
+    }
 
     /* the `http` console command (2026-10-31): registered once, at the
        boot apply; no `cli` switch here, the command is read-only */
@@ -112,11 +228,12 @@ esp_err_t hsm_settings_register(void)
     static const settings_descriptor_t DESC =
     {
         .name = "http_server_manager",
-        .version = 1,
+        .version = 3,
         .fields = FIELDS,
         .field_count = sizeof(FIELDS) / sizeof(FIELDS[0]),
         .on_apply = on_apply,
         .on_validate = on_validate,
+        .on_migrate = on_migrate,
     };
 
     return settings_manager_register(&DESC);

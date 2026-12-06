@@ -173,6 +173,24 @@ esp_err_t wm_ap_apply_side(const wm_config_t *cfg)
     return ESP_OK;
 }
 
+const char *wifi_manager_factory_ap_password(void)
+{
+    return WM_AP_PASSWORD_DEFAULT;
+}
+
+esp_err_t wifi_manager_setup_ap(void)
+{
+    if (!wm_settings_is_configured() || wm_status.started)
+    {
+        return ESP_ERR_INVALID_STATE;
+    }
+
+    wm_setup_shape(wm_settings_config_mut());
+    ESP_LOGW(TAG, "the setup window: access point only, WPA3 only, one "
+             "station ('%s')", wm_settings_config()->ap.ssid);
+    return ESP_OK;
+}
+
 esp_err_t wifi_manager_config_ap(void)
 {
     /* the ONE sanctioned runtime mode change (meatpi 2026-07-19: button

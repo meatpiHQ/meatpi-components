@@ -54,6 +54,9 @@ static const char *TAG = "log_manager";
    2026-11 (56 registrants in the tree) and said nothing: the registrants
    past it lost their level without a line. PSRAM, 36 B a slot. */
 #define LM_MAX_LEVELS  96
+/* §12 bounded registry: lines a component named as a peer's doing
+   (log_manager_mute). One user in 2026-12 with nine lines. */
+#define LM_MAX_MUTES   12
 
 typedef struct
 {
@@ -73,12 +76,24 @@ typedef struct
     esp_log_level_t level;
 } lm_level_slot_t;
 
+typedef struct
+{
+    const char  *tag;
+    const char  *text;
+    TaskHandle_t task; /* NULL = any */
+} lm_mute_slot_t;
+
 /* message queue + registries: PSRAM .bss (§2) */
 static lm_msg_t s_queue[LM_QUEUE_DEPTH] EXT_RAM_BSS_ATTR;
 static lm_sink_slot_t s_sinks[LM_MAX_SINKS] EXT_RAM_BSS_ATTR;
 static lm_level_slot_t s_levels[LM_MAX_LEVELS] EXT_RAM_BSS_ATTR;
+static lm_mute_slot_t s_mutes[LM_MAX_MUTES] EXT_RAM_BSS_ATTR;
 static size_t s_sink_count;
 static size_t s_level_count;
+/* read by the hook on every task: a slot is filled before it is counted
+   (internal: both are changed with atomic instructions) */
+static volatile uint32_t s_mute_count;
+static volatile uint32_t s_muted;
 
 /* crash ring: PSRAM .noinit, survives warm resets (restart_tracker pattern).
  * ONE object so the buffer can never link at PSRAM addr 0 on its own: the
@@ -278,6 +293,75 @@ static char line_level(const char *line, size_t len)
     return 0;
 }
 
+/** Is the line one a component named as a peer's doing, on this task? */
+static bool lm_muted(const char *line, size_t len)
+{
+    uint32_t n = __atomic_load_n(&s_mute_count, __ATOMIC_ACQUIRE);
+    TaskHandle_t me = NULL;
+
+    for (uint32_t i = 0; i < n; i++)
+    {
+        if (s_mutes[i].task != NULL)
+        {
+            if (me == NULL)
+            {
+                me = xTaskGetCurrentTaskHandle();
+            }
+
+            if (s_mutes[i].task != me)
+            {
+                continue;
+            }
+        }
+
+        if (lm_line_is(line, len, s_mutes[i].tag, s_mutes[i].text))
+        {
+            __atomic_add_fetch(&s_muted, 1, __ATOMIC_RELAXED);
+            return true;
+        }
+    }
+
+    return false;
+}
+
+esp_err_t log_manager_mute(const char *tag, const char *text, void *task)
+{
+    if (tag == NULL || text == NULL || tag[0] == '\0' || text[0] == '\0')
+    {
+        return ESP_ERR_INVALID_ARG;
+    }
+
+    uint32_t n = s_mute_count;
+
+    for (uint32_t i = 0; i < n; i++)
+    {
+        if (s_mutes[i].task == (TaskHandle_t)task &&
+            strcmp(s_mutes[i].tag, tag) == 0 &&
+            strcmp(s_mutes[i].text, text) == 0)
+        {
+            return ESP_OK; /* a server that started again names them again */
+        }
+    }
+
+    if (n >= LM_MAX_MUTES)
+    {
+        ESP_LOGE(TAG, "mute table full (%d): '%s' not taken", LM_MAX_MUTES,
+                 tag);
+        return ESP_ERR_NO_MEM;
+    }
+
+    s_mutes[n].tag = tag;
+    s_mutes[n].text = text;
+    s_mutes[n].task = (TaskHandle_t)task;
+    __atomic_store_n(&s_mute_count, n + 1, __ATOMIC_RELEASE);
+    return ESP_OK;
+}
+
+uint32_t log_manager_muted_count(void)
+{
+    return s_muted;
+}
+
 /** The esp_log vprintf hook: format once, then queue (synchronous pre-start). */
 static int lm_vprintf(const char *fmt, va_list args)
 {
@@ -300,6 +384,13 @@ static int lm_vprintf(const char *fmt, va_list args)
     }
 
     char lvl = line_level(line, (size_t)len);
+
+    /* what a peer did, named by the component that serves it: no line */
+    if ((lvl == 'E' || lvl == 'W') && s_mute_count != 0 &&
+        lm_muted(line, (size_t)len))
+    {
+        return len;
+    }
 
     if (lvl == 'E')
     {

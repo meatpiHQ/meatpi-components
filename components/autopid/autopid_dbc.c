@@ -853,10 +853,10 @@ esp_err_t ap_dbc_add(const char *db, const cJSON *signals,
         return ESP_ERR_NO_MEM;
     }
 
-    static ap_config_t s_dry EXT_RAM_BSS_ATTR;  /* 400+ KB, not stack  */
-    char perr[96];
+    /* in the core's ONE scratch table (569 KB: no stack's, no static here) */
+    char perr[96] = "";
 
-    if (ap_config_parse(body, &s_dry, perr, sizeof(perr)) != ESP_OK)
+    if (ap_core_config_check(body, NULL, NULL, perr, sizeof(perr)) != ESP_OK)
     {
         cJSON_free(body);
         cJSON_Delete(out);

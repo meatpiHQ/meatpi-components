@@ -35,6 +35,7 @@
 #include <string.h>
 #include <time.h>
 
+#include "esp_attr.h"
 #include "esp_bootloader_desc.h"
 #include "esp_log.h"
 #include "esp_ota_ops.h"
@@ -231,6 +232,14 @@ void fwu_slots_read_fn(void *arg)
 
 /* ---- the boot check ---------------------------------------------------------------- */
 
+/* a rollback that this start is the first to see */
+static fw_update_rollback_t s_rollback EXT_RAM_BSS_ATTR;
+
+fw_update_rollback_t fw_update_boot_rollback(void)
+{
+    return s_rollback;
+}
+
 static void finish(fwu_record_t *rec, fw_update_job_state_t state, uint8_t by)
 {
     rec->state = (uint8_t)state;
@@ -259,6 +268,7 @@ esp_err_t fw_update_boot_check(void)
     in.rec_state = rec.state;
     in.rec_slot = rec.slot_subtype;
     in.rec_flags = rec.flags;
+    in.rec_by = rec.by;
     in.running_slot = (running != NULL) ? running->subtype : 0xFF;
     in.last_invalid_known = invalid != NULL;
     in.last_invalid_slot = (invalid != NULL) ? invalid->subtype : 0;
@@ -282,7 +292,31 @@ esp_err_t fw_update_boot_check(void)
                      "%s (the new image never confirmed itself)",
                      (unsigned long)rec.job_id, rec.to_version,
                      (running != NULL) ? running->label : "?");
+            rec.flags |= FWU_FLAG_ROLLBACK_SEEN;
             finish(&rec, FW_JOB_ROLLED_BACK, FWU_BY_BOOTLOADER);
+            s_rollback = FW_UPDATE_ROLLBACK_BY_BOOTLOADER;
+            break;
+
+        case FWU_BOOT_SEEN_ROLLED_BACK_APP:
+            /* the firmware that crashed wrote the record and restarted
+               into this one. Read here and not from the restart record: two
+               firmwares need not lay out the PSRAM alike, and the restart
+               tracker's state does not survive that. Said once. */
+            ESP_LOGW(TAG, "update job %lu to %s: that firmware crashed "
+                     "before it settled and went back to this one",
+                     (unsigned long)rec.job_id, rec.to_version);
+            rec.flags |= FWU_FLAG_ROLLBACK_SEEN;
+            (void)fwu_store_write(&rec);
+            s_rollback = FW_UPDATE_ROLLBACK_BY_APP;
+            break;
+
+        case FWU_BOOT_MARK_ROLLBACK_OLD:
+            /* a rollback of some time ago, written by a firmware that did
+               not mark it: one write, nothing said */
+            ESP_LOGD(TAG, "update job %lu: its rollback is old, marked as "
+                     "seen", (unsigned long)rec.job_id);
+            rec.flags |= FWU_FLAG_ROLLBACK_SEEN;
+            (void)fwu_store_write(&rec);
             break;
 
         case FWU_BOOT_WRITE_BOOT_FAILED:

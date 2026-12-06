@@ -39,6 +39,10 @@ static const settings_field_t FIELDS[] =
     /* live log-tail TCP server on the device (nc <ip> <port>) */
     SETTINGS_BOOL("tcp_enabled", false),
     SETTINGS_INT ("tcp_port", 1, 65535, 5515),
+    /* version 2 (2026-12-04): the tail asks for no password, so it answers
+       the unit's own access point, the USB link and the unit itself; the
+       home network and the VPN only with this on */
+    SETTINGS_BOOL("tcp_allow_lan", false),
     /* push to a remote collector (one datagram per line batch) */
     SETTINGS_BOOL("udp_enabled", false),
     SETTINGS_STR ("udp_host", 63, ""),
@@ -113,6 +117,8 @@ static esp_err_t on_apply(const cJSON *settings)
         cJSON_GetObjectItemCaseSensitive(settings, "tcp_enabled"));
     s_cfg.tcp_port = (uint16_t)get_int(settings, "tcp_port", 1, 65535,
                                        5515);
+    s_cfg.tcp_allow_lan = cJSON_IsTrue(
+        cJSON_GetObjectItemCaseSensitive(settings, "tcp_allow_lan"));
     s_cfg.udp_enabled = cJSON_IsTrue(
         cJSON_GetObjectItemCaseSensitive(settings, "udp_enabled"));
     s_cfg.udp_port = (uint16_t)get_int(settings, "udp_port", 1, 65535,
@@ -149,16 +155,22 @@ static esp_err_t on_apply(const cJSON *settings)
     return ESP_OK;
 }
 
+static esp_err_t on_migrate(uint32_t from_version, cJSON *settings)
+{
+    return ls_settings_migrate(from_version, settings);
+}
+
 esp_err_t ls_settings_register(void)
 {
     static const settings_descriptor_t DESC =
     {
         .name        = "log_sinks",
-        .version     = 1,
+        .version     = 2,
         .fields      = FIELDS,
         .field_count = sizeof(FIELDS) / sizeof(FIELDS[0]),
         .on_apply    = on_apply,
         .on_validate = on_validate,
+        .on_migrate  = on_migrate,
     };
 
     return settings_manager_register(&DESC);

@@ -87,6 +87,8 @@ static volatile bool s_mounted;
 static volatile bool s_present;
 static volatile bool s_format_req;
 static external_storage_event_cb_t s_cb;
+/* who hears that a format was accepted (external RAM: read on a request) */
+static external_storage_format_cb_t s_format_cb EXT_RAM_BSS_ATTR;
 static bool s_inited;
 static esp_err_t s_last_mount_err;
 
@@ -603,4 +605,19 @@ esp_err_t external_storage_set_callback(external_storage_event_cb_t cb)
 {
     s_cb = cb;
     return ESP_OK;
+}
+
+esp_err_t external_storage_set_format_cb(external_storage_format_cb_t cb)
+{
+    s_format_cb = cb;
+    return ESP_OK;
+}
+
+void es_format_accepted(bool console, const char *peer, const char *found)
+{
+    if (s_format_cb != NULL)
+    {
+        s_format_cb(console, (peer != NULL) ? peer : "",
+                    (found != NULL) ? found : "");
+    }
 }

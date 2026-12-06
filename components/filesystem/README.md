@@ -38,6 +38,7 @@ Pinned design decisions (closes REVIEW.md §6.1):
 | `filesystem_size(path, *out)` | File size in bytes. |
 | `filesystem_exists(path)` | `bool`; false on any error. |
 | `filesystem_delete(path)` | Unlink file / remove empty dir. |
+| `filesystem_delete_tree(path, *out_files)` | Remove a directory with everything in it (2026-12-04, the full factory reset's part for the SD card). `ESP_OK` removed, `ESP_ERR_NOT_FOUND` no such directory, `ESP_ERR_INVALID_ARG` a backend's root or a file, `ESP_FAIL` something stayed (`out_files` still says what went). Only for a tree nobody has open. |
 | `filesystem_mkdirs(path)` | Ensure a directory chain exists. |
 | `filesystem_list(dir, cb, ctx)` | Enumerate entries (name, is_dir, size); cb can stop early. |
 | `filesystem_open(path, mode)` | Validated `FILE*` for streaming (chunked HTTP serving). Streaming writes are **not** atomic. |
@@ -166,6 +167,50 @@ in place; the raw erase leaves nothing. The caller restarts; the next boot
 takes the first-boot path above (one I line) and the components make their
 directories again. Proof: `config_backup_bench.py --factory` leg `b9`.
 
+**The erase runs in pieces (2026-12-04).** One erase call over the whole
+partition (5888 KB on the WiCAN PRO) took 8.8 s, and in that time the idle
+task of the erasing core never ran: the task watchdog reported it 5 s in,
+with two E lines and a backtrace in the middle of every factory reset
+(found by the firmware's stage `factory`, whose last check reads the whole
+console; the reset itself went through). The flash driver's own yield, one
+tick every 20 ms, goes to the tasks that queued up during the 20 ms. The
+erase is now done 256 KB at a time (about 0.4 s) with a 30 ms pause after
+each piece, about 0.7 s more in all. Proof: the same stage, no E line over
+a run with a factory reset.
+
+## Removing a folder with everything in it (2026-12-04)
+
+`filesystem_delete_tree(path, out_files)` is for one caller's need: the
+full factory reset removes what the device wrote to the SD card
+(`/sd/logs`, `/sd/devlog`, `/sd/backups`) at the start behind the reset,
+before the logger, the device log and the backup copies are started. It
+is not on any HTTP route.
+
+- it refuses a backend's root (`/sd`, `/data`): the caller names the
+  folders, the owner's other files on the card are never in reach
+- the walk (`fs_tree_remove()`, `filesystem_tree.c`) is plain POSIX
+  (`opendir`, `readdir`, `unlink`, `rmdir`) with ONE path buffer from the
+  heap (400 bytes) that grows and shrinks with the walk: nothing on the
+  stack per level
+- it follows the root and 7 levels of directories below it
+  (`FS_TREE_DEPTH_MAX` 8). What lies deeper stays, and the answer is
+  `ESP_FAIL`: a card with a tree somebody made by hand cannot run the
+  stack out. The device writes two levels at most
+- a directory is read again while a pass removed something (removing
+  entries while reading a FAT directory can skip one)
+- files are deleted, not overwritten: the data blocks stay on the card
+  until something reuses them. The page and the manual say so
+- **nobody may have a file of the tree open.** A FAT file deleted under an
+  open handle is written to afterwards. That is why the reset does not
+  call this while the device runs
+- for `/data/...` the walk is marshalled to the internal stack like every
+  other write (the flash rule); for `/sd/...` it runs on the caller's
+
+Proof: three host tests (a tree with files and folders goes whole and the
+count is right; nothing, a file and a bad path are told apart; the eighth
+level stays with the answer `ESP_FAIL`), and the firmware's stage
+`fullreset` on a real card (the marker files gone, the owner's files there).
+
 ## Tests
 
 - **Host (Unity, `host_test/`):** pure path logic (prefix routing, traversal/`//`
@@ -178,7 +223,12 @@ directories again. Proof: `config_backup_bench.py --factory` leg `b9`.
   struct cut off by the probe's length, bad arguments), the folders the
   HTTP file surface never reaches, and the descriptor set of the card
   streams (`fs_fdset_t`: only what it was told, a closed descriptor and its
-  next owner, out of range = never a card stream). 17 tests. `idf.py --preview
+  next owner, out of range = never a card stream), and the tree removal
+  (`fs_tree_remove`, on the host's own filesystem: a tree goes whole,
+  nothing / a file / a bad path, the depth limit from both sides), and
+  the folders whose files are recorded data (`filesystem_api_recorded()`,
+  2026-12-05). 21 tests.
+  `idf.py --preview
   set-target linux && idf.py build` (Linux host required), run the ELF.
 - **On-target (`test_apps/`):** mounts the real `storage` partition and exercises
   write/read roundtrip, atomicity (no temp leftover), nested auto-create,

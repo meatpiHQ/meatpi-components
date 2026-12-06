@@ -273,6 +273,29 @@ Actions:
   the same stamps for the GPS track),
   `logger frametest <n>` synthetic frames (engine throughput without a bus).
 
+## What the logger tells about its data (2026-12-05)
+
+The recorded data is the owner's: where the car was, when, how it was
+driven. The firmware's security log files who took it off the device and
+when the logger removed some of it (`security_log/README.md`, the class
+`data`: `data_read`, `data_expired`). The logger does not know that log. It
+tells one listener
+(`data_logger_set_audit_cb()`, `data_logger_audit_cb_t`), which the
+composition root sets:
+
+| `data_logger_audit_t` | When | The peer |
+|---|---|---|
+| `DATA_LOGGER_AUDIT_EXPORT` | `GET /api/logger/export` answered with at least one row (also when the reader went away half way) | the reader's address |
+| `DATA_LOGGER_AUDIT_TRACK` | `GET /api/logger/gpx` answered with at least one point | the reader's address |
+| `DATA_LOGGER_AUDIT_RETENTION` | the writer removed a stream's oldest file because the stream holds more than `max_files` / `can_max_files` | `""` |
+
+The listener is called on the calling task (the web server's worker, the
+logger's writer) and must not block: the firmware's one queues a record.
+A read at the tail that carries no row (the dashboard's idle poll) is not
+reported. A log file fetched whole, replaced or deleted goes through the
+file routes, which file it themselves (`api_http/README.md`). Proof on a
+unit: the firmware's stage `seclog`, leg m.
+
 ## Time (2026-10-13, issue #984)
 
 Every stamp is **UTC epoch milliseconds from the system clock** at the
@@ -335,8 +358,13 @@ business is what happens to rows when that clock is set or moves:
 ## Robustness (power cuts, crashes, corrupt files)
 
 See `ROBUSTNESS.md` (2026-09-07): the fail-case matrix and what each
-case costs. In short: sqlite commits are atomic (the port syncs again,
-`journal_mode=PERSIST` + `synchronous=FULL`); text and `.wdl` files get
+case costs. In short: a sqlite batch is flushed and synced to the card, but
+a commit is not atomic across a power cut (found 2026-12-03: the port keeps
+the rollback journal in RAM and runs no PRAGMA, `ROBUSTNESS.md` "What the
+SQLite port does not do"); a `.db` file from the card is resumed only when
+its schema is the logger's own, word for word, and is set aside like a
+corrupt one otherwise (`ROBUSTNESS.md` "A database file that is not the
+logger's"); text and `.wdl` files get
 their torn tail cut on resume; a corrupt file is set aside as
 `<name>.corrupt` (fault `logger_file_corrupt`, best-effort salvage into a
 fresh file of the old name, `tools/db_recover.py` for the thorough pass)
@@ -403,6 +431,13 @@ no longer depends on the flash worker (`filesystem`, the stream helpers).
   the table filled to its cap and 50 names beyond (counted, one W line,
   the fault), a plain restart that frees the names while 5 records queued
   behind the paused gate are written under their own name. TESTING.md.
+- A burst right after a restart: `tools/testbench/system/log_burst_bench.py`
+  (`.\test.ps1 logburst`, `LOG BURST PASS`, 2026-12-03): 8 rounds of a
+  planned restart and three bursts of 20000 frames from the console
+  (`logger frametest`); every burst queued, no reset, nothing dropped, and
+  the round's files hold all 60000 frames once and in the order they were
+  queued (ROBUSTNESS.md "A cache line written back while the other core
+  uses it"). TESTING.md.
 - Live: `tools/testbench/data_logger_bench.py` (`test.ps1` stage
   `live datalog`), the full format matrix with CONTENT validation
   (python sqlite3 / csv / wdl_dump byte-exact vs PCAN-sent frames),
@@ -420,11 +455,16 @@ no longer depends on the flash worker (`filesystem`, the stream helpers).
 Legacy toggled `journal_mode` per store call and got the DELETE-journal
 worst case; setting the pragmas once + batching was the 5.6× fix
 (`BENCHMARKS.md`: legacy 130 → tuned 724 rows/s; littlefs-on-SD
-rejected, 7 to 13× slower everywhere). Until 2026-09-07 the port also
-compiled out xSync and ran `journal_mode=MEMORY`: fast, but a power cut
-mid-commit corrupted the file. Now: sync on, `journal_mode=PERSIST`,
-`synchronous=FULL` (ROBUSTNESS.md case 1); the extra fsyncs are paid
-for by the 5 s default batch.
+rejected, 7 to 13× slower everywhere). Since 2026-09-07 `sq_open` asks
+for `journal_mode=PERSIST` and `synchronous=FULL` (ROBUSTNESS.md case 1).
+
+Read this with one fact found on 2026-12-03: **the port runs no PRAGMA at
+all** (its file layer answers each one itself, `sqlite3/PROVENANCE.md`
+"What the port does not do"). So the gain measured in `BENCHMARKS.md`
+cannot have come from a pragma: what is left is the batching and the
+prepared statements (not measured again). The statements stay in the code
+as the record of what is meant, and become live the day the port passes
+them on.
 
 ## Footprint
 

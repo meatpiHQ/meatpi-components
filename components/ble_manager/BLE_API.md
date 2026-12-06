@@ -40,10 +40,17 @@ enumerates the FFF0 service and uses what it finds instead of assuming.
 ## 2. Pairing and security
 
 - **LE Secure Connections + MITM**, device role DisplayOnly: the phone
-  prompts for a **6-digit passkey**, default `123456`, the `passkey`
-  setting. **The device asks for the pairing at the connect** (an LL
+  prompts for a **6-digit passkey**, the `passkey` setting. **Since
+  2026-12-04 it is a number the owner chose**: the device refuses to
+  switch Bluetooth on with the factory passkey `123456` (a settings PUT
+  answers 400 with the reason), so an app must not assume 123456 and has
+  to ask its user for the passkey. A device that ran Bluetooth with
+  123456 before that firmware keeps running with it until its owner saves
+  a Bluetooth setting (`GET /api/ble`, `passkey_factory`). **The device
+  asks for the pairing at the connect** (an LL
   Security Request one second after the connect if the link is still
-  plain by then and the pairing window is open, as firmware 4.x did; the
+  plain by then and either pairing is open or the central is a paired
+  one, as firmware 4.x did; the
   `security_request` setting, default true, 2026-11-02; a central that
   pairs or encrypts on its own first gets no request): the
   phone pairs right away, or encrypts with its bond, so an app's first
@@ -78,10 +85,47 @@ enumerates the FFF0 service and uses what it finds instead of assuming.
 - **Secure Connections only** (`sc_only`, default true): refuses a peer
   that tries to downgrade to LE legacy pairing. Every phone since ~2014
   does SC; turn off only for a genuinely pre-4.2 accessory.
-- **Pairing window**: `pairing_at_boot` (default true) opens the window at
-  boot; firmware can close it at runtime (`ble_manager_pairing_enable()`
-  / `ble_manager_pairing_disable()`). Closed = NEW pairings are rejected;
-  a reconnect by an already-bonded phone is unaffected.
+- **Pairing window (2026-12-05).** A NEW phone pairs only while pairing
+  is open. The device opens it for `pairing_window_min` minutes (default
+  5) at the first start after Bluetooth was switched on and at the first
+  start with a new passkey, and its owner opens it for the same time with
+  "Pair a new device" on the Bluetooth settings (`POST /api/ble/pairing`
+  with `{"open":true}`) or with a short press of the device's button (the
+  LED then breathes blue). The first phone that pairs closes it: a second
+  phone needs a second opening. **What an app sees while pairing is
+  closed**: no security request at the connect unless it is paired, and a
+  pairing it starts is ended at the passkey step with a disconnect (reason
+  `0x05`, authentication failure), before the passkey comes into play:
+  nothing is counted against the phone. A reconnect by a phone that holds
+  a bond is not affected at all. `GET /api/ble` (over WiFi, or from a
+  paired phone) says `pairing_enabled` (open now), `pairing_left_s` and
+  `pairing_window_s`. So: when a pairing ends that way, tell the user to
+  open pairing on the device (the button, or its Bluetooth settings) and
+  then pair, within the minutes it gives. `pairing_window_min` 0 is a
+  device without a window: pairing open from every start, as on every
+  firmware before this one. `pairing_at_boot` (default true) is "the
+  device opens pairing by itself" at the two starts above; off, only the
+  owner opens it.
+- **Failed pairings cost a growing wait (2026-12-04).** Two failed
+  pairings in a row cost nothing. From the third on the device does not
+  listen to a NEW pairing for a while: 60 s, then four times as long each
+  time (4 min, 16 min, 64 min, 4.3 h, 17 h), a day at most, and the count
+  is kept over a restart and a sleep. A failed pairing is one in which the
+  passkey step was reached and the link did not end up secured: a wrong
+  passkey, a cancelled dialog, a timeout, a dropped link. **What an app
+  sees while the device waits**: no security request at the connect, and
+  a pairing it starts is ended at the passkey step with a disconnect
+  (reason `0x05`, authentication failure). `GET /api/ble` (over WiFi, or
+  from a paired phone) says `pair_failed` and `pair_wait_s`. A phone that
+  holds a bond does not pair when it reconnects and is never kept out. So:
+  ask the user for the passkey before starting a pairing, do not retry a
+  failed pairing in a loop, and tell the user that the owner can lift the
+  wait on the device's Bluetooth settings (or by unplugging the device
+  once).
+- **A new passkey unpairs every phone (2026-12-04).** When the owner
+  stores another passkey, the device forgets all its bonds at the next
+  start. Each phone has to Forget/Remove the device and pair again with
+  the new number, as after a factory reset (next item).
 - **Bond loss recovery**: the device keeps its bond across reboots; after
   a **re-flash / factory reset** (clears NVS) the phone must Forget/Remove
   the device and re-pair, else its stale bond fails at service discovery
@@ -322,7 +366,11 @@ content type and body back. That is how a BLE app manages **storage**
 (`/api/fs/list|info|upload|download|file|mkdir`, internal flash and the
 SD card), **settings** (`/api/settings/...` + `submit`), **status and
 logs**, the **UDS terminal** (`/api/uds/request`, `/api/uds/session`),
-**AutoPID**, **scripts** and **OTA**. Contract, framing, credits, errors
+**AutoPID**, **scripts** and **OTA**. With an admin password set on the
+device, a request over the paired link counts as logged in (2026-12-04):
+the app sends no password. The exception is a device whose passkey is
+still 123456: there every request is answered 401 until the owner has
+stored a passkey. Contract, framing, credits, errors
 and byte-exact examples: `ble_http/BLE_HTTP_PROTOCOL.md`. Bench and
 reference client: `tools/testbench/ble/ble_http_pi.py`.
 
@@ -510,7 +558,15 @@ repository).
 ## 7. Settings that shape this interface
 
 `/api/settings/ble_manager` (reboot-to-apply): `enabled` (default false),
-`passkey` (123456), `tx_power_dbm` (9), `pairing_at_boot` (true),
+`passkey` (the default 123456 is the factory passkey, which the device
+refuses while `enabled` is true since 2026-12-04: the PUT answers 400
+"Bluetooth needs a passkey of your own: 123456 is the factory passkey,
+choose another 6-digit number"; a new passkey unpairs every phone; since
+2026-12-03 a settings answer serves it as `null`,
+like a password is served as `""`: an app cannot read the passkey back, it
+sends `null` to keep the stored one or a number to set a new one),
+`tx_power_dbm` (9), `pairing_at_boot` (true), `pairing_window_min` (5, 0
+to 60, since descriptor v7 of 2026-12-05: section 2, "Pairing window"),
 `bonding` (true), `sc_only` (true), `conn_profile` (`ios` |
 `android_fast`), and since descriptor v4 (2026-09-21) `phy` (`1m` |
 `2m` | `coded` | `auto`, default `1m`) and `advertising` (`legacy` |

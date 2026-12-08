@@ -87,6 +87,12 @@ bool hc_ip6_private(const uint8_t a[16]);
 #define HC_MBED_CONN_EOF       0x7280 /* closed during the handshake, no alert   */
 #define HC_MBED_FATAL_ALERT    0x7780 /* the far end sent an alert               */
 #define HC_CERT_NO_RESULT      0xFFFFFFFFu /* the check's flags: none given */
+/* the certificate check's flags a reason has a word for
+   (MBEDTLS_X509_BADCERT_*) */
+#define HC_CERT_EXPIRED        0x0001u /* a certificate has run out          */
+#define HC_CERT_NAME           0x0004u /* issued for another name            */
+#define HC_CERT_NOT_TRUSTED    0x0008u /* the chain ends at no trusted CA    */
+#define HC_CERT_FUTURE         0x0200u /* a certificate is not valid yet     */
 
 /* event_manager glue (http_client_manager_events.c) */
 void hcm_events_register(void);

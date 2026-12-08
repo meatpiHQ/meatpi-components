@@ -194,3 +194,10 @@ static inline mm_bye_t mm_bye_step(int id, int word)
  *  carries a client cert + key, authentication) fields: a cert_manager set,
  *  else a raw ca_file into a PSRAM buffer, else the built-in bundle. */
 void mm_configure_tls(struct esp_mqtt_client_config_t *cfg);
+
+/** Why the broker's certificate was refused, as the end of a sentence
+ *  ("has expired"), from the TLS library's code of a failed connect
+ *  (positive: 0x2700) and what the certificate check found. NULL when the
+ *  connect did not fail at the certificate. Call it on esp-mqtt's task
+ *  (the error event). */
+const char *mm_tls_refusal(int tls_code);

@@ -80,10 +80,12 @@ static bool s_subscribed;    /* dev_status change hook, registered once */
 static bool s_restart_hooked; /* the pre-restart hook, registered once */
 
 /* link task (PSRAM stack: network only, no flash writes): starts the
-   client when the chosen uplink is up, stops it when the uplink goes */
+   client when the chosen uplink is up, stops it when the uplink goes.
+   4 KB since 2026-12-08: with 3072 the stack audit read 1,020 bytes of
+   headroom (1,084 two days before), under its 1,024 line */
 static TaskHandle_t s_task;
 static StaticTask_t s_tcb;                            /* internal: FreeRTOS */
-static StackType_t s_stack[3072] EXT_RAM_BSS_ATTR;
+static StackType_t s_stack[4096] EXT_RAM_BSS_ATTR;
 
 /* async publish path: bounded PSRAM ring drained by the publisher task,
  * ALL socket blocking lives here, never in a producer */
@@ -213,12 +215,28 @@ static void mqtt_event(void *arg, esp_event_base_t base, int32_t id,
                 evt->error_handle->error_type ==
                     MQTT_ERROR_TYPE_TCP_TRANSPORT)
             {
+                /* the broker answered and its certificate was refused
+                   (2026-12-08: the dates are checked): say which "no" */
+                const char *refused =
+                    mm_tls_refusal(evt->error_handle->esp_tls_stack_err);
+
                 s_outage_logged = true;
-                ESP_LOGW(TAG, "broker unreachable (%s, errno %d): retrying "
-                              "every %d s while the uplink is up",
-                         mm_settings_config()->url,
-                         evt->error_handle->esp_transport_sock_errno,
-                         MM_RECONNECT_MS / 1000);
+
+                if (refused != NULL)
+                {
+                    ESP_LOGW(TAG, "the broker's certificate %s (%s): "
+                                  "retrying every %d s while the uplink is "
+                                  "up", refused, mm_settings_config()->url,
+                             MM_RECONNECT_MS / 1000);
+                }
+                else
+                {
+                    ESP_LOGW(TAG, "broker unreachable (%s, errno %d): "
+                                  "retrying every %d s while the uplink is "
+                                  "up", mm_settings_config()->url,
+                             evt->error_handle->esp_transport_sock_errno,
+                             MM_RECONNECT_MS / 1000);
+                }
             }
             else
             {

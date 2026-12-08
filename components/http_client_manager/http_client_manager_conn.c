@@ -44,6 +44,8 @@
 #include "mbedtls/ssl.h"
 #include "mbedtls/x509.h"
 
+#include "cert_manager.h"
+
 #include "http_client_manager_engine.h"
 #include "http_client_manager_private.h"
 
@@ -68,6 +70,11 @@ _Static_assert(HC_MBED_INVALID_RECORD == -(MBEDTLS_ERR_SSL_INVALID_RECORD),
 _Static_assert(HC_MBED_CONN_EOF == -(MBEDTLS_ERR_SSL_CONN_EOF), "TLS code");
 _Static_assert(HC_MBED_FATAL_ALERT == -(MBEDTLS_ERR_SSL_FATAL_ALERT_MESSAGE),
                "TLS code");
+_Static_assert(HC_CERT_EXPIRED == MBEDTLS_X509_BADCERT_EXPIRED, "TLS flag");
+_Static_assert(HC_CERT_NAME == MBEDTLS_X509_BADCERT_CN_MISMATCH, "TLS flag");
+_Static_assert(HC_CERT_NOT_TRUSTED == MBEDTLS_X509_BADCERT_NOT_TRUSTED,
+               "TLS flag");
+_Static_assert(HC_CERT_FUTURE == MBEDTLS_X509_BADCERT_FUTURE, "TLS flag");
 
 void hc_fail_read(esp_http_client_handle_t client, esp_err_t err,
                   http_client_fail_t *out)
@@ -83,6 +90,14 @@ void hc_fail_read(esp_http_client_handle_t client, esp_err_t err,
         client, &code, &flags);
     out->tls_code = code;
     out->cert_flags = (uint32_t)flags;
+
+    /* esp-tls has no flags for a handshake that failed; the check itself
+       kept what it found, for this task (the one that connected) */
+    if (code == HC_MBED_X509_VERIFY &&
+        (out->cert_flags == 0 || out->cert_flags == HC_CERT_NO_RESULT))
+    {
+        out->cert_flags = cert_manager_check_flags();
+    }
 
     int e = esp_http_client_get_errno(client);
 

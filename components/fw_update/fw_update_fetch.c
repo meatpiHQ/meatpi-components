@@ -134,7 +134,7 @@ static esp_err_t fetch_doc(const fwu_config_t *cfg, const char *url,
         .timeout_ms = FWU_MANIFEST_TIMEOUT_MS,
     };
     http_client_stream_cb_t cb = { .on_headers = doc_headers, .on_data = doc_data };
-    http_client_stream_info_t info;
+    http_client_stream_info_t info = { 0 };
     esp_err_t err = ESP_FAIL;
 
     for (int i = 0; i < attempts; i++)
@@ -168,8 +168,22 @@ static esp_err_t fetch_doc(const fwu_config_t *cfg, const char *url,
 
     if (err != ESP_OK)
     {
+        /* a certificate that was refused is named (2026-12-08: the dates
+           are checked, and a unit whose clock is wrong would read "could
+           not be fetched" with nothing to go on); every other failure
+           stays the one code */
+        http_client_fail_reason_t why =
+            http_client_manager_fail_reason(err, &info.fail);
+        bool cert = why == HTTP_CLIENT_FAIL_CERT_EXPIRED ||
+                    why == HTTP_CLIENT_FAIL_CERT_FUTURE ||
+                    why == HTTP_CLIENT_FAIL_CERT_NAME ||
+                    why == HTTP_CLIENT_FAIL_CERT_UNTRUSTED ||
+                    why == HTTP_CLIENT_FAIL_CERT;
+
         heap_caps_free(sink.buf);
-        snprintf(out->code, sizeof(out->code), "fetch_failed");
+        snprintf(out->code, sizeof(out->code), "%s",
+                 cert ? http_client_manager_fail_reason_str(why)
+                      : "fetch_failed");
         return err;
     }
 

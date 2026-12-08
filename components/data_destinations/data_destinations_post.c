@@ -238,8 +238,25 @@ static bool http_send(const dd_dest_t *d, const char *url, const void *body,
 
     if (rc != ESP_OK)
     {
+        /* the error, and why in a word where the client knows it (a
+           certificate that has run out reads "cert_expired": 2026-12-08,
+           the dates are checked) */
+        http_client_fail_reason_t why =
+            http_client_manager_fail_reason(rc, &resp.fail);
+
         r->status = 0;
-        set_err(r, "esp_err=%s", esp_err_to_name(rc));
+
+        if (why != HTTP_CLIENT_FAIL_OTHER)
+        {
+            snprintf(r->error, sizeof(r->error), "esp_err=%s (%s)",
+                     esp_err_to_name(rc),
+                     http_client_manager_fail_reason_str(why));
+        }
+        else
+        {
+            set_err(r, "esp_err=%s", esp_err_to_name(rc));
+        }
+
         http_client_manager_free(&resp);
         return false;
     }

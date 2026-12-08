@@ -107,7 +107,11 @@ stays with the rules engine (`event_manager` `timer.tick` →
   when the vehicle has no `SPEED`), `utc` (device clock) and
   `car_model` (the ABRP model id, per destination). Iternio answers
   `{"status":"ok"}`; any other `status` is a failure even on HTTP 200
-  (`last_error` = `abrp: error ["missing utc"]`); a refused key or
+  (`last_error` = `abrp: error ["missing utc"]`; a request that did not
+  get through reads `esp_err=<name>`, since 2026-12-08 with the client's
+  reason word behind it where it has one, for example
+  `esp_err=ESP_ERR_HTTP_CONNECT (cert_expired)`: the words are
+  `http_client_manager`'s, "Why a request failed"); a refused key or
   token is HTTP 401 with `{"status":"error","errortext":"Unauthorized
   Key"}` / `"Unauthorized Token"` (`last_error` = `abrp: error
   "Unauthorized Token"`, `last_status` 401; seen live 2026-10-13: the

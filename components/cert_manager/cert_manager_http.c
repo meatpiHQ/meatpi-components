@@ -99,14 +99,16 @@ static esp_err_t mp_part_data(const char *data, size_t len,
 static esp_err_t certs_list_handler(httpd_req_t *req)
 {
     cert_manager_set_info_t sets[CERT_MANAGER_MAX_SETS];
+    cert_manager_dates_t dates;
     size_t n = 0;
-    char body[640];
+    char body[800]; /* ten sets with names of full length, and the dates */
     size_t off = 0;
 
     cert_manager_list(sets, &n);
+    cert_manager_dates(&dates);
     off += (size_t)snprintf(body + off, sizeof(body) - off, "{\"sets\":[");
 
-    for (size_t i = 0; i < n && off < sizeof(body) - 96; i++)
+    for (size_t i = 0; i < n && off < sizeof(body) - 130; i++)
     {
         off += (size_t)snprintf(body + off, sizeof(body) - off,
                                 "%s{\"name\":\"%s\",\"ca\":%s,"
@@ -117,7 +119,11 @@ static esp_err_t certs_list_handler(httpd_req_t *req)
                                 sets[i].has_client_key ? "true" : "false");
     }
 
-    snprintf(body + off, sizeof(body) - off, "]}");
+    /* how certificate dates are treated right now: judged once the clock
+       is set; without one only against the firmware's build day */
+    snprintf(body + off, sizeof(body) - off,
+             "],\"dates\":{\"judged\":%s,\"floor\":\"%s\"}}",
+             dates.judged ? "true" : "false", dates.floor);
     httpd_resp_set_type(req, "application/json");
     return httpd_resp_send(req, body, HTTPD_RESP_USE_STRLEN);
 }

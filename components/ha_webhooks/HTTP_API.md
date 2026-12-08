@@ -91,8 +91,11 @@ Current config + runtime stats.
   | `tls_closed` | the far end closed the connection during the TLS handshake, without an alert (an https address by IP at a far end that routes by name, a proxy that does not let the device in, a Home Assistant that refuses the hello) | `tls -0x7280` |
   | `tls_refused` | the far end answered the hello with an alert | `tls -0x7780` |
   | `not_https` | an https address on a port that speaks plain http | `tls -0x7200` |
-  | `cert_untrusted` | the built-in bundle holds no root for the certificate | `tls -0x3000` |
-  | `cert` | the certificate check said no: the certificate is for another name, or (with `cert_set`) it is not under the set's CA; the device cannot tell which | `tls -0x2700` |
+  | `cert_untrusted` | the certificate is not signed by an authority the device trusts: the built-in bundle holds no root for it, or (with `cert_set`) it is not under the set's CA | `tls -0x3000`, `tls -0x2700 flags 0x8` |
+  | `cert_name` | the certificate is for another name than the one in the address (2026-12-08) | `tls -0x2700 flags 0x4` |
+  | `cert_expired` | the certificate has run out, by the device's clock (2026-12-08) | `tls -0x2700 flags 0x1` |
+  | `cert_future` | the certificate is not valid yet, by the device's clock (2026-12-08) | `tls -0x2700 flags 0x200` |
+  | `cert` | the certificate check said no for a reason without a word of its own | `tls -0x2700` and the check's flags |
   | `tls` | another handshake failure | `tls -0x<code>` |
   | `no_reply` | the connection opened and no status line came back in time | `no status` |
   | `http` | an answer that was not a 2xx; the entry also carries `"http": <status>` | `http <status>` |
@@ -100,8 +103,13 @@ Current config + runtime stats.
 
   `code` is for a support request, not for a program. The words come from
   `http_client_manager` (its README has the measurements). A certificate's
-  dates are not checked by this firmware, so there is no reason for an
-  expired one. The web interface's Home Assistant card shows a line per
+  dates are checked since 2026-12-08; until then an expired certificate was
+  taken, and the two cases with `cert_set` were both `cert`. A device whose
+  clock is not set does not judge the dates (`dates` of `GET /api/certs`,
+  cert_manager's README); it refuses as `cert_expired` only a certificate
+  that ran out before its firmware was built. A program that reads `reason`
+  should treat a word it does not know as a failure of its family (`cert_*`
+  as `cert`). The web interface's Home Assistant card shows a line per
   entry while `status` is `failed`.
 - **`rev`** (2026-11-14): the revision the pushes report, `""` when none is
   stored or the settings were changed since it was stored. (A device whose

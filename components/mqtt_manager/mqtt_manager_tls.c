@@ -26,11 +26,14 @@
  *        key = mutual TLS), else a raw ca_file read into one PSRAM buffer,
  *        else the built-in certificate bundle. Split out of mqtt_manager.c
  *        on 2026-10-27 (the file passed 700 lines with the pre-restart
- *        hook); the behaviour is the 2026-07 one, unchanged.
+ *        hook). Since 2026-12-08 the CA reaches the client through
+ *        cert_manager's certificate check (the hook below), which applies
+ *        the date rule of a unit whose clock is not set and keeps why a
+ *        certificate was refused (mm_tls_refusal).
  */
 #include <stddef.h>
+#include <stdint.h>
 
-#include "esp_crt_bundle.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "mqtt_client.h"
@@ -45,6 +48,56 @@ static const char *TAG = "mqtt_manager";
 
 static char *s_ca_pem; /* PSRAM, loaded once at start when ca_file set */
 
+/* the CA the broker is verified with, parsed once at start and kept for
+   the life of the firmware (the client reconnects with it); NULL = the
+   built-in bundle */
+static const void *s_chain;
+
+/** esp-tls's `crt_bundle_attach` for the broker connection. It runs on
+ *  esp-mqtt's own task at every connect, so the CA is given here and not
+ *  named per task. */
+static esp_err_t attach_trust(void *conf)
+{
+    cert_manager_trust(NULL); /* forget what the last connect's check found */
+    return cert_manager_attach_chain(conf, s_chain);
+}
+
+const char *mm_tls_refusal(int tls_code)
+{
+    /* the TLS library's flags, as numbers (MBEDTLS_X509_BADCERT_*); read
+       on esp-mqtt's task, the one that connected */
+    uint32_t flags = cert_manager_check_flags();
+
+    /* -0x2700: the certificate check said no. -0x3000: the built-in
+       bundle's own callback did (no root of its own signed the chain) */
+    if (tls_code != 0x2700 && tls_code != 0x3000)
+    {
+        return NULL;
+    }
+
+    if ((flags & 0x0008u) != 0)
+    {
+        return "is not signed by a CA the unit trusts for the broker";
+    }
+
+    if ((flags & 0x0004u) != 0)
+    {
+        return "is for another name than the one in the address";
+    }
+
+    if ((flags & 0x0001u) != 0)
+    {
+        return "has expired";
+    }
+
+    if ((flags & 0x0200u) != 0)
+    {
+        return "is not valid yet by the unit's clock";
+    }
+
+    return "was not accepted";
+}
+
 /** mqtts:// verification, priority order: a cert_manager SET (CA +
  *  optional client cert/key = mutual TLS) > a raw ca_file > the built-in
  *  certificate bundle. */
@@ -52,17 +105,15 @@ void mm_configure_tls(esp_mqtt_client_config_t *cfg)
 {
     const mm_config_t *mc = mm_settings_config();
 
+    cfg->broker.verification.crt_bundle_attach = attach_trust;
+    s_chain = NULL;
+
     if (mc->cert_set[0] != '\0')
     {
-        const char *pem;
-        size_t len;
+        s_chain = cert_manager_ca_chain(mc->cert_set);
 
-        if (cert_manager_get(mc->cert_set, CERT_MANAGER_CA, &pem, &len) ==
-            ESP_OK)
+        if (s_chain != NULL)
         {
-            cfg->broker.verification.certificate = pem;
-            cfg->broker.verification.certificate_len = len;
-
             const char *ccert;
             const char *ckey;
             size_t ccert_len;
@@ -90,8 +141,10 @@ void mm_configure_tls(esp_mqtt_client_config_t *cfg)
             return;
         }
 
-        ESP_LOGW(TAG, "cert_set '%s' unusable; falling back",
-                 mc->cert_set);
+        /* a CA that is there and cannot be read never comes here: its
+           chain trusts no server (cert_manager_ca_chain) */
+        ESP_LOGW(TAG, "cert_set '%s' is missing or holds no CA; falling "
+                      "back", mc->cert_set);
     }
 
     if (mc->ca_file[0] != '\0')
@@ -109,14 +162,15 @@ void mm_configure_tls(esp_mqtt_client_config_t *cfg)
                             &len) == ESP_OK)
         {
             s_ca_pem[len] = '\0';
-            cfg->broker.verification.certificate = s_ca_pem;
-            cfg->broker.verification.certificate_len = len + 1;
-            return;
+            s_chain = cert_manager_parse_ca(s_ca_pem, len + 1);
         }
 
-        ESP_LOGW(TAG, "ca_file '%s' unreadable; using the certificate "
-                 "bundle", mc->ca_file);
-    }
+        if (s_chain != NULL)
+        {
+            return; /* a file that does not parse: no broker passes */
+        }
 
-    cfg->broker.verification.crt_bundle_attach = esp_crt_bundle_attach;
+        ESP_LOGW(TAG, "ca_file '%s' cannot be loaded; using the "
+                      "certificate bundle", mc->ca_file);
+    }
 }

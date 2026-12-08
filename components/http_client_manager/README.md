@@ -98,26 +98,46 @@ are pinned to the libraries' macros by `_Static_assert` in
 | Answers the hello with an alert | handshake `-0x7780` | `tls_refused` | `tls -0x7780` |
 | A port that speaks plain http | handshake `-0x7200` | `not_https` | `tls -0x7200` |
 | A certificate under a root the built-in bundle does not hold | handshake `-0x3000` | `cert_untrusted` | `tls -0x3000` |
-| A certificate for another name; with a certificate set, a chain that does not end at the set's CA | handshake `-0x2700` | `cert` | `tls -0x2700` |
+| With a certificate set, a chain that does not end at the set's CA | handshake `-0x2700`, flag `0x8` | `cert_untrusted` | `tls -0x2700 flags 0x8` |
+| With a certificate set whose CA cannot be read (it does not parse, it does not load): any server | handshake `-0x2700`, flag `0x8` | `cert_untrusted` | `tls -0x2700 flags 0x8` |
+| A certificate for another name than the one in the address | handshake `-0x2700`, flag `0x4` | `cert_name` | `tls -0x2700 flags 0x4` |
+| A certificate that has run out (the clock set) | handshake `-0x2700`, flag `0x1` | `cert_expired` | `tls -0x2700 flags 0x1` |
+| A certificate that is not valid yet (the clock set) | handshake `-0x2700`, flag `0x200` | `cert_future` | `tls -0x2700 flags 0x200` |
+| The certificate check said no for another reason, or kept no flags | handshake `-0x2700` | `cert` | `tls -0x2700` (with the flags, when there are any) |
 | Any other handshake failure | another code | `tls` | `tls -0x....` |
 | Took the request and never answered | the connection was open | `no_reply` | (the errno, when there is one) |
 
 Three things to know:
 
-- **The certificate cases are two, not four.** A certificate for another
-  name and (with a certificate set or an explicit CA) a chain under another
-  root both end the handshake with `-0x2700`. The check's flags would tell
-  them apart, and esp-tls of IDF 6.1 does not hand them over for a handshake
-  that failed: `esp_mbedtls_handshake()` asks `mbedtls_ssl_get_peer_cert()`
-  first, which is NULL until the handshake is done, and skips the read. So
-  `cert_flags` is 0 on this IDF and the reason does not use it; the code
-  carries the flags (`tls -0x2700 flags 0x8`) should an IDF hand them over.
-- **A certificate's dates are not checked.** `CONFIG_MBEDTLS_HAVE_TIME_DATE`
-  is off (IDF's default, and this firmware's): a certificate that ran out
-  yesterday, or one that starts tomorrow, is taken. The bench records it
-  (`cert_dates_checked 0`). With the option on, both end with `-0x2700` and
-  the reason `cert`, and a device whose clock is not set takes no
-  certificate at all.
+- **The certificate check says which "no" it was (2026-12-08).** Every
+  "no" of the check but the bundle's missing root ends the handshake with
+  `-0x2700`; what tells them apart is the check's flags, and esp-tls of IDF
+  6.1 does not hand them over for a handshake that failed
+  (`esp_mbedtls_handshake()` asks `mbedtls_ssl_get_peer_cert()` first, which
+  is NULL until the handshake is done, and skips the read). So the check is
+  this firmware's own: `cert_manager`'s callback behind esp-tls's
+  `crt_bundle_attach` hook, for the built-in bundle and for a certificate
+  set alike (`configure_tls()`), which keeps the flags for the task that
+  connects. `hc_fail_read()` takes them from there
+  (`cert_manager_check_flags()`) when esp-tls has none. Several flags at
+  once give ONE reason, in the order a person would fix them: not trusted,
+  then the name, then expired, then not valid yet; the code carries all of
+  them. Until that day the two cases with a certificate set were one reason,
+  `cert`.
+- **A certificate's dates are checked (2026-12-08).**
+  `CONFIG_MBEDTLS_HAVE_TIME_DATE` is on (it was off, IDF's default: a
+  certificate that ran out yesterday, or one that starts tomorrow, was
+  taken). A device whose clock is not set would take no certificate at all;
+  the rule for it is `cert_manager`'s (its README, "The certificate check of
+  the TLS clients"): the dates are not judged until the clock is set, except
+  that a certificate that ran out before the firmware was built is refused
+  as `cert_expired`. Measured on the bench unit with and without a clock:
+  `.\test.ps1 tlsout`.
+- **A request with a CA of its own (`ca_pem` in the request) goes esp-tls's
+  own way**, not through that check: its dates are judged by the library
+  alone (so it fails on a device without a clock) and its refusal has no
+  flags (`cert`). Nothing in this tree uses `ca_pem`; a certificate set is
+  the way.
 - **A request that got no status line** comes back from `request()` as
   ESP_OK with `status_code` -1 (IDF reports the read timeout as "try
   again"); a caller that wants a 2xx sees it as a failure all the same.
@@ -146,6 +166,13 @@ model as mqtt_manager. **Live-verified 2026-07-04** against the bench
 TLS endpoint (socat + bench CA on rpi001:8443): with `cert_set` →
 status 200; without → correctly refused (the bundle doesn't trust the
 bench CA).
+
+The bundle stands in for a `cert_set` only when the set is missing or
+holds no CA (it may hold a client certificate alone). A CA that is there
+and cannot be read refuses every server of the request, with one `W` line
+of `cert_manager` (2026-12-08; cert_manager's README, "A CA that is there
+and cannot be read"): with `skip_common_name` the bundle would take any
+publicly issued certificate in a private CA's place.
 
 `skip_common_name` drops the comparison of the certificate's name, never
 the verification of its chain. The callers set it for an `https://`

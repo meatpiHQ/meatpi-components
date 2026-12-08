@@ -73,7 +73,14 @@ live-verified against the bench TLS broker) · `ca_file` ("" = built-in
 certificate bundle; a raw PEM path: `cert_set` wins over it) ·
 `keepalive_s` (5..600, 30) · `connect_on` (v2, 2026-10-01: `wifi` |
 `any`, fresh default `wifi`). TLS priority: `cert_set` > `ca_file` >
-bundle.
+bundle. The next one in the row is used when a set is missing or holds no
+CA, or when the CA file does not load. A set's CA or a CA file that is
+there and does not parse as a certificate refuses the broker (2026-12-08:
+`W cert_manager: ... refused until it can be read`, then `W the broker's
+certificate is not signed by a CA the unit trusts for the broker`); the
+bundle never takes its place. The broker's refusal is named under the
+built-in bundle as well (a broker under a root the bundle does not hold
+ends the handshake with `-0x3000`, not `-0x2700`).
 
 ### The client follows the uplink (v2, 2026-10-01)
 
@@ -92,6 +99,11 @@ task is woken by `dev_status_manager_subscribe_changes()` and polls every
 the private header (host test `test_link_wanted_policy`). While the
 uplink is up but the broker refuses, the manager logs ONE W per outage
 (`broker unreachable (<url>, errno N)`) and esp-mqtt retries every 5 s.
+When it is the broker's CERTIFICATE that was refused, that line says which
+"no" it was (2026-12-08): `the broker's certificate has expired (<url>):
+retrying every 5 s while the uplink is up`, or `is not valid yet by the
+unit's clock`, `is for another name than the one in the address`, `is not
+signed by a CA the unit trusts for the broker`, `was not accepted`.
 The library still prints its own `mqtt_client` E line per failed attempt
 (an ERROR cannot be demoted by tag level); benches whitelist those the
 way they whitelist esp-tls / HTTP_CLIENT connect failures.
@@ -174,7 +186,14 @@ cut). Proof: `tools/testbench/sleep/mqtt_status_bench.py`
 - `mqtt_manager_tls.c`: the mqtts:// verification material (a
   cert_manager set, a raw `ca_file` into one 8 KB PSRAM buffer, or the
   built-in bundle); split out 2026-10-27 when mqtt_manager.c passed 700
-  lines with the hook.
+  lines with the hook. Since 2026-12-08 the broker's certificate is
+  judged by cert_manager's check (its README, "The certificate check of
+  the TLS clients"): the CA is parsed once at start and given to the
+  check at every connect (`attach_trust()`, on esp-mqtt's task), a
+  certificate's dates are checked with that component's rule for a unit
+  without a clock, and `mm_tls_refusal()` reads why a certificate was
+  refused for the outage line. Bench: `.\test.ps1 tlsout`, legs m1 and
+  n5.
 - `mqtt_manager_match.c`: PURE topic-filter matcher + URL validation
   (host-tested).
 - `mqtt_manager_item.c`: PURE ring-item codec (host-tested).
@@ -187,8 +206,9 @@ above plus the two inline rules of the private header (`mm_link_wanted()`,
 
 ## Memory
 
-32 KB PSRAM async ring + 4 KB PSRAM publisher stack; starter task 3 KB
-PSRAM (self-deletes); esp-mqtt task + 4 KB in/out buffers (its own
+32 KB PSRAM async ring + 4 KB PSRAM publisher stack; the link task 4 KB
+PSRAM (3 KB until 2026-12-08, when the stack audit read 1,020 bytes of
+headroom on it); esp-mqtt task + 4 KB in/out buffers (its own
 allocs); optional 8 KB PSRAM CA buffer. (estimated) The status topic's
 goodbye adds a static 8-entry queue: 32 B of PSRAM `.bss` for its storage
 and one FreeRTOS queue object in internal RAM (about 80 B), no task and

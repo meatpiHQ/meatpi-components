@@ -1512,6 +1512,46 @@ port other than 443 in the link, no fingerprint row without a fingerprint,
 no row on a firmware without HTTPS, nothing staged by looking, the four
 Submit notes with their colours, and the move to https).
 
+## A server's certificate: why it was refused, and the dates (2026-12-08)
+
+The EU cybersecurity list's item C6: the firmware checks the dates of a
+server's certificate and says which "no" its certificate check gave
+(cert_manager's README, "The certificate check of the TLS clients"). Three
+places on the pages follow, none of them with a new control.
+
+- **The Home Assistant card** (`PUSH_FAIL` in `web/index.html`, the table
+  behind the "Last failure" line of 2026-11-22: a line, a bubble title and
+  a bubble text per reason word of `failures` in `GET /api/webhook`). New
+  words: `cert_name` ("the server's certificate is for another name"),
+  `cert_expired` ("... has expired"; the bubble says to renew it and, if it
+  is good, to look at the clock on the Status page, because a clock that
+  runs ahead makes every certificate read as expired), `cert_future` ("...
+  is not valid yet"; the bubble points at a clock that runs behind).
+  `cert_untrusted` now also stands for a certificate that is not under the
+  CA selected on the card, so its bubble names both; `cert` is what is left
+  ("was not accepted", the code names it). A word the page does not know
+  still gets a line.
+- **The Updates card** (`FETCH_TEXT` / `fetchText()` in `web/fwupdate.js`):
+  a failed check whose `last_check.error` is one of the five certificate
+  words reads as a sentence ("check failed 1 min ago (the update server's
+  certificate has expired, or WiCAN's clock runs ahead)"); every other code
+  is printed as it comes, as before.
+- **The Certificates card** (`certDatesNote()`): while `dates.judged` of
+  `GET /api/certs` is false it carries ONE warn note: the clock is not set,
+  so the dates of a server's certificate are not checked yet, connections
+  still work, a certificate that ran out before `dates.floor` is refused all
+  the same, and the dates are checked as soon as the time is known. No note
+  while the dates are judged (the normal state), none on a firmware that
+  sends no `dates`. The Status page's Clock row is unchanged: the note
+  lives where certificates are.
+
+Probes over the mock (`tools/webui_preview`): `probe_cert_dates.mjs`
+(`CERT DATES PROBE PASS`, the card with and without a clock, without a
+floor day, on an older firmware), `probe_push_reason.mjs` (a scene per
+certificate word, the bubble and the code with the check's flags),
+`probe_fw_update.mjs` (the five sentences of the check line). On the
+device the words come from `.\test.ps1 pushfail` and `.\test.ps1 tlsout`.
+
 ## Secrets the device does not return (2026-12-03)
 
 The settings route hides four keys besides the passwords since 2026-12-03

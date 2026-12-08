@@ -160,8 +160,11 @@ static void test_private_addresses(void)
     TEST_ASSERT_FALSE(hc_ip6_private(loop));
 }
 
+#define CERT_EXPIRED_FLAG 0x0001u /* MBEDTLS_X509_BADCERT_EXPIRED      */
 #define CERT_NAME_FLAG    0x0004u /* MBEDTLS_X509_BADCERT_CN_MISMATCH */
 #define CERT_UNTRUST_FLAG 0x0008u /* MBEDTLS_X509_BADCERT_NOT_TRUSTED */
+#define CERT_FUTURE_FLAG  0x0200u /* MBEDTLS_X509_BADCERT_FUTURE       */
+#define CERT_BAD_KEY_FLAG 0x10000u /* MBEDTLS_X509_BADCERT_BAD_KEY     */
 
 static http_client_fail_reason_t why(int tls_err, int tls_code,
                                      uint32_t flags, bool opened)
@@ -220,9 +223,9 @@ static void test_fail_reason(void)
                       why(HC_TLS_ERR_HANDSHAKE, 0, 0, false));
 
     /* the certificate: the bundle that finds no root ends with -0x3000;
-       every other "no" of the check is -0x2700, and the flags that would
-       say which (esp-tls gives none after a failed handshake: 0, as the
-       bench unit had it) do not change the reason when they are there */
+       every other "no" of the check is -0x2700, and its flags say which
+       (2026-12-08: cert_manager's check keeps them). Without flags it
+       stays the one word. */
     TEST_ASSERT_EQUAL(HTTP_CLIENT_FAIL_CERT_UNTRUSTED,
                       why(HC_TLS_ERR_HANDSHAKE, HC_MBED_X509_FATAL, 0, false));
     TEST_ASSERT_EQUAL(HTTP_CLIENT_FAIL_CERT_UNTRUSTED,
@@ -233,12 +236,44 @@ static void test_fail_reason(void)
     TEST_ASSERT_EQUAL(HTTP_CLIENT_FAIL_CERT,
                       why(HC_TLS_ERR_HANDSHAKE, HC_MBED_X509_VERIFY, none,
                           false));
-    TEST_ASSERT_EQUAL(HTTP_CLIENT_FAIL_CERT,
+    TEST_ASSERT_EQUAL(HTTP_CLIENT_FAIL_CERT_NAME,
                       why(HC_TLS_ERR_HANDSHAKE, HC_MBED_X509_VERIFY,
                           CERT_NAME_FLAG, false));
-    TEST_ASSERT_EQUAL(HTTP_CLIENT_FAIL_CERT,
+    TEST_ASSERT_EQUAL(HTTP_CLIENT_FAIL_CERT_UNTRUSTED,
                       why(HC_TLS_ERR_HANDSHAKE, HC_MBED_X509_VERIFY,
                           CERT_UNTRUST_FLAG, false));
+    TEST_ASSERT_EQUAL(HTTP_CLIENT_FAIL_CERT_EXPIRED,
+                      why(HC_TLS_ERR_HANDSHAKE, HC_MBED_X509_VERIFY,
+                          CERT_EXPIRED_FLAG, false));
+    TEST_ASSERT_EQUAL(HTTP_CLIENT_FAIL_CERT_FUTURE,
+                      why(HC_TLS_ERR_HANDSHAKE, HC_MBED_X509_VERIFY,
+                          CERT_FUTURE_FLAG, false));
+    /* several at once: the one a person fixes first. A chain that ends at
+       no trusted CA before the name, the name before the dates, a
+       certificate that has run out before one that is not valid yet (two
+       certificates of one chain). */
+    TEST_ASSERT_EQUAL(HTTP_CLIENT_FAIL_CERT_UNTRUSTED,
+                      why(HC_TLS_ERR_HANDSHAKE, HC_MBED_X509_VERIFY,
+                          CERT_UNTRUST_FLAG | CERT_NAME_FLAG |
+                              CERT_EXPIRED_FLAG, false));
+    TEST_ASSERT_EQUAL(HTTP_CLIENT_FAIL_CERT_NAME,
+                      why(HC_TLS_ERR_HANDSHAKE, HC_MBED_X509_VERIFY,
+                          CERT_NAME_FLAG | CERT_EXPIRED_FLAG, false));
+    TEST_ASSERT_EQUAL(HTTP_CLIENT_FAIL_CERT_EXPIRED,
+                      why(HC_TLS_ERR_HANDSHAKE, HC_MBED_X509_VERIFY,
+                          CERT_EXPIRED_FLAG | CERT_FUTURE_FLAG, false));
+    /* a flag without a word of its own */
+    TEST_ASSERT_EQUAL(HTTP_CLIENT_FAIL_CERT,
+                      why(HC_TLS_ERR_HANDSHAKE, HC_MBED_X509_VERIFY,
+                          CERT_BAD_KEY_FLAG, false));
+    /* the flags belong to the check's own "no": another code keeps its
+       reason whatever they say */
+    TEST_ASSERT_EQUAL(HTTP_CLIENT_FAIL_TLS_CLOSED,
+                      why(HC_TLS_ERR_HANDSHAKE, HC_MBED_CONN_EOF,
+                          CERT_EXPIRED_FLAG, false));
+    TEST_ASSERT_EQUAL(HTTP_CLIENT_FAIL_CERT_UNTRUSTED,
+                      why(HC_TLS_ERR_HANDSHAKE, HC_MBED_X509_FATAL,
+                          CERT_EXPIRED_FLAG, false));
 
     /* the connection was open: the request left, the answer did not come */
     TEST_ASSERT_EQUAL(HTTP_CLIENT_FAIL_NO_REPLY, why(0, 0, 0, true));
@@ -267,6 +302,15 @@ static void test_fail_reason(void)
     TEST_ASSERT_EQUAL_STRING(
         "tls_closed",
         http_client_manager_fail_reason_str(HTTP_CLIENT_FAIL_TLS_CLOSED));
+    TEST_ASSERT_EQUAL_STRING(
+        "cert_expired",
+        http_client_manager_fail_reason_str(HTTP_CLIENT_FAIL_CERT_EXPIRED));
+    TEST_ASSERT_EQUAL_STRING(
+        "cert_future",
+        http_client_manager_fail_reason_str(HTTP_CLIENT_FAIL_CERT_FUTURE));
+    TEST_ASSERT_EQUAL_STRING(
+        "cert_name",
+        http_client_manager_fail_reason_str(HTTP_CLIENT_FAIL_CERT_NAME));
 }
 
 static void test_fail_code(void)

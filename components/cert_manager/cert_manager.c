@@ -51,6 +51,9 @@ typedef struct
     cert_manager_set_info_t info;
     char  *pem[3];   /* PSRAM cache per part; NULL = not loaded          */
     size_t pem_len[3];
+    void  *chain;    /* the CA, parsed (cert_manager_ca_chain); NULL =
+                        not parsed yet                                   */
+    bool   chain_said;/* the CA cannot be read: the W line was logged    */
 } cm_set_t;
 
 static cm_set_t s_sets[CERT_MANAGER_MAX_SETS] EXT_RAM_BSS_ATTR;
@@ -92,6 +95,9 @@ static void orphan_cache(cm_set_t *set)
         set->pem[p] = NULL; /* deliberately NOT freed, see above */
         set->pem_len[p] = 0;
     }
+
+    set->chain = NULL; /* the same: a connection may still verify with it */
+    set->chain_said = false;
 }
 
 static void refresh_flags(cm_set_t *set)
@@ -384,6 +390,58 @@ esp_err_t cert_manager_list(cert_manager_set_info_t *out, size_t *n_out)
     *n_out = s_count;
     xSemaphoreGive(s_lock);
     return ESP_OK;
+}
+
+const void *cert_manager_ca_chain(const char *set)
+{
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+
+    cm_set_t *entry = find_set(set);
+    const void *chain = NULL; /* no such set, or a set without a CA */
+
+    if (entry != NULL && entry->chain == NULL && entry->info.has_ca)
+    {
+        int why = 0;
+
+        if (entry->pem[CERT_MANAGER_CA] == NULL)
+        {
+            load_part(entry, CERT_MANAGER_CA); /* as cert_manager_get */
+        }
+
+        /* tried again at every call, not once per set: a moment without
+           memory passes, and a file that does not parse is given up
+           before any connection is opened */
+        entry->chain = cm_chain_parse(entry->pem[CERT_MANAGER_CA],
+                                      entry->pem_len[CERT_MANAGER_CA],
+                                      &why);
+
+        if (entry->chain == NULL)
+        {
+            /* a CA that is there and cannot be read: no server passes.
+               Never the built-in bundle in its place (the owner named
+               a CA so that nothing else is trusted, and a push to an
+               address by IP does not compare the name) */
+            chain = cm_no_trust();
+
+            if (!entry->chain_said)
+            {
+                entry->chain_said = true;
+                ESP_LOGW(TAG, "certificate set '%s': its CA %s (-0x%04X): "
+                              "the servers that use the set are refused "
+                              "until it can be read", entry->info.name,
+                         (why != 0) ? "does not parse as a certificate"
+                                    : "cannot be loaded", (unsigned)-why);
+            }
+        }
+    }
+
+    if (entry != NULL && entry->chain != NULL)
+    {
+        chain = entry->chain;
+    }
+
+    xSemaphoreGive(s_lock);
+    return chain;
 }
 
 bool cert_manager_set_usable(const char *set)

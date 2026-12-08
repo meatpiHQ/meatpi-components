@@ -39,16 +39,46 @@
 
 #include "http_client_manager_private.h"
 
+/* The certificate check said no (-0x2700): which "no" is in its flags.
+ * Since 2026-12-08 they are there (cert_manager's check keeps them; esp-tls
+ * does not hand them over for a handshake that failed) and the dates are
+ * checked (CONFIG_MBEDTLS_HAVE_TIME_DATE). The order is the order a person
+ * would fix them in: a chain that ends at no trusted CA first, whatever
+ * else is wrong with it, then the name, then the dates. */
+static http_client_fail_reason_t cert_reason(uint32_t flags)
+{
+    if (flags == 0 || flags == HC_CERT_NO_RESULT)
+    {
+        return HTTP_CLIENT_FAIL_CERT;
+    }
+
+    if ((flags & HC_CERT_NOT_TRUSTED) != 0)
+    {
+        return HTTP_CLIENT_FAIL_CERT_UNTRUSTED;
+    }
+
+    if ((flags & HC_CERT_NAME) != 0)
+    {
+        return HTTP_CLIENT_FAIL_CERT_NAME;
+    }
+
+    if ((flags & HC_CERT_EXPIRED) != 0)
+    {
+        return HTTP_CLIENT_FAIL_CERT_EXPIRED;
+    }
+
+    if ((flags & HC_CERT_FUTURE) != 0)
+    {
+        return HTTP_CLIENT_FAIL_CERT_FUTURE;
+    }
+
+    return HTTP_CLIENT_FAIL_CERT;
+}
+
 /* The certificate cases (measured on the bench unit, IDF 6.1, 2026-11-22):
  * the built-in bundle that finds no root for the chain ends the handshake
- * with -0x3000; every other "no" of the certificate check is -0x2700, be it
- * a certificate for another name or, with a certificate set, a chain that
- * does not end at the set's CA. What would tell those apart is the check's
- * flags, and esp-tls does not hand them over for a handshake that failed, so
- * they stay one reason. (The check does not look at the dates at all while
- * CONFIG_MBEDTLS_HAVE_TIME_DATE is off, IDF's default and this firmware's:
- * an expired certificate is taken.) */
-static http_client_fail_reason_t tls_reason(int code)
+ * with -0x3000; every other "no" of the certificate check is -0x2700. */
+static http_client_fail_reason_t tls_reason(int code, uint32_t flags)
 {
     switch (code)
     {
@@ -63,7 +93,7 @@ static http_client_fail_reason_t tls_reason(int code)
             return HTTP_CLIENT_FAIL_NOT_TLS;
 
         case HC_MBED_X509_VERIFY:
-            return HTTP_CLIENT_FAIL_CERT;
+            return cert_reason(flags);
 
         case HC_MBED_X509_FATAL:
             return HTTP_CLIENT_FAIL_CERT_UNTRUSTED;
@@ -96,7 +126,7 @@ http_client_fail_reason_t http_client_manager_fail_reason(
 
     if (f->tls_code != 0)
     {
-        return tls_reason(f->tls_code);
+        return tls_reason(f->tls_code, f->cert_flags);
     }
 
     switch (f->tls_err)
@@ -128,6 +158,9 @@ const char *http_client_manager_fail_reason_str(http_client_fail_reason_t r)
         case HTTP_CLIENT_FAIL_NOT_TLS:        return "not_https";
         case HTTP_CLIENT_FAIL_CERT_UNTRUSTED: return "cert_untrusted";
         case HTTP_CLIENT_FAIL_CERT:           return "cert";
+        case HTTP_CLIENT_FAIL_CERT_NAME:      return "cert_name";
+        case HTTP_CLIENT_FAIL_CERT_EXPIRED:   return "cert_expired";
+        case HTTP_CLIENT_FAIL_CERT_FUTURE:    return "cert_future";
         case HTTP_CLIENT_FAIL_TLS_OTHER:      return "tls";
         case HTTP_CLIENT_FAIL_NO_REPLY:       return "no_reply";
         default:                              return "other";

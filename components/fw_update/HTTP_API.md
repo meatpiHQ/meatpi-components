@@ -36,7 +36,13 @@ The snapshot. Never mutates, never fetches.
   `manifest_wrong_device`, `manifest_empty`, `etag_without_view`, and
   `not_https` (2026-12-04: the setting `base_url` is plain http. The value
   is kept as stored and nothing is asked over it: an update goes over
-  https and nothing else).
+  https and nothing else). Since 2026-12-08 a release server whose
+  certificate was refused is named instead of `fetch_failed`:
+  `cert_expired` (it has run out, or the device's clock is ahead),
+  `cert_future` (not valid yet by the device's clock), `cert_name` (it is
+  for another name), `cert_untrusted` (not signed by an authority the
+  device trusts), `cert` (refused for another reason). The words are
+  `http_client_manager`'s; the web interface says them in a sentence.
 - `targets.self.reason` when nothing is offered or installable:
   `up_to_date`, `no_release`, `unknown_version` (this build is in no release
   and does not parse: manual update only), `no_path` (the stepping stone is

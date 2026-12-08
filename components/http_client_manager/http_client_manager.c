@@ -34,7 +34,6 @@
 #include <string.h>
 #include <strings.h>
 
-#include "esp_crt_bundle.h"
 #include "esp_heap_caps.h"
 #include "esp_http_client.h"
 #include "esp_log.h"
@@ -149,20 +148,22 @@ static esp_http_client_method_t to_esp_method(http_client_method_t m)
     }
 }
 
-/** TLS verification per the cert_set > ca_pem > bundle priority. */
+/** TLS verification per the cert_set > ca_pem > bundle priority. A set's
+ *  CA and the bundle go through cert_manager's check (the date rule of a
+ *  unit without a clock, and the check's flags for hc_fail_read): the CA is
+ *  named for this task here and attached when the connection opens, on the
+ *  same task. An explicit `ca_pem` is handed to esp-tls as it is. */
 static void configure_tls(esp_http_client_config_t *cfg,
                           const http_client_request_t *req)
 {
     if (req->cert_set != NULL && req->cert_set[0] != '\0')
     {
-        const char *ca;
-        size_t ca_len;
+        const void *chain = cert_manager_ca_chain(req->cert_set);
 
-        if (cert_manager_get(req->cert_set, CERT_MANAGER_CA, &ca,
-                             &ca_len) == ESP_OK)
+        if (chain != NULL)
         {
-            cfg->cert_pem = ca;
-            cfg->cert_len = ca_len;
+            cert_manager_trust(chain);
+            cfg->crt_bundle_attach = cert_manager_attach;
 
             const char *ccert;
             const char *ckey;
@@ -183,8 +184,9 @@ static void configure_tls(esp_http_client_config_t *cfg,
             return;
         }
 
-        ESP_LOGW(TAG, "cert_set '%s' unusable; using the bundle",
-                 req->cert_set);
+        /* a CA that is there and cannot be read never comes here */
+        ESP_LOGW(TAG, "cert_set '%s' is missing or holds no CA; using "
+                      "the bundle", req->cert_set);
     }
 
     if (req->ca_pem != NULL)
@@ -194,7 +196,8 @@ static void configure_tls(esp_http_client_config_t *cfg,
         return;
     }
 
-    cfg->crt_bundle_attach = esp_crt_bundle_attach;
+    cert_manager_trust(NULL); /* the built-in bundle */
+    cfg->crt_bundle_attach = cert_manager_attach;
 }
 
 static esp_err_t apply_auth_headers(esp_http_client_handle_t client,
@@ -358,6 +361,10 @@ esp_http_client_handle_t hc_client_for(const http_client_request_t *req,
         .event_handler = on_http_event,
         .user_data = cap,
     };
+
+    /* what an earlier request's certificate check found on this task is
+       not this request's */
+    cert_manager_trust(NULL);
 
     if (hc_url_is_tls(req->url))
     {
@@ -639,6 +646,11 @@ esp_err_t http_client_manager_stream(const http_client_request_t *req,
 
     if (client != NULL)
     {
+        if (err != ESP_OK)
+        {
+            hc_fail_read(client, err, &info->fail); /* gone with the client */
+        }
+
         esp_http_client_cleanup(client);
     }
 

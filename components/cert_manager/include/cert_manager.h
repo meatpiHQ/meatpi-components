@@ -42,6 +42,7 @@
 
 #include <stdbool.h>
 #include <stddef.h>
+#include <stdint.h>
 
 #include "esp_err.h"
 
@@ -94,6 +95,71 @@ bool cert_manager_set_usable(const char *set);
 
 /** Register the /api/certs routes (composition root, HTTP builds). */
 esp_err_t cert_manager_register_http(void);
+
+/* ---- the certificate check (2026-12-08, cert_manager_verify.c) ---------------
+ *
+ * Every TLS client of the firmware that verifies a server goes through one
+ * check: esp-tls's `crt_bundle_attach` hook set to cert_manager_attach()
+ * (or a hook of the client's own that calls cert_manager_attach_chain()).
+ * The check applies the date rule of a unit whose clock is not set and keeps
+ * what it found for the task that connects. A client that hands esp-tls a
+ * CA in PEM directly gets neither.
+ */
+
+/**
+ * The parsed CA of @p set, for cert_manager_trust() or
+ * cert_manager_attach_chain(): parsed at the first call, on the caller's
+ * stack, and kept until the set changes. Like a borrowed PEM it is never
+ * freed (a connection may still hold it).
+ *
+ * NULL when there is no such set or it holds no CA: the caller decides
+ * what verifies then (the built-in bundle, as before this check).
+ * A CA that is there and cannot be read (it does not parse, or there is
+ * no memory for it right now) gives a chain that trusts NO server: hand
+ * it on like any other, and the connection is refused. The bundle never
+ * takes a named CA's place.
+ */
+const void *cert_manager_ca_chain(const char *set);
+
+/** Parse a CA of the caller's own (PEM, @p len with the NUL; a raw CA
+ *  file) into a chain that is kept for good. Never NULL: a text that
+ *  cannot be read gives the chain that trusts no server (one W line). */
+const void *cert_manager_parse_ca(const char *pem, size_t len);
+
+/**
+ * Name the CA for the TLS connections THIS task opens from here on
+ * (@p chain from the two calls above; NULL = the built-in bundle) and
+ * forget what the task's last check found. Call it before every
+ * connection that uses cert_manager_attach().
+ */
+void cert_manager_trust(const void *chain);
+
+/** esp-tls's `crt_bundle_attach` hook: the trust this task named. */
+esp_err_t cert_manager_attach(void *conf);
+
+/** The same with the CA given (NULL = the built-in bundle), for a client
+ *  whose connections are opened by a task of its own (esp-mqtt): call it
+ *  from that client's own hook. */
+esp_err_t cert_manager_attach_chain(void *conf, const void *chain);
+
+/**
+ * What the certificate checks of this task found since the last
+ * cert_manager_trust(): the TLS library's flags (MBEDTLS_X509_BADCERT_*),
+ * 0 when every check passed or none ran. Read it on the task that
+ * connected, after the connection failed.
+ */
+uint32_t cert_manager_check_flags(void);
+
+typedef struct
+{
+    bool judged;    /* the clock is set: a certificate's dates are judged  */
+    char floor[12]; /* "YYYY-MM-DD", the firmware's build day: without a
+                       clock a certificate that ran out before it is still
+                       refused; "" = no floor                              */
+} cert_manager_dates_t;
+
+/** How certificate dates are treated right now (GET /api/certs). */
+void cert_manager_dates(cert_manager_dates_t *out);
 
 #ifdef __cplusplus
 }

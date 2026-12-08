@@ -97,12 +97,14 @@ typedef struct
     int      tls_code;   /* the TLS library's code as a positive number
                             (0x7280 for -0x7280); 0 = none                  */
     uint32_t cert_flags; /* the certificate check's flags
-                            (MBEDTLS_X509_BADCERT_*) where esp-tls hands
-                            them over; 0 or 0xFFFFFFFF = none. IDF 6.1 does
-                            not for a handshake that failed (it asks for the
-                            peer certificate first, and there is none before
-                            the handshake is done), so the reason is worked
-                            out without them                                */
+                            (MBEDTLS_X509_BADCERT_*); 0 or 0xFFFFFFFF =
+                            none. esp-tls of IDF 6.1 does not hand them
+                            over for a handshake that failed (it asks for
+                            the peer certificate first, and there is none
+                            before the handshake is done): since 2026-12-08
+                            they come from cert_manager's check, which every
+                            request but one with an explicit `ca_pem` goes
+                            through                                         */
     int      sock_errno; /* the socket's errno; 0 = none                    */
     bool     opened;     /* the connection was open: the request left and
                             the answer did not come                         */
@@ -120,14 +122,20 @@ typedef enum
     HTTP_CLIENT_FAIL_TLS_REFUSED,    /* the far end answered the hello with
                                         an alert                            */
     HTTP_CLIENT_FAIL_NOT_TLS,        /* the port does not speak TLS         */
-    HTTP_CLIENT_FAIL_CERT_UNTRUSTED, /* the built-in bundle holds no root
-                                        the certificate's chain ends at     */
-    HTTP_CLIENT_FAIL_CERT,           /* the certificate check said no: the
-                                        name in it is another one, or (with
-                                        a certificate set or an explicit CA)
-                                        the chain does not end at that CA.
-                                        The two cannot be told apart: see
-                                        cert_flags                          */
+    HTTP_CLIENT_FAIL_CERT_UNTRUSTED, /* the chain does not end at a root of
+                                        the built-in bundle, or at the CA of
+                                        the certificate set                 */
+    HTTP_CLIENT_FAIL_CERT,           /* the certificate check said no and
+                                        the flags name none of the cases
+                                        with a word of their own (or there
+                                        are none: an explicit `ca_pem`)     */
+    HTTP_CLIENT_FAIL_CERT_NAME,      /* the certificate is for another name
+                                        than the one in the address         */
+    HTTP_CLIENT_FAIL_CERT_EXPIRED,   /* a certificate of the chain has run
+                                        out (2026-12-08: the dates are
+                                        checked)                            */
+    HTTP_CLIENT_FAIL_CERT_FUTURE,    /* a certificate of the chain is not
+                                        valid yet, by the unit's clock      */
     HTTP_CLIENT_FAIL_TLS_OTHER,      /* another handshake failure           */
     HTTP_CLIENT_FAIL_NO_REPLY,       /* connected, the answer did not come  */
     HTTP_CLIENT_FAIL_OTHER,
@@ -208,7 +216,8 @@ http_client_fail_reason_t http_client_manager_fail_reason(
 
 /** A short stable word for a reason, for an API field or a log line:
  *  "dns", "no_answer", "tls_closed", "tls_refused", "not_https",
- *  "cert_untrusted", "cert", "tls", "no_reply", "other"; "" for
+ *  "cert_untrusted", "cert", "cert_name", "cert_expired", "cert_future",
+ *  "tls", "no_reply", "other"; "" for
  *  HTTP_CLIENT_FAIL_NONE. */
 const char *http_client_manager_fail_reason_str(http_client_fail_reason_t r);
 
@@ -266,6 +275,9 @@ typedef struct
     bool    complete;       /* the body ended where the server said          */
     int     hops;           /* redirects followed (at most 3)                */
     char    etag[64];       /* the ETag header, "" when none                 */
+    http_client_fail_t fail; /* why the transport failed (2026-12-08), as
+                                a response's: zero after a stream that went
+                                through                                      */
 } http_client_stream_info_t;
 
 /**

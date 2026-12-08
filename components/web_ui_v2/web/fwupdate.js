@@ -53,6 +53,14 @@ const NOTES_REPO="https://github.com/meatpiHQ/meatpi-devices";
 const ago=s=>s==null?"":s<90?s+" s ago":s<5400?Math.round(s/60)+" min ago":s<172800?Math.round(s/3600)+" h ago":Math.round(s/86400)+" d ago";
 const mb=b=>(b/1048576).toFixed(1)+" MB";
 const codeText=c=>CODE_TEXT[c]||c||"unknown error";
+/* 2026-12-08: why the release list could not be fetched, where the unit names a certificate (it checks the dates
+   now). The check line and a failed job's detail carry the code. */
+const FETCH_TEXT={cert_expired:"the update server's certificate has expired, or WiCAN's clock runs ahead",
+  cert_future:"the update server's certificate is not valid yet by WiCAN's clock",
+  cert_name:"the update server's certificate is for another name",
+  cert_untrusted:"the update server's certificate is not signed by an authority WiCAN trusts",
+  cert:"the update server's certificate was not accepted"};
+const fetchText=c=>FETCH_TEXT[c]||c||"";
 
 /* a small Markdown subset, every byte escaped: headings, lists, bold,
    inline code, https links in a new tab, paragraphs */
@@ -205,7 +213,7 @@ async function card(){
 
   function render(){
     const self=st.targets.self,tg=self.target,job=st.job,last=st.last_result,d=st.targets.dongle||{};
-    checked.textContent=st.last_check?(st.last_check.ok?"checked "+ago(st.last_check.age_s):"check failed "+ago(st.last_check.age_s)+" ("+(st.last_check.error||"")+")"):"not checked yet";
+    checked.textContent=st.last_check?(st.last_check.ok?"checked "+ago(st.last_check.age_s):"check failed "+ago(st.last_check.age_s)+" ("+fetchText(st.last_check.error)+")"):"not checked yet";
     checkBtn.disabled=!!(job&&job.active);
     rows.replaceChildren(wicanRow(),dongleRow());
     /* the job */
@@ -216,7 +224,7 @@ async function card(){
           +(job.state==="downloading"&&job.total?" "+mb(job.received)+" of "+mb(job.total):"")
           +(job.state==="pushing"?" over "+(job.transport==="usb"?"USB":"its WiFi")+", "+pct+" %":"")
           +(job.attempt>1?" (attempt "+job.attempt+")":"")
-        :(texts[job.state]||job.state)+": "+codeText(job.error)+(job.detail?" ("+job.detail+")":"");
+        :(texts[job.state]||job.state)+": "+codeText(job.error)+(job.detail?" ("+fetchText(job.detail)+")":"");
       const tooLate=["pushing","rebooting","pending_verify"].includes(job.state);
       prog.style.display="block";
       prog.replaceChildren(

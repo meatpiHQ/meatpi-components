@@ -60,6 +60,8 @@ idf_component_register(
          "autopid_dtc_j1939.c"
          "autopid_dtc_report.c"
          "autopid_dtc_db_codec.c"
+         "autopid_dtc_db_find.c"
+         "autopid_dtc_db_files.c"
          "autopid_dtc_db.c"
          "autopid_dbc_codec.c"
          "autopid_dbc.c"
@@ -78,7 +80,7 @@ idf_component_register(
     # pause via battery_monitor. cmdline/http only by the surface files
     # (own-routes + §6b self-registered CLI).
     REQUIRES espressif__cjson
-    PRIV_REQUIRES sleep_manager obd_chip expression_parser settings_manager filesystem obd_gate
+    PRIV_REQUIRES sleep_manager obd_chip expression_parser settings_manager filesystem obd_gate flash_jobs
                   battery_monitor log_manager esp_timer cmdline_manager
                   http_server_manager esp_http_server console
                   event_manager dev_status_manager can_manager

@@ -90,11 +90,20 @@ bool ap_http_query_param(httpd_req_t *req, const char *key, char *out,
 
 esp_err_t dtc_db_get_handler(httpd_req_t *req)
 {
-    cJSON *o = ap_dtc_db_list_json();
+    cJSON *o = NULL;
+    esp_err_t err = ap_dtc_db_list_json(&o);
 
-    if (o == NULL)
+    if (err == ESP_ERR_TIMEOUT)
     {
-        return ap_http_send_error(req, "500 Internal Server Error", "oom");
+        return ap_http_send_error(req, "503 Service Unavailable",
+                                  "storage busy, try again");
+    }
+
+    if (err != ESP_OK)
+    {
+        return ap_http_send_error(req, "500 Internal Server Error",
+                                  err == ESP_FAIL ? "storage read error"
+                                                  : "oom");
     }
 
     return ap_http_send_json(req, o);
@@ -107,6 +116,22 @@ esp_err_t dtc_db_post_handler(httpd_req_t *req)
     if (!ap_http_query_param(req, "name", name, sizeof(name)))
     {
         return ap_http_send_error(req, "400 Bad Request", "?name=<db> required");
+    }
+
+    /* where it is stored (2026-12-03): the flash (default) or the card */
+    char to[8];
+    bool to_sd = false;
+
+    if (ap_http_query_param(req, "to", to, sizeof(to)) &&
+        strcmp(to, "flash") != 0)
+    {
+        if (strcmp(to, "sd") != 0)
+        {
+            return ap_http_send_error(req, "400 Bad Request",
+                                      "to=sd|flash");
+        }
+
+        to_sd = true;
     }
 
     size_t len = req->content_len;
@@ -142,19 +167,32 @@ esp_err_t dtc_db_post_handler(httpd_req_t *req)
     int entries = 0;
     char fmt[12] = "";
     char err_text[96] = "";
-    esp_err_t err = ap_dtc_db_store(name, raw, len, &entries, fmt,
+    esp_err_t err = ap_dtc_db_store(name, to_sd, raw, len, &entries, fmt,
                                     err_text, sizeof(err_text));
 
     heap_caps_free(raw);
 
-    if (err == ESP_ERR_NO_MEM && err_text[0] == 'a')  /* slots full */
-    {
-        return ap_http_send_error(req, "409 Conflict", err_text);
-    }
-
+    /* the status comes from the result, not from its text (2026-12-03):
+       the input is a 400, no card / no free place / busy a 409, the
+       storage and the memory a 500 */
     if (err != ESP_OK)
     {
-        return ap_http_send_error(req, "400 Bad Request",
+        const char *status = "500 Internal Server Error";
+
+        if (err == ESP_ERR_INVALID_ARG || err == ESP_ERR_INVALID_SIZE)
+        {
+            status = "400 Bad Request";
+        }
+        else if (err == ESP_ERR_INVALID_STATE)
+        {
+            status = "409 Conflict";
+        }
+        else if (err == ESP_ERR_TIMEOUT)
+        {
+            status = "503 Service Unavailable";
+        }
+
+        return ap_http_send_error(req, status,
                           err_text[0] ? err_text : "import failed");
     }
 
@@ -164,8 +202,9 @@ esp_err_t dtc_db_post_handler(httpd_req_t *req)
     cJSON_AddStringToObject(o, "name", name);
     cJSON_AddNumberToObject(o, "entries", entries);
     cJSON_AddStringToObject(o, "format", fmt);
-    ESP_LOGI(TAG, "dtc db '%s' uploaded: %d entries (%s)", name, entries,
-             fmt);
+    cJSON_AddStringToObject(o, "where", to_sd ? "sd" : "flash");
+    ESP_LOGI(TAG, "dtc db '%s' uploaded: %d entries (%s), %s", name,
+             entries, fmt, to_sd ? "sd" : "flash");
     return ap_http_send_json(req, o);
 }
 
@@ -178,9 +217,29 @@ esp_err_t dtc_db_delete_handler(httpd_req_t *req)
         return ap_http_send_error(req, "400 Bad Request", "?name=<db> required");
     }
 
-    if (ap_dtc_db_delete(name) != ESP_OK)
+    char err_text[48] = "";
+    esp_err_t err = ap_dtc_db_delete(name, err_text, sizeof(err_text));
+
+    if (err == ESP_ERR_INVALID_ARG)
+    {
+        return ap_http_send_error(req, "400 Bad Request", "bad name");
+    }
+
+    if (err == ESP_ERR_NOT_FOUND)
     {
         return ap_http_send_error(req, "404 Not Found", "no such database");
+    }
+
+    if (err == ESP_ERR_TIMEOUT)
+    {
+        return ap_http_send_error(req, "503 Service Unavailable",
+                                  "storage busy, try again");
+    }
+
+    if (err != ESP_OK)
+    {
+        return ap_http_send_error(req, "500 Internal Server Error",
+                                  err_text[0] ? err_text : "delete failed");
     }
 
     cJSON *o = cJSON_CreateObject();
@@ -213,11 +272,20 @@ esp_err_t dtc_db_search_handler(httpd_req_t *req)
                           "offset>=0, 1<=limit<=100");
     }
 
-    cJSON *o = ap_dtc_db_search_json(q, db, offset, limit);
+    cJSON *o = NULL;
+    esp_err_t err = ap_dtc_db_search_json(q, db, offset, limit, &o);
 
-    if (o == NULL)
+    if (err == ESP_ERR_TIMEOUT)
     {
-        return ap_http_send_error(req, "500 Internal Server Error", "oom");
+        return ap_http_send_error(req, "503 Service Unavailable",
+                                  "storage busy, try again");
+    }
+
+    if (err != ESP_OK)
+    {
+        return ap_http_send_error(req, "500 Internal Server Error",
+                                  err == ESP_FAIL ? "storage read error"
+                                                  : "oom");
     }
 
     return ap_http_send_json(req, o);

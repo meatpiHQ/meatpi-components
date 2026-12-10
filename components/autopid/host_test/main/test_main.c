@@ -31,6 +31,7 @@ void run_dtc_report_tests(void);
 void run_dtc_db_find_tests(void);
 void run_dtc_db_split_tests(void);
 void run_dtc_db_lb_tests(void);
+void run_dtc_db_names_tests(void);
 /* test_resp_lines.c: the chip's 29-bit print, pending lines, service 22 */
 void run_resp_lines_tests(void);
 /* test_j1939_rows.c: the PGN: rows, their classes, the SPN expressions */
@@ -2167,6 +2168,7 @@ void app_main(void)
     run_dtc_db_find_tests();
     run_dtc_db_split_tests();
     run_dtc_db_lb_tests();
+    run_dtc_db_names_tests();
     run_names_tests();
     run_resp_lines_tests();
     run_j1939_rows_tests();

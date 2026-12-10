@@ -56,7 +56,10 @@ static const char *TAG = "script_engine";
 /* The Berry interpreter + a binding's call chain (uds_request → isotp,
  * etc.) is deep: it overflows a 4 KB httpd worker stack. Scripts run on
  * a dedicated runner task with a big PSRAM stack (the VM heap is PSRAM
- * and no v1 binding touches flash, so §2 corollary permits it). */
+ * and no binding touches flash on this stack, so §2 corollary permits
+ * it: a binding that needs the flash hands the work to the flash worker,
+ * as dtc_desc() does for a database in /data since 2026-12-03, and reads
+ * a card file in line, which needs no internal stack). */
 #define SE_RUNNER_STACK (12 * 1024)
 #define SE_RUNNER_PRIO  4
 

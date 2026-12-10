@@ -52,6 +52,8 @@ esp_err_t ap_http_send_guard_error(httpd_req_t *req);
 esp_err_t ap_http_send_file(httpd_req_t *req, const char *path,
                             const char *dflt);
 /** One query-string value (autopid_http_dtc.c). */
+int ap_http_query_value(httpd_req_t *req, const char *key, char *out,
+                        size_t out_cap);
 bool ap_http_query_param(httpd_req_t *req, const char *key, char *out,
                         size_t out_cap);
 

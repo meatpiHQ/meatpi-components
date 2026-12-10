@@ -72,8 +72,12 @@ esp_err_t dtc_get_handler(httpd_req_t *req)
 
 /* ---- DTC databases (TASK_dtc_db.md §4) ---------------------------------- */
 
-/** ?key=value from the query string into @p out; false when absent. */
-bool ap_http_query_param(httpd_req_t *req, const char *key, char *out,
+/** ?key=value from the query string into @p out, decoded (`%20` and `+`
+ *  are a space; the server hands the value over as it came, so a search
+ *  for two words found nothing until 2026-12-11).
+ *  @return 1 with the value, 0 when the key is absent, -1 when its value
+ *  does not fit @p out (present, and not what the route can take). */
+int ap_http_query_value(httpd_req_t *req, const char *key, char *out,
                         size_t out_cap)
 {
     char qs[160];
@@ -82,10 +86,33 @@ bool ap_http_query_param(httpd_req_t *req, const char *key, char *out,
 
     if (httpd_req_get_url_query_str(req, qs, sizeof(qs)) != ESP_OK)
     {
-        return false;
+        return 0;
     }
 
-    return httpd_query_key_value(qs, key, out, out_cap) == ESP_OK;
+    esp_err_t e = httpd_query_key_value(qs, key, out, out_cap);
+
+    if (e == ESP_ERR_HTTPD_RESULT_TRUNC)
+    {
+        out[0] = '\0';
+        return -1;
+    }
+
+    if (e != ESP_OK)
+    {
+        out[0] = '\0';
+        return 0;
+    }
+
+    ap_query_decode(out);
+    return 1;
+}
+
+/** ap_http_query_value() for a caller that takes a value that does not
+ *  fit for no value. */
+bool ap_http_query_param(httpd_req_t *req, const char *key, char *out,
+                        size_t out_cap)
+{
+    return ap_http_query_value(req, key, out, out_cap) == 1;
 }
 
 esp_err_t dtc_db_get_handler(httpd_req_t *req)
@@ -118,21 +145,21 @@ esp_err_t dtc_db_post_handler(httpd_req_t *req)
         return ap_http_send_error(req, "400 Bad Request", "?name=<db> required");
     }
 
-    /* where it is stored (2026-12-03): the flash (default) or the card */
+    /* where it is stored (2026-12-03): the flash (default) or the card.
+       A `to` that is neither word is refused, a long one too (2026-12-11:
+       `to=sdcard01` did not fit the buffer, read as no `to` at all and
+       was stored in flash with a 200) */
     char to[8];
     bool to_sd = false;
+    int has_to = ap_http_query_value(req, "to", to, sizeof(to));
 
-    if (ap_http_query_param(req, "to", to, sizeof(to)) &&
-        strcmp(to, "flash") != 0)
+    if (has_to < 0 || (has_to > 0 && strcmp(to, "flash") != 0 &&
+                       strcmp(to, "sd") != 0))
     {
-        if (strcmp(to, "sd") != 0)
-        {
-            return ap_http_send_error(req, "400 Bad Request",
-                                      "to=sd|flash");
-        }
-
-        to_sd = true;
+        return ap_http_send_error(req, "400 Bad Request", "to=sd|flash");
     }
+
+    to_sd = (has_to > 0 && strcmp(to, "sd") == 0);
 
     size_t len = req->content_len;
 
@@ -166,7 +193,7 @@ esp_err_t dtc_db_post_handler(httpd_req_t *req)
 
     int entries = 0;
     char fmt[12] = "";
-    char err_text[96] = "";
+    char err_text[128] = "";
     esp_err_t err = ap_dtc_db_store(name, to_sd, raw, len, &entries, fmt,
                                     err_text, sizeof(err_text));
 
@@ -291,6 +318,36 @@ esp_err_t dtc_db_search_handler(httpd_req_t *req)
     return ap_http_send_json(req, o);
 }
 
+/* the codes of one lookup request: 192 bytes of query hold 32 at most */
+#define LOOKUP_MAX 32
+
+typedef struct
+{
+    cJSON      *o;
+    int         n;
+    const char *asked[LOOKUP_MAX];              /* as the caller wrote it */
+    char        codes[LOOKUP_MAX][AP_DTC_CODE_LEN];
+} lookup_reply_t;
+
+static void lookup_desc(void *ctx, int idx, const char *desc)
+{
+    lookup_reply_t *lr = ctx;
+
+    if (cJSON_GetObjectItemCaseSensitive(lr->o, lr->asked[idx]) != NULL)
+    {
+        return;                 /* a code asked twice is answered once */
+    }
+
+    if (desc != NULL)
+    {
+        cJSON_AddStringToObject(lr->o, lr->asked[idx], desc);
+    }
+    else
+    {
+        cJSON_AddNullToObject(lr->o, lr->asked[idx]);
+    }
+}
+
 esp_err_t dtc_lookup_handler(httpd_req_t *req)
 {
     char codes[192];
@@ -301,12 +358,20 @@ esp_err_t dtc_lookup_handler(httpd_req_t *req)
                           "?codes=P0420,P0171 required");
     }
 
+    /* every code of the request in ONE pass over the files (2026-12-11;
+       until then each code listed the folders and opened every file) */
     cJSON *o = cJSON_CreateObject();
-    char *p = codes;
+    lookup_reply_t lr = { .o = o };     /* about 650 bytes */
 
-    while (*p != '\0' && o != NULL)
+    if (o == NULL)
+    {
+        return ap_http_send_error(req, "500 Internal Server Error", "oom");
+    }
+
+    for (char *p = codes; *p != '\0' && lr.n < LOOKUP_MAX;)
     {
         char *sep = strchr(p, ',');
+        uint8_t hi, lo;
 
         if (sep != NULL)
         {
@@ -315,21 +380,23 @@ esp_err_t dtc_lookup_handler(httpd_req_t *req)
 
         if (*p != '\0')
         {
-            char desc[AP_DTC_DESC_MAX + 1];
-
-            if (autopid_dtc_desc(p, desc, sizeof(desc)) == ESP_OK)
+            if (ap_dtc_unformat(p, &hi, &lo))
             {
-                cJSON_AddStringToObject(o, p, desc);
+                /* asked in the stored spelling, answered in the caller's */
+                ap_dtc_format(hi, lo, lr.codes[lr.n]);
+                lr.asked[lr.n++] = p;
             }
             else
             {
-                cJSON_AddNullToObject(o, p);
+                cJSON_AddNullToObject(o, p);    /* no code: no text */
             }
         }
 
         p = (sep != NULL) ? sep + 1 : p + strlen(p);
     }
 
+    ap_dtc_db_describe((const char (*)[AP_DTC_CODE_LEN])lr.codes, lr.n,
+                       lookup_desc, &lr);
     return ap_http_send_json(req, o);
 }
 

@@ -354,9 +354,15 @@ static int b_dtc_clear(bvm *vm)
 }
 
 /** dtc_desc(code) -> database description string, or nil. Reads the
- *  database files on demand (a flash job; a few small reads per file). */
+ *  database files on demand (a flash job; a few small reads per file),
+ *  unless the same code was asked last (autopid keeps the answer for a
+ *  while). It waits for storage, so it is a place where Stop and
+ *  max_runtime_ms take hold (2026-12-11: a loop of it ran to its end,
+ *  96 s on the bench against a limit of 3 s). */
 static int b_dtc_desc(bvm *vm)
 {
+    se_check_budget(vm);
+
     if (be_top(vm) < 1 || !be_isstring(vm, 1))
     {
         be_raise(vm, "dtc_error", "dtc_desc(code)");

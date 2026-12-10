@@ -203,6 +203,13 @@ then locks the device:
   since 2026-11-30 (its sleep word, its resets, what it reads about
   itself): the lock can outlive its run for days, and the device must still
   be able to put its chip to sleep (obd_chip's README).
+- `dtc_desc(code)` reads the stored DTC databases where they are
+  (autopid, since 2026-12-03): a flash job for a database in `/data`, in
+  line on the runner's stack for one on the card. It waits for storage, so
+  it checks Stop and `max_runtime_ms` like every binding that waits
+  (2026-12-11: a loop of it ran 96 s against a limit of 3 s). The answer
+  for the code asked last is kept by autopid for up to 30 s, so a loop
+  over one code reads the files once.
 - In the script, the bindings that reach the bus through other tasks
   (`uds`, `obd_*`, `dtc_*`, `can_tx`, `can_send`, `can_start`, `can_stop`)
   raise: past the commit only `flash_*` reach the bus.

@@ -34,13 +34,24 @@
  * The file system takes care of the task stack: filesystem_write_chunk()
  * runs a /data chunk on the flash worker when the caller's stack is in
  * PSRAM (the HTTP server task), and the reads go through flash jobs.
+ *
+ * Since 2026-12-11: one store at a time (the count of the places and the
+ * write are one step), a copy in the other place that could not be removed
+ * is an error the caller hears of, and the descriptions looked up for a
+ * set of codes are kept until a store, a delete or AP_DTC_DESC_CACHE_MS
+ * ends them (the page polls the report every few seconds, and each poll
+ * read the files again: 58 flash jobs for ten polls on the bench).
  */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
+#include "esp_attr.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
+#include "esp_timer.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/semphr.h"
 
 #include "cJSON.h"
 #include "filesystem.h"
@@ -49,6 +60,45 @@
 #include "autopid_private.h"
 
 #define WRITE_CHUNK 4096
+
+/** The descriptions of the last set of codes asked for. */
+typedef struct
+{
+    bool        valid;
+    uint32_t    gen;            /* s_gen when they were read            */
+    int64_t     at_ms;          /* ... and the time                     */
+    int         n;
+    char        codes[AP_DTC_DBF_QUERY_MAX][AP_DTC_CODE_LEN];
+    const char *list[AP_DTC_DBF_QUERY_MAX];
+    bool        found[AP_DTC_DBF_QUERY_MAX];
+    char        desc[AP_DTC_DBF_QUERY_MAX][AP_DTC_DESC_MAX + 1];
+} desc_cache_t;
+
+static SemaphoreHandle_t s_store_lock;      /* one store at a time      */
+static StaticSemaphore_t s_store_lock_buf;  /* internal: FreeRTOS object */
+static SemaphoreHandle_t s_cache_lock;      /* around s_cache           */
+static StaticSemaphore_t s_cache_lock_buf;  /* internal: FreeRTOS object */
+static desc_cache_t s_cache EXT_RAM_BSS_ATTR;
+/* the codes of the report, copied here before they are asked for (under
+   s_cache_lock too): no heap block a poll */
+static ap_dtc_code_t s_ask[AP_DTC_DBF_QUERY_MAX] EXT_RAM_BSS_ATTR;
+static uint32_t s_gen EXT_RAM_BSS_ATTR;     /* counts stores and deletes */
+
+void ap_dtc_db_init(void)
+{
+    ap_dtc_dbf_init();
+
+    if (s_store_lock == NULL)
+    {
+        s_store_lock = xSemaphoreCreateMutexStatic(&s_store_lock_buf);
+        s_cache_lock = xSemaphoreCreateMutexStatic(&s_cache_lock_buf);
+    }
+}
+
+void ap_dtc_db_changed(void)
+{
+    (void)__atomic_add_fetch(&s_gen, 1, __ATOMIC_RELAXED);
+}
 
 /* ---- store / delete (HTTP context) --------------------------------------------------- */
 
@@ -151,27 +201,25 @@ done:
 static esp_err_t place_check(const char *name, bool to_sd, bool *other,
                              char *err, size_t err_len)
 {
-    ap_dbf_set_t *set = heap_caps_calloc(1, sizeof(*set),
-                                         MALLOC_CAP_SPIRAM);
     esp_err_t e = ESP_OK;
-
-    *other = false;
-
-    if (set == NULL)
-    {
-        snprintf(err, err_len, "out of memory");
-        return ESP_ERR_NO_MEM;
-    }
 
     /* the match sees EVERY .db file of both folders, so a 9th file that
        the list hides can still be replaced */
     ap_dtc_dbf_lock();
+
+    ap_dbf_set_t *set = ap_dtc_dbf_set();
     esp_err_t le = ap_dtc_dbf_enum(set, name);
+    bool in_flash = set->has[0];
+    bool on_card = set->has[1];
+    bool sd_error = set->sd_error;
+    bool sd_up = set->sd_up;
+    int total = set->total;
+
     ap_dtc_dbf_unlock();
 
-    bool replacing = set->has[0] || set->has[1];
+    bool replacing = in_flash || on_card;
 
-    *other = set->has[to_sd ? 0 : 1];
+    *other = to_sd ? in_flash : on_card;
 
     if (le != ESP_OK)
     {
@@ -180,24 +228,25 @@ static esp_err_t place_check(const char *name, bool to_sd, bool *other,
                                                      : "storage read error");
         e = le;
     }
-    else if (set->sd_error)
+    else if (to_sd && sd_error)
     {
-        snprintf(err, err_len, "SD card read error");   /* a card copy is unknown */
+        /* a store in flash goes on beside a card that cannot be read
+           (2026-12-11): the flash copy is the one a lookup takes first */
+        snprintf(err, err_len, "SD card read error");
         e = ESP_FAIL;
     }
-    else if (to_sd && !set->sd_up)
+    else if (to_sd && !sd_up)
     {
         snprintf(err, err_len, "no SD card mounted");
         e = ESP_ERR_INVALID_STATE;
     }
-    else if (!replacing && set->total >= AP_DTC_DB_MAX)
+    else if (!replacing && total >= AP_DTC_DB_MAX)
     {
         snprintf(err, err_len, "all %d database slots in use",
                  AP_DTC_DB_MAX);
         e = ESP_ERR_INVALID_STATE;
     }
 
-    heap_caps_free(set);
     return e;
 }
 
@@ -218,11 +267,17 @@ esp_err_t ap_dtc_db_store(const char *name, bool to_sd, const char *raw,
         return ESP_ERR_INVALID_SIZE;
     }
 
+    /* one store at a time (2026-12-11): the count of the places and the
+       write are one step, so two uploads of new names with one place left
+       cannot both pass */
+    xSemaphoreTake(s_store_lock, portMAX_DELAY);
+
     bool other = false;
     esp_err_t result = place_check(name, to_sd, &other, err, err_len);
 
     if (result != ESP_OK)
     {
+        xSemaphoreGive(s_store_lock);
         return result;
     }
 
@@ -257,6 +312,7 @@ esp_err_t ap_dtc_db_store(const char *name, bool to_sd, const char *raw,
 
     ap_dtc_dbf_path(path, sizeof(path), name, to_sd);
     result = write_db(path, scratch, items, n, err, err_len);
+    ap_dtc_db_changed();        /* whatever came of it: the files are asked again */
 
     if (result != ESP_OK)
     {
@@ -291,11 +347,24 @@ esp_err_t ap_dtc_db_store(const char *name, bool to_sd, const char *raw,
 
     if (other)
     {
-        /* the copy in the other place goes: the new one replaces it */
+        /* the copy in the other place goes: the new one replaces it. One
+           that cannot be removed is said (2026-12-11): both copies are
+           there then, and a lookup takes the flash copy first */
         char other_path[64];
 
         ap_dtc_dbf_path(other_path, sizeof(other_path), name, !to_sd);
-        (void)filesystem_delete(other_path);
+
+        esp_err_t gone = filesystem_delete(other_path);
+
+        if (gone != ESP_OK && gone != ESP_ERR_NOT_FOUND)
+        {
+            ap_dtc_dbf_unlock();
+            snprintf(err, err_len, "stored, but the copy %s could not be "
+                     "removed: delete the database and store it again",
+                     to_sd ? "in flash" : "on the SD card");
+            result = (gone == ESP_ERR_NO_MEM) ? ESP_ERR_TIMEOUT : ESP_FAIL;
+            goto done;
+        }
     }
 
     ap_dtc_dbf_unlock();
@@ -308,6 +377,7 @@ esp_err_t ap_dtc_db_store(const char *name, bool to_sd, const char *raw,
 done:
     heap_caps_free(scratch);
     heap_caps_free(items);
+    xSemaphoreGive(s_store_lock);
     return result;
 }
 
@@ -318,17 +388,12 @@ esp_err_t ap_dtc_db_delete(const char *name, char *err, size_t err_len)
         return ESP_ERR_INVALID_ARG;
     }
 
-    ap_dbf_set_t *set = heap_caps_calloc(1, sizeof(*set),
-                                         MALLOC_CAP_SPIRAM);
     esp_err_t result = ESP_ERR_NOT_FOUND;
-
-    if (set == NULL)
-    {
-        return ESP_ERR_NO_MEM;
-    }
 
     /* the match sees every .db file, also one the list hides (a 9th) */
     ap_dtc_dbf_lock();
+
+    ap_dbf_set_t *set = ap_dtc_dbf_set();
     esp_err_t bad = ap_dtc_dbf_enum(set, name);
 
     if (bad == ESP_OK && set->sd_error)
@@ -375,11 +440,91 @@ esp_err_t ap_dtc_db_delete(const char *name, char *err, size_t err_len)
     }
 
     ap_dtc_dbf_unlock();
-    heap_caps_free(set);
+    ap_dtc_db_changed();
     return result;
 }
 
 /* ---- lookup (the files are read on demand) ---------------------------------------------- */
+
+static void cache_hit(void *ctx, int idx, const char *desc)
+{
+    (void)ctx;                  /* inside the flash job: a copy, no more */
+    snprintf(s_cache.desc[idx], sizeof(s_cache.desc[idx]), "%s", desc);
+    s_cache.found[idx] = true;
+}
+
+/** Are the kept descriptions those of these codes, and do they still hold? */
+static bool cache_is(const char (*codes)[AP_DTC_CODE_LEN], int n,
+                     uint32_t gen, int64_t now_ms)
+{
+    if (!ap_dtc_desc_cache_holds(s_cache.valid, s_cache.gen, gen,
+                                 s_cache.at_ms, now_ms) || s_cache.n != n)
+    {
+        return false;
+    }
+
+    for (int i = 0; i < n; i++)
+    {
+        if (strncmp(s_cache.codes[i], codes[i], AP_DTC_CODE_LEN) != 0)
+        {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+/** ap_dtc_db_describe() with s_cache_lock held. */
+static void describe_locked(const char (*codes)[AP_DTC_CODE_LEN], int n,
+                            ap_dtc_db_desc_fn fn, void *ctx)
+{
+    if (n > AP_DTC_DBF_QUERY_MAX)
+    {
+        n = AP_DTC_DBF_QUERY_MAX;
+    }
+
+    uint32_t gen = __atomic_load_n(&s_gen, __ATOMIC_RELAXED);
+    int64_t now_ms = esp_timer_get_time() / 1000;
+
+    if (!cache_is(codes, n, gen, now_ms))
+    {
+        memset(&s_cache, 0, sizeof(s_cache));
+
+        for (int i = 0; i < n; i++)
+        {
+            snprintf(s_cache.codes[i], sizeof(s_cache.codes[i]), "%s",
+                     codes[i]);
+            s_cache.list[i] = s_cache.codes[i];
+        }
+
+        /* a database keys on the 5-character code: "P2463-1F" (a failure
+           type from a UDS source) is described by "P2463" (the lookup
+           cuts). Each file is opened once for all the codes */
+        ap_dtc_dbf_lookup(s_cache.list, n, cache_hit, NULL);
+        s_cache.n = n;
+        s_cache.gen = gen;      /* a store meanwhile makes it stale at once */
+        s_cache.at_ms = now_ms;
+        s_cache.valid = true;
+    }
+
+    for (int i = 0; i < n; i++)
+    {
+        fn(ctx, i, s_cache.found[i] ? s_cache.desc[i] : NULL);
+    }
+}
+
+void ap_dtc_db_describe(const char (*codes)[AP_DTC_CODE_LEN], int n,
+                        ap_dtc_db_desc_fn fn, void *ctx)
+{
+    if (codes == NULL || n <= 0 || fn == NULL || s_cache_lock == NULL)
+    {
+        return;
+    }
+
+    xSemaphoreTake(s_cache_lock, portMAX_DELAY);
+    describe_locked(codes, n, fn, ctx);
+    xSemaphoreGive(s_cache_lock);
+}
 
 typedef struct
 {
@@ -388,92 +533,89 @@ typedef struct
     bool   found;
 } one_t;
 
-static void one_hit(void *ctx, int idx, const char *desc)
+static void one_desc(void *ctx, int idx, const char *desc)
 {
     one_t *o = ctx;
 
     (void)idx;
-    snprintf(o->out, o->cap, "%s", desc);
-    o->found = true;
+
+    if (desc != NULL)
+    {
+        snprintf(o->out, o->cap, "%s", desc);
+        o->found = true;
+    }
 }
 
 bool ap_dtc_db_lookup(const char *code, char *out, size_t out_cap)
 {
     one_t o = { out, out_cap, false };
+    char one[1][AP_DTC_CODE_LEN];
 
     if (code == NULL || strlen(code) != 5 || out == NULL || out_cap == 0)
     {
         return false;
     }
 
-    ap_dtc_dbf_lookup(&code, 1, one_hit, &o);
+    snprintf(one[0], sizeof(one[0]), "%s", code);
+    ap_dtc_db_describe((const char (*)[AP_DTC_CODE_LEN])one, 1, one_desc, &o);
     return o.found;
 }
 
-/** Everything a desc_map call needs, in ONE PSRAM block (no stack). */
 typedef struct
 {
-    const char *list[AP_DTC_DBF_QUERY_MAX];
-    bool        found[AP_DTC_DBF_QUERY_MAX];
-    char        desc[AP_DTC_DBF_QUERY_MAX][AP_DTC_DESC_MAX + 1];
+    cJSON *parent;
+    const char *key;
+    cJSON *map;
+    const char (*codes)[AP_DTC_CODE_LEN];
 } map_t;
 
-static void map_hit(void *ctx, int idx, const char *desc)
+static void map_desc(void *ctx, int idx, const char *desc)
 {
     map_t *m = ctx;
 
-    snprintf(m->desc[idx], sizeof(m->desc[idx]), "%s", desc);
-    m->found[idx] = true;
-}
-
-/** Add a {"CODE":"desc"} map for every report code with a db hit. The
- *  hits arrive file by file; the map is built in the codes' order, so the
- *  answer reads as it did when the databases were cached. */
-void ap_dtc_db_desc_map(cJSON *parent, const char *key,
-                        const char (*codes)[AP_DTC_CODE_LEN], int n)
-{
-    map_t *m = heap_caps_calloc(1, sizeof(*m), MALLOC_CAP_SPIRAM);
-    cJSON *map = NULL;
-
-    if (m == NULL)
+    if (desc == NULL)
     {
         return;
     }
 
-    if (n > AP_DTC_DBF_QUERY_MAX)
+    if (m->map == NULL)
     {
-        n = AP_DTC_DBF_QUERY_MAX;
+        m->map = cJSON_AddObjectToObject(m->parent, m->key);
     }
 
-    for (int i = 0; i < n; i++)
+    if (m->map != NULL &&
+        cJSON_GetObjectItemCaseSensitive(m->map, m->codes[idx]) == NULL)
     {
-        m->list[i] = codes[i];
+        cJSON_AddStringToObject(m->map, m->codes[idx], desc);
+    }
+}
+
+ap_dtc_code_t *ap_dtc_db_ask_begin(void)
+{
+    if (s_cache_lock == NULL)
+    {
+        return NULL;
     }
 
-    /* a database keys on the 5-character code: "P2463-1F" (a failure
-       type from a UDS source) is described by "P2463" (the lookup cuts) */
-    ap_dtc_dbf_lookup(m->list, n, map_hit, m);
+    xSemaphoreTake(s_cache_lock, portMAX_DELAY);
+    return s_ask;
+}
 
-    for (int i = 0; i < n; i++)
+/** Add a {"CODE":"desc"} map for every asked code with a db hit, in the
+ *  codes' order, so the answer reads as it did when the databases were
+ *  cached whole. */
+void ap_dtc_db_ask_map(cJSON *parent, const char *key, int n)
+{
+    if (parent != NULL && n > 0)
     {
-        if (!m->found[i])
-        {
-            continue;
-        }
+        map_t m = { parent, key, NULL,
+                    (const char (*)[AP_DTC_CODE_LEN])s_ask };
 
-        if (map == NULL)
-        {
-            map = cJSON_AddObjectToObject(parent, key);
-        }
-
-        if (map != NULL &&
-            cJSON_GetObjectItemCaseSensitive(map, codes[i]) == NULL)
-        {
-            cJSON_AddStringToObject(map, codes[i], m->desc[i]);
-        }
+        describe_locked((const char (*)[AP_DTC_CODE_LEN])s_ask, n, map_desc,
+                        &m);
     }
 
-    heap_caps_free(m);
+    xSemaphoreGive(s_cache_lock);
 }
 
 /* ---- public wrapper (Berry binding surface) -------------------------------------------- */

@@ -136,6 +136,17 @@ int ap_frz_decode(const uint8_t *payload, size_t len, ap_frz_val_t *out,
 #define AP_DTC_DB_FILE_MAX   (1024 * 1024)  /* upload cap               */
 #define AP_DTC_DB_ENTRIES_MAX 20000
 #define AP_DTC_DESC_MAX      95     /* description chars kept           */
+/* the largest file the store writes: the header and AP_DTC_DB_ENTRIES_MAX
+   lines of a code, a tab, the longest description and a newline. A .db
+   file beyond it was put there by hand and is not taken for a database
+   (2026-12-11: a text search reads a file from end to end) */
+#define AP_DTC_DB_STORED_MAX \
+    (32 + AP_DTC_DB_ENTRIES_MAX * (5 + 1 + AP_DTC_DESC_MAX + 1))
+/* how long looked-up descriptions are kept without asking the files again
+   (2026-12-11): a store or a delete through the routes ends it at once, a
+   file changed by another way (the file routes, a backup put back, a card
+   pushed in) shows after this time at the latest */
+#define AP_DTC_DESC_CACHE_MS 30000
 
 typedef struct
 {
@@ -241,6 +252,9 @@ typedef struct
     int      n;                     /* kept in f[]                       */
     int      total;                 /* every .db file seen (n + hidden)  */
     int      sd_total;              /* ... of them on the card           */
+    int      too_large;             /* .db files over AP_DTC_DB_STORED_MAX:
+                                       no database, in no other count    */
+    int      sd_too_large;          /* ... of them on the card           */
     bool     sd_up;                 /* a card is mounted                 */
     bool     sd_error;              /* the card could not be listed      */
     const char *match;              /* a name to look for in EVERY file  */
@@ -252,6 +266,43 @@ void ap_dtc_dbf_set_init(ap_dbf_set_t *set, const char *match);
  *  AP_DTC_DB_MAX kept, but every file counted in total and `has`. */
 void ap_dtc_dbf_set_add(ap_dbf_set_t *set, const char *name, bool sd,
                         size_t size);
+
+/* ---- pure: names and small decisions (autopid_dtc_db_names.c, 2026-12-11) -- */
+
+/** A database's name: 1 to AP_DTC_DB_NAME_LEN - 1 characters of
+ *  A-Z a-z 0-9 _ and -. No path can be made of one. */
+bool ap_dtc_dbf_name_ok(const char *name);
+
+/** What a folder entry is to the store. */
+typedef enum
+{
+    AP_DBF_ENTRY_NO = 0,        /* a folder, no `<name>.db`, a bad name     */
+    AP_DBF_ENTRY_DB,            /* a database: @p base is its name          */
+    AP_DBF_ENTRY_TOO_LARGE,     /* `<name>.db` over AP_DTC_DB_STORED_MAX    */
+} ap_dbf_entry_t;
+
+/** Judge one entry of a database folder. @p base gets the name without
+ *  ".db" for a database and for a file that is too large, "" otherwise. */
+ap_dbf_entry_t ap_dtc_dbf_entry(const char *file, bool is_dir, size_t size,
+                                char base[AP_DTC_DB_NAME_LEN]);
+
+/** The 5 characters a database keys on: "P2463-1F" (a failure type from a
+ *  UDS source) is "P2463". False for a code that is no such thing (a J1939
+ *  "SPN110-0", anything shorter than 5). */
+bool ap_dtc_dbf_base_code(const char *code, char base[6]);
+
+/** Do descriptions looked up at @p at_ms under generation @p gen_then
+ *  still hold at @p now_ms under @p gen_now? Not after a store or a delete
+ *  (the generation moved), not after AP_DTC_DESC_CACHE_MS, not when the
+ *  clock went back. */
+bool ap_dtc_desc_cache_holds(bool valid, uint32_t gen_then, uint32_t gen_now,
+                             int64_t at_ms, int64_t now_ms);
+
+/** Decode a query value in place: `%XX` is its byte and `+` a space (a
+ *  page sends "catalyst system" as `catalyst%20system`; the HTTP server
+ *  hands the value over as it came). A `%00` is left out, a `%` that is
+ *  no escape stays. */
+void ap_query_decode(char *s);
 
 typedef void (*ap_dtc_db_line_fn)(void *ctx, const char *line, size_t len);
 /** Split @p buf[0..end) at newlines into lines for @p fn (no newline in
@@ -435,11 +486,26 @@ bool ap_dtc_db_lookup(const char *code, char *out, size_t out_cap);
 esp_err_t ap_dtc_db_list_json(cJSON **out);
 esp_err_t ap_dtc_db_search_json(const char *q, const char *db_name,
                                 int offset, int limit, cJSON **out);
-/** {"CODE":"desc"} under @p key for every one of the @p n codes (full
- *  report codes, "P2463-1F" is looked up as "P2463") with a hit. The
- *  caller holds no lock of its own: the codes are a copy. */
-void ap_dtc_db_desc_map(cJSON *parent, const char *key,
-                        const char (*codes)[AP_DTC_CODE_LEN], int n);
+/** The report's descriptions in two steps, with no heap block a poll:
+ *  ap_dtc_db_ask_begin() hands out room for AP_DTC_DBF_QUERY_MAX codes
+ *  (NULL before the init) and holds the store's lock on it; the caller
+ *  copies the codes in (full report codes, "P2463-1F" is looked up as
+ *  "P2463") and ap_dtc_db_ask_map() adds {"CODE":"desc"} under @p key for
+ *  every one of the first @p n with a hit, then lets the lock go. Every
+ *  begin needs its map call, with @p n 0 when there is nothing to ask. */
+typedef char ap_dtc_code_t[AP_DTC_CODE_LEN];
+ap_dtc_code_t *ap_dtc_db_ask_begin(void);
+void ap_dtc_db_ask_map(cJSON *parent, const char *key, int n);
+/** The descriptions of @p n codes (AP_DTC_DBF_QUERY_MAX at most): @p fn
+ *  for each in order, with NULL when no database has it. The files are
+ *  read once for all of them, and not at all while the last answer for
+ *  the same codes still holds (ap_dtc_desc_cache_holds): the page polls
+ *  the report every few seconds. */
+typedef void (*ap_dtc_db_desc_fn)(void *ctx, int idx, const char *desc);
+void ap_dtc_db_describe(const char (*codes)[AP_DTC_CODE_LEN], int n,
+                        ap_dtc_db_desc_fn fn, void *ctx);
+/** A store or a delete happened: what was looked up before is asked again. */
+void ap_dtc_db_changed(void);
 
 /* the stored files (autopid_dtc_db_files.c) */
 #define AP_DTC_DBF_QUERY_MAX (3 * AP_DTC_MAX)
@@ -448,22 +514,37 @@ void ap_dtc_db_desc_map(cJSON *parent, const char *key,
  *  inside the flash job: no waiting, no long work. */
 typedef void (*ap_dtc_dbf_hit_t)(void *ctx, int idx, const char *desc);
 
+void ap_dtc_dbf_init(void);
 void ap_dtc_dbf_lock(void);                  /* around a replace/delete  */
 void ap_dtc_dbf_unlock(void);
-bool ap_dtc_dbf_name_ok(const char *name);
 void ap_dtc_dbf_path(char *buf, size_t cap, const char *name, bool sd);
-/** List both folders (the card's only when mounted), at most AP_DTC_DB_MAX by
- *  name; hold the lock when a file is read next. ESP_ERR_TIMEOUT when a
- *  listing failed (the worker was
- *  refused); a missing folder and no card are normal. */
+/** The one listing every call works on (PSRAM, no heap a call): valid
+ *  while the caller holds the lock, from its ap_dtc_dbf_enum() on. */
+ap_dbf_set_t *ap_dtc_dbf_set(void);
+/** List both folders (the card's only when mounted), at most
+ *  AP_DTC_DB_MAX by name; hold the lock. ESP_ERR_TIMEOUT when the flash
+ *  worker was refused, ESP_FAIL when the flash folder could not be read; a
+ *  missing folder and no card are normal, and a card that cannot be
+ *  listed leaves the flash databases (`sd_error`). */
 esp_err_t ap_dtc_dbf_enum(ap_dbf_set_t *set, const char *match);
 /** Read each listed file's header into `entries` (a flash job a /data
- *  file, a card file in line). ESP_ERR_TIMEOUT when a worker was refused. */
+ *  file, a card file in line); a file that cannot be opened keeps -1.
+ *  ESP_ERR_TIMEOUT when the flash worker was refused. */
 esp_err_t ap_dtc_dbf_headers(ap_dbf_set_t *set);
 
-/** ESP_OK, ESP_FAIL (the header is wrong) or ESP_ERR_TIMEOUT (not read:
- *  the worker was refused). */
+/** ESP_OK, ESP_FAIL (the file was read and its header is wrong) or
+ *  ESP_ERR_TIMEOUT (not read: the worker was refused, or the file could
+ *  not be opened; that says nothing of the file). */
 esp_err_t ap_dtc_dbf_check(const char *name, bool sd, int entries);
+/** One stored file, for the jobs of a lookup and of a search: open it
+ *  (NULL when it cannot be), read @p len bytes at @p off with one seek
+ *  and one read (the pure code's reader; fewer at the file's end, -1 on an
+ *  error), and run @p fn for a file: a flash job for /data, in line for
+ *  the card (ESP_ERR_NO_MEM when the worker was refused). */
+FILE *ap_dtc_dbf_open(const ap_dbf_t *e);
+int ap_dtc_dbf_read_at(void *ctx, uint32_t off, char *buf, size_t len);
+esp_err_t ap_dtc_dbf_run(const ap_dbf_t *e, esp_err_t (*fn)(void *),
+                         void *arg);
 /** Look @p n codes up (5 characters, or 5 and "-xx"): each file opened
  *  once in name order (a flash job a /data file, a card file in line), the
  *  first hit of a code wins. */

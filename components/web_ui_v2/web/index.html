@@ -6657,13 +6657,14 @@ PAGES.dtc=async(view,sub)=>{
         /* with a card in the slot the file may go there (2026-12-03): nothing of a database stays in RAM either way */
         const to=l&&l.sd?await new Promise(res=>modal({title:"Where to store \""+name+"\"?",
           body:"Flash keeps it inside WiCAN. The SD card spares the flash, and a big database fits there more easily.",
-          actions:[{label:"Cancel",fn:()=>res(null)},{label:"SD card",fn:()=>res("sd")},{label:"Flash",kind:"pri",fn:()=>res("flash")}]})):"flash";
+          actions:[{label:"Cancel",fn:()=>res(null)},{label:"Store on the SD card",fn:()=>res("sd")},{label:"Store in flash",kind:"pri",fn:()=>res("flash")}]})):"flash";
         if(!to){e.target.value="";return;}
         try{const res=await fetch(API+"/api/autopid/dtc/db?name="+encodeURIComponent(name)+"&to="+to,{method:"POST",body:await f.arrayBuffer()});
           const j=await res.json().catch(()=>null);
           if(!res.ok)throw new Error((j&&j.error)||("HTTP "+res.status));
-          toast(`"${name}": ${j.entries} codes imported (${j.format})`,"ok");dbRefresh();}
-        catch(err){toast("Import failed: "+err.message,"err");}
+          toast(`"${name}": ${j.entries} codes imported (${j.format})`,"ok");dbRefresh();refresh();}
+        /* the list is read again after a failure too (2026-12-11): two of the device's answers say the file IS stored */
+        catch(err){toast("Import failed: "+err.message,"err");dbRefresh();}
         e.target.value="";}}));
     const q=h("input",{placeholder:"search code prefix or description…"});
     const results=h("div",{});
@@ -6694,7 +6695,8 @@ PAGES.dtc=async(view,sub)=>{
     dbEl.replaceChildren(sectionTools("DTC databases",[upBtn],
       dbs.length?dataTable([
         {label:"Name",get:d=>h("code",{},d.name)},
-        {label:"Codes",align:"right",get:d=>fmt.num(d.entries)},
+        /* a .db file that is no database (one copied to the card by hand) has no count (2026-12-11) */
+        {label:"Codes",align:"right",get:d=>d.unreadable?"not a database":fmt.num(d.entries)},
         {label:"Size",align:"right",get:d=>fmt.bytes(d.bytes)},
         {label:"Stored",get:d=>d.where==="sd"?"SD card":"Flash"},
         {label:"",get:d=>h("div",{class:"rowflex",style:"justify-content:flex-end"},
@@ -6703,6 +6705,7 @@ PAGES.dtc=async(view,sub)=>{
       ],dbs):lerr?h("div",{class:"empty"},lerr):h("div",{class:"empty"},"No databases: upload a code→description file (CSV, TSV, JSON, or plain text; up to "+(l?l.max:8)+" files"+(l&&l.sd?", in the flash or on the SD card":"")+"). Lower names win lookups (name an override \"0_mycar\")."),
       l&&l.sd_error?h("p",{class:"help"},"SD card could not be read"):null,
       l&&l.hidden>0?h("p",{class:"help"},l.hidden+" more databases not shown (limit "+l.max+")"):null,
+      l&&l.too_large>0?h("p",{class:"help"},l.too_large+(l.too_large>1?" files are":" file is")+" too large to be a database (over 2 MB) and left out"):null,
       h("div",{style:"margin-top:12px"},q),results));
   }
   await refresh();await dbRefresh();

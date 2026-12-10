@@ -33,7 +33,6 @@
 #include <stdio.h>
 #include <string.h>
 
-#include "esp_heap_caps.h"
 
 #include "cJSON.h"
 
@@ -259,14 +258,14 @@ static int copy_codes(const ap_dtc_report_t *r,
 static cJSON *report_json(bool with_desc)
 {
     cJSON *o = cJSON_CreateObject();
-    /* PSRAM, and only when the descriptions are asked for (2026-12-03) */
-    char (*dcodes)[AP_DTC_CODE_LEN] = with_desc ? heap_caps_malloc(
-        sizeof(*dcodes) * AP_DTC_DBF_QUERY_MAX, MALLOC_CAP_SPIRAM) : NULL;
+    /* only when the descriptions are asked for (2026-12-03): the store's
+       own room for the codes, no heap block a poll (2026-12-11) */
+    ap_dtc_code_t *dcodes = (with_desc && o != NULL) ? ap_dtc_db_ask_begin()
+                                                    : NULL;
     int dn = 0;
 
     if (o == NULL)
     {
-        heap_caps_free(dcodes);
         return NULL;
     }
 
@@ -302,7 +301,9 @@ static cJSON *report_json(bool with_desc)
     /* database enrichment: {"desc":{"P0420":"Catalyst …"}} for every
        report code with a hit (arrays stay untouched, no breakage). The
        codes are copied here; the lookups read files (flash jobs) and run
-       after the report lock is let go (2026-12-03) */
+       after the report lock is let go (2026-12-03). The files are read
+       only when the codes or the databases changed, or after
+       AP_DTC_DESC_CACHE_MS (2026-12-11: the page polls this) */
     if (dcodes != NULL && r->valid)
     {
         dn = copy_codes(r, dcodes);
@@ -310,13 +311,10 @@ static cJSON *report_json(bool with_desc)
 
     ap_dtc_report_unlock();
 
-    if (dn > 0)
+    if (dcodes != NULL)
     {
-        ap_dtc_db_desc_map(o, "desc", (const char (*)[AP_DTC_CODE_LEN])dcodes,
-                           dn);
+        ap_dtc_db_ask_map(o, "desc", dn);
     }
-
-    heap_caps_free(dcodes);
 
     return o;
 }

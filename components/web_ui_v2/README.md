@@ -642,6 +642,24 @@ Preview: `mock_api.js` serves the real `/api/autopid/dtc` shape (presets
 `window.__mockPreset.dtc = "obd" | "wwh"`) and an ISO 27145 van for the
 detection (`detect: "wwh"`). Probe: `probe_wwh.mjs` (38 checks).
 
+- **Code databases, in flash or on the SD card (2026-12-03, components pull
+  request 22; our part 2026-12-11).** Trouble Codes > Code databases: with
+  a card in the slot an upload asks where it goes ("Store on the SD card" /
+  "Store in flash": the two buttons of a dialog the user opened by picking
+  a file, each named for what it does), and the list has a Stored column.
+  The search field sends one search at a time (each numbered, an answer
+  that is not the latest dropped, "searching…" while it waits) and says
+  when some files could not be read. Lines under the list: the card could
+  not be read, databases beyond the eight not shown, and (2026-12-11)
+  files too large to be a database left out (`too_large`). A `.db` file
+  that is no database reads "not a database" in the Codes column
+  (`unreadable`; the device printed -1 before). The list is read again
+  after a failed upload too: two of the device's answers say the file is
+  stored all the same. A search with a space finds its lines since the
+  device decodes the query (2026-12-11). Probe: `probe_dtc_db.mjs` (13
+  checks, the mock preset `dtcDb`); on the unit `.\test.ps1 dtcdb` judges
+  the routes.
+
 ### Pause VPN per network (2026-10-11, issue #976)
 
 The flags live with the networks under Settings > WiFi > Station: the schema-driven

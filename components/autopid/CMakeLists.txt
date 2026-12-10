@@ -62,6 +62,8 @@ idf_component_register(
          "autopid_dtc_db_codec.c"
          "autopid_dtc_db_find.c"
          "autopid_dtc_db_files.c"
+         "autopid_dtc_db_search.c"
+         "autopid_dtc_db_names.c"
          "autopid_dtc_db.c"
          "autopid_dbc_codec.c"
          "autopid_dbc.c"

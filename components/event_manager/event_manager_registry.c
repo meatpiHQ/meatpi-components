@@ -50,6 +50,7 @@ static struct
 {
     const char     *name;       /* exact, or prefix when ending in '.'   */
     em_value_read_t read;
+    em_value_age_t  age;        /* or NULL: the provider does not say    */
 } s_values[EM_VALUES_MAX] EXT_RAM_BSS_ATTR;
 static int s_n_values;
 
@@ -117,8 +118,97 @@ esp_err_t event_manager_register_value(const char *name,
 
     s_values[s_n_values].name = name;
     s_values[s_n_values].read = read;
+    s_values[s_n_values].age = NULL;
     s_n_values++;
     return ESP_OK;
+}
+
+esp_err_t event_manager_register_value_age(const char *name,
+                                           em_value_age_t age)
+{
+    for (int i = 0; i < s_n_values; i++)
+    {
+        if (strcmp(s_values[i].name, name) == 0)
+        {
+            s_values[i].age = age;
+            return ESP_OK;
+        }
+    }
+
+    return ESP_ERR_NOT_FOUND;
+}
+
+/* the entry that resolves @p name: an exact name wins over a prefix */
+static int value_entry(const char *name)
+{
+    for (int i = 0; i < s_n_values; i++)
+    {
+        if (strcmp(s_values[i].name, name) == 0)
+        {
+            return i;
+        }
+    }
+
+    for (int i = 0; i < s_n_values; i++)
+    {
+        size_t plen = strlen(s_values[i].name);
+
+        if (s_values[i].name[plen - 1] == '.' &&
+            strncmp(s_values[i].name, name, plen) == 0)
+        {
+            return i;
+        }
+    }
+
+    return -1;
+}
+
+/* event_manager_reapply(): one action pending, taken by the dispatcher */
+static portMUX_TYPE s_reapply_mux = portMUX_INITIALIZER_UNLOCKED; /* internal */
+static char s_reapply[EM_NAME_LEN];
+static int64_t s_reapply_us; /* when it was asked (2026-12-03) */
+
+void event_manager_reapply(const char *action)
+{
+    if (action == NULL || strlen(action) >= sizeof(s_reapply))
+    {
+        return;
+    }
+
+    portENTER_CRITICAL(&s_reapply_mux);
+    strcpy(s_reapply, action);
+    s_reapply_us = esp_timer_get_time();
+    portEXIT_CRITICAL(&s_reapply_mux);
+}
+
+bool em_reapply_take(char *out, size_t out_len, int64_t *since_us)
+{
+    bool due;
+
+    portENTER_CRITICAL(&s_reapply_mux);
+    due = s_reapply[0] != '\0' && strlen(s_reapply) < out_len;
+
+    if (due)
+    {
+        strcpy(out, s_reapply);
+        *since_us = s_reapply_us;
+    }
+
+    s_reapply[0] = '\0';
+    portEXIT_CRITICAL(&s_reapply_mux);
+    return due;
+}
+
+esp_err_t em_value_age(const char *name, uint32_t *age_ms)
+{
+    int i = value_entry(name);
+
+    if (i < 0 || s_values[i].age == NULL)
+    {
+        return ESP_ERR_NOT_SUPPORTED;
+    }
+
+    return s_values[i].age(name, age_ms);
 }
 
 /* ---- lookups -------------------------------------------------------------------------- */
@@ -138,27 +228,9 @@ const em_action_t *em_find_action(const char *name)
 
 esp_err_t em_value_resolve(const char *name, char *out, size_t out_len)
 {
-    /* exact names win over prefixes */
-    for (int i = 0; i < s_n_values; i++)
-    {
-        if (strcmp(s_values[i].name, name) == 0)
-        {
-            return s_values[i].read(name, out, out_len);
-        }
-    }
+    int i = value_entry(name);
 
-    for (int i = 0; i < s_n_values; i++)
-    {
-        size_t plen = strlen(s_values[i].name);
-
-        if (s_values[i].name[plen - 1] == '.' &&
-            strncmp(s_values[i].name, name, plen) == 0)
-        {
-            return s_values[i].read(name, out, out_len);
-        }
-    }
-
-    return ESP_ERR_NOT_FOUND;
+    return (i < 0) ? ESP_ERR_NOT_FOUND : s_values[i].read(name, out, out_len);
 }
 
 bool em_selector_known(const char *selector)
@@ -346,6 +418,15 @@ cJSON *em_core_rules_json(void)
         cJSON_AddBoolToObject(o, "asleep", rules[r].asleep);
         cJSON_AddBoolToObject(o, "wake_car", rules[r].wake_car);
         cJSON_AddBoolToObject(o, "active", st->active);
+        /* a hold running (2026-12-03): seconds to the undo, >= 0, else -1 */
+        int64_t left_us = (int64_t)rules[r].hold_ms * 1000 -
+                          (now - st->release_us);
+
+        cJSON_AddNumberToObject(o, "undo_in_s",
+                                (st->active && st->release_us != 0)
+                                    ? (double)((left_us > 0 ? left_us : 0) /
+                                               1000000)
+                                    : -1);
         cJSON_AddNumberToObject(o, "fired", st->fired);
         cJSON_AddNumberToObject(o, "last_fired_age_s",
                                 st->last_fired_us

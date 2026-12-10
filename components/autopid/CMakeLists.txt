@@ -17,6 +17,8 @@ idf_component_register(
          "autopid_identify.c"
          "autopid_transport_obd.c"
          "autopid_filter.c"
+         "autopid_hs.c"
+         "autopid_hs_core.c"
          "autopid_config.c"
          "autopid_config_file.c"
          "autopid_sched.c"

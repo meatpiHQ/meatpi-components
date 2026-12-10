@@ -45,6 +45,10 @@ extern "C" {
 /** The `enabled` setting as it stands now (autopid_stop() clears it). */
 bool ap_core_enabled(void);
 
+/** ap_sched_chip_quiet() on the tables of the moment, under the core lock;
+ *  a filter the CAN interface feeds (autopid_hs.h) needs no chip. */
+bool ap_core_chip_quiet(bool *groups_off);
+
 /** The counters behind autopid_stats(): the task owns `running`, the poll
  *  counts and `last_poll_us`; the config loader owns the `*_loaded` ones. */
 autopid_stats_t *ap_core_stats(void);

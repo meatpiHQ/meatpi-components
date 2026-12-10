@@ -109,6 +109,15 @@ typedef struct
     /* "May wake the car": a rule whose action reaches the car needs it on
        top of `asleep` */
     bool         wake_car;
+    /* 2026-12-03 (GitHub issue #1048: a group polled only while the car
+       says so is a while-rule): the undo waits this long after the
+       conditions stop holding, and does not come when they hold again
+       meanwhile (a blip; the time a car's modules stay awake) */
+    uint32_t     hold_ms;
+    /* a live value older than this does not hold (a bus gone quiet leaves
+       its last "on" behind); 0 = any age. Needs a provider that knows the
+       age (event_manager_register_value_age), else every value is fresh */
+    uint32_t     fresh_ms;
 } em_rule_t;
 
 /** Per-rule runtime state (RAM only; `changed` is per-boot by design). */
@@ -127,6 +136,13 @@ typedef struct
     int64_t    last_fired_us;   /* 0 = never                              */
     em_event_t last_ev;         /* undo rules: the event that (re)armed
                                    them, re-checked against live values */
+    bool       ev_failed;       /* the last event's conditions failed    */
+    int64_t    release_us;      /* hold_ms: the conditions stopped holding
+                                   at, the undo waits; 0 = not waiting    */
+    bool       let_go_stale;    /* undone for a value's age alone: the
+                                   pass between events applies the rule
+                                   again when the value is back as it was
+                                   (2026-12-11)                           */
 } em_rule_state_t;
 
 /** Settings-applied timer config (the engine owns the esp_timer handles). */
@@ -193,6 +209,21 @@ bool em_rule_has_live(const em_rule_t *r);
  *  live-value conditions (never `changed`, never trigger fields, those
  *  move only with a new event), against the stored last_ev. True when
  *  there is nothing live to re-check. */
+/** Every condition is a live value the pass between events can judge
+ *  (none on the trigger's own field, none `changed`), and there is one. */
+bool em_rule_all_live(const em_rule_t *r);
+
+/** What the live-value conditions say now. */
+typedef enum
+{
+    EM_LIVE_HOLDS = 0,  /* every one holds, on a value young enough        */
+    EM_LIVE_STALE,      /* none fails, but a value is older than fresh_ms  */
+    EM_LIVE_FAILS,      /* one fails on a value that is young enough       */
+} em_live_t;
+
+em_live_t em_rule_live(const em_rule_t *r, const em_rule_state_t *st,
+                       em_tpl_resolver_t resolver);
+
 bool em_rule_live_holds(const em_rule_t *r, const em_rule_state_t *st,
                         em_tpl_resolver_t resolver);
 
@@ -209,7 +240,7 @@ typedef enum
 } em_step_t;
 
 em_step_t em_rule_step(const em_rule_t *r, em_rule_state_t *st, bool holds,
-                       const em_event_t *ev);
+                       const em_event_t *ev, int64_t now_us);
 
 /** The engine's whole per-event decision for one rule: selector + `match`
  *  filter, `when` (live values through @p resolver), the while-rule step,
@@ -233,8 +264,24 @@ em_step_t em_rule_decide_min(const em_rule_t *r, em_rule_state_t *st,
 /** The dispatcher's periodic pass over ACTIVE while-rules with live
  *  conditions: true (and st->active cleared) when the undo is due, the
  *  caller runs the action with undo against st->last_ev. */
+/** Between events: a while rule that em_rule_recheck() undid for a
+ *  value's age alone (`let_go_stale`) and whose live conditions hold again
+ *  on young values. True = apply the action again (then
+ *  em_rule_applied()). Without it such a rule stayed off for good when
+ *  the value came back as it was: a value is announced when it changes,
+ *  so no event came (2026-12-11; the rule of GitHub issue #1048). A value
+ *  that is back and fails ends the wait. Pure. */
+bool em_rule_rearm(const em_rule_t *r, em_rule_state_t *st, int64_t now_us,
+                   em_tpl_resolver_t resolver);
+
 bool em_rule_recheck(const em_rule_t *r, em_rule_state_t *st,
-                     em_tpl_resolver_t resolver);
+                     int64_t now_us, em_tpl_resolver_t resolver);
+
+/** The age of a live value (2026-12-03, a rule's fresh_ms): ESP_OK and
+ *  @p age_ms, or an error when its provider does not say (then it counts
+ *  as fresh). The engine sets the registry's; the host tests their own. */
+typedef esp_err_t (*em_age_reader_t)(const char *name, uint32_t *age_ms);
+void em_eval_set_age_reader(em_age_reader_t reader);
 
 /** `undo` is only valid on actions that can reverse themselves; the
  *  settings validator supplies the registry lookup. Error names the rule. */
@@ -400,6 +447,13 @@ bool em_exec_action(const em_action_t *action, cJSON *with,
                     const em_event_t *ev, int rule, int kept);
 int em_events_waiting(void);
 const em_rule_state_t *em_rule_state(int r);  /* NULL past the table */
+em_rule_state_t *em_rule_state_rw(int r);     /* the dispatcher's own */
+/** Render the rule's `with` and run (inline) or queue (blocking) its
+ *  action; @p undo = its undo. True = ran OK or was queued. */
+bool em_run_action(const em_rule_t *rule, int r, const em_event_t *ev,
+                   bool undo);
+/** The pass between events (event_manager_recheck.c). Dispatcher only. */
+void em_recheck_pass(void);
 int em_jobs_active(void);       /* blocking actions queued or running */
 
 /* ---- registry half (event_manager_registry.c): registries, the log
@@ -408,6 +462,12 @@ int em_jobs_active(void);       /* blocking actions queued or running */
 
 const em_action_t *em_find_action(const char *name);
 esp_err_t em_value_resolve(const char *name, char *out, size_t out_len);
+/** A live value's age (its provider's age reader), for a rule's fresh_ms */
+esp_err_t em_value_age(const char *name, uint32_t *age_ms);
+
+/** The action event_manager_reapply() asked for, once: true and its name in
+ *  @p out and when it was asked in @p since_us (dispatcher, 2026-12-03). */
+bool em_reapply_take(char *out, size_t out_len, int64_t *since_us);
 void em_ring_append(const em_event_t *ev, uint16_t fired);
 int em_source_count(void);
 int em_action_count(void);

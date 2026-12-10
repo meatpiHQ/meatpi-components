@@ -72,6 +72,10 @@ void run_test_hold_tests(void);
 /* test_cut.c: a reply longer than a row reads (issue #1114): 70 frames
    whole, the cut said at each of the three sizes, a row named once */
 void run_cut_tests(void);
+/* test_hs.c: the car's own bus's filters read by WiCAN's CAN interface
+   (issue #1109): which, the subscription per width, a frame's filter, when
+   a frame is evaluated */
+void run_hs_tests(void);
 
 /* ---- helpers ----------------------------------------------------------------- */
 
@@ -2184,6 +2188,7 @@ void app_main(void)
     run_group_default_tests();
     run_test_hold_tests();
     run_cut_tests();
+    run_hs_tests();
 
     UNITY_END();
 }

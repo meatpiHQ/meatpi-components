@@ -311,17 +311,35 @@ cJSON *em_render_action(const em_rule_t *rule, const em_event_t *ev, bool undo)
 
     render_with(with, ev, s_render, sizeof(s_render));
 
-    /* "asleep" is the engine's word, added for a rule that runs while the
-       unit sleeps (event_manager_asleep.c): never the rule's own, however
-       often a hand-written `with` carries the key */
-    while (cJSON_GetObjectItemCaseSensitive(with, "asleep") != NULL)
+    /* "asleep", "hold" and "undo" are the engine's words: "asleep" is
+       added for a rule that runs while the unit sleeps
+       (event_manager_asleep.c), "hold" and "undo" below (2026-12-03).
+       Never the rule's own, however often a hand-written `with` carries
+       the key (a `with` that kept one could take a hold nobody lets go,
+       or let go another rule's) */
+    static const char *const ENGINE_KEYS[] = { "asleep", "hold", "undo" };
+
+    for (size_t k = 0; k < sizeof(ENGINE_KEYS) / sizeof(ENGINE_KEYS[0]); k++)
     {
-        cJSON_DeleteItemFromObjectCaseSensitive(with, "asleep");
+        while (cJSON_GetObjectItemCaseSensitive(with, ENGINE_KEYS[k]) != NULL)
+        {
+            cJSON_DeleteItemFromObjectCaseSensitive(with, ENGINE_KEYS[k]);
+        }
+    }
+
+    /* a while rule applies its action: "hold" lets an action that can undo
+       count the rules that hold it (2026-12-03: two while rules on one
+       group, OR, keep it on until the last lets go); its undo: "undo" */
+    if ((undo || rule->undo) &&
+        cJSON_AddBoolToObject(with, undo ? "undo" : "hold", true) == NULL)
+    {
+        cJSON_Delete(with);
+        s_stats.action_errors++;
+        return NULL;
     }
 
     if (undo)
     {
-        cJSON_AddBoolToObject(with, "undo", true);
         ESP_LOGI(TAG, "%s: conditions no longer hold, undoing %s",
                  rule->name, rule->action);
     }
@@ -380,9 +398,9 @@ bool em_exec_action(const em_action_t *action, cJSON *with,
 }
 
 /** Render the rule's `with` and run (inline) or queue (blocking) its
- *  action. True = ran OK or was queued. */
-static bool run_action(const em_rule_t *rule, int r, const em_event_t *ev,
-                       bool undo)
+ *  action. True = ran OK or was queued. Dispatcher only. */
+bool em_run_action(const em_rule_t *rule, int r, const em_event_t *ev,
+                   bool undo)
 {
     const em_action_t *action = em_find_action(rule->action);
 
@@ -438,14 +456,14 @@ static void dispatch_one(const em_event_t *ev)
                                &suppressed))
         {
             case EM_STEP_RUN:
-                if (run_action(rule, r, ev, false))
+                if (em_run_action(rule, r, ev, false))
                 {
                     em_rule_applied(rule, st);
                     fired |= (uint16_t)(1u << r);
                 }
                 break;
             case EM_STEP_UNDO:
-                if (run_action(rule, r, ev, true))
+                if (em_run_action(rule, r, ev, true))
                 {
                     fired |= (uint16_t)(1u << r);
                 }
@@ -463,28 +481,12 @@ static void dispatch_one(const em_event_t *ev)
     em_ring_append(ev, fired);
 }
 
-/** Between events: an ACTIVE undo rule whose live-value conditions no
- *  longer hold gets its undo, its trigger may stay silent (SOC drifting
- *  down while CHARGING never changes). Runs every EM_RECHECK_US. */
-static void recheck_active(void)
+const em_rule_state_t *em_rule_state(int r)
 {
-    const em_rule_t *rules = em_settings_rules();
-
-    /* not while the unit sleeps or is awake only to send: a rule without
-       `asleep` is not looked at then, and one with it has no undo */
-    for (int r = 0; r < em_rule_count() &&
-                    em_asleep_mode(NULL) == EVENT_MANAGER_AWAKE; r++)
-    {
-        em_rule_state_t *st = &s_rule_state[r];
-
-        if (em_rule_recheck(&rules[r], st, em_value_resolve))
-        {
-            (void)run_action(&rules[r], r, &st->last_ev, true);
-        }
-    }
+    return (r >= 0 && r < EM_RULES_MAX) ? &s_rule_state[r] : NULL;
 }
 
-const em_rule_state_t *em_rule_state(int r)
+em_rule_state_t *em_rule_state_rw(int r)
 {
     return (r >= 0 && r < EM_RULES_MAX) ? &s_rule_state[r] : NULL;
 }
@@ -513,7 +515,7 @@ static void dispatcher_task(void *arg)
         if (now - last_check_us >= EM_RECHECK_US)
         {
             last_check_us = now;
-            recheck_active();
+            em_recheck_pass();
         }
     }
 }
@@ -550,6 +552,7 @@ esp_err_t event_manager_init(void)
         { "event_manager", ESP_LOG_INFO };
 
     log_manager_register(&LOG_DESC);
+    em_eval_set_age_reader(em_value_age); /* a rule's fresh_s (2026-12-03) */
 
     if (s_q == NULL)
     {

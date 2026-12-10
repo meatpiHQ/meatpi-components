@@ -210,20 +210,51 @@ static esp_err_t act_group(const cJSON *with, const em_event_t *trigger)
         return ESP_ERR_INVALID_ARG;
     }
 
-    /* the engine's undo of a "while" rule: back to the configured state */
+    /* the engine's undo of a "while" rule: back to the configured state
+       when it was the last rule holding the group (2026-12-03: two while
+       rules on one group are an OR; the first to let go used to switch
+       the group back while the other still held) */
     if (cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(with, "undo")))
     {
+        bool last = true;
+        esp_err_t e = autopid_group_hold(group->valuestring, false, &last);
+
+        if (e != ESP_OK || !last)
+        {
+            return e;
+        }
+
         return autopid_group_restore(group->valuestring);
     }
 
+    /* validate first, then take the hold (2026-12-03: a refused `with` must
+       not leave a hold nobody releases) */
     if (!cJSON_IsBool(enabled))
     {
         return ESP_ERR_INVALID_ARG;
     }
 
-    return autopid_group_set(group->valuestring, cJSON_IsTrue(enabled),
-                             cJSON_IsNumber(period)
-                                 ? (int32_t)period->valuedouble : -1);
+    bool held = false;
+
+    if (cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(with, "hold")))
+    {
+        bool last = false;
+
+        held = (autopid_group_hold(group->valuestring, true, &last) == ESP_OK);
+    }
+
+    esp_err_t err = autopid_group_set(group->valuestring, cJSON_IsTrue(enabled),
+                                      cJSON_IsNumber(period)
+                                          ? (int32_t)period->valuedouble : -1);
+
+    if (err != ESP_OK && held)
+    {
+        bool last = false;
+
+        (void)autopid_group_hold(group->valuestring, false, &last);
+    }
+
+    return err;
 }
 
 /* ---- DTC events + actions (TASK_dtc.md §7) ------------------------------------- */
@@ -348,6 +379,25 @@ static esp_err_t dtc_value_read(const char *key, char *out, size_t out_len)
     }
 
     return ESP_ERR_NOT_FOUND;
+}
+
+/* ${autopid.<param>}'s age (2026-12-03): a while-rule's fresh_s ignores a
+   value the bus stopped sending (a quiet bus leaves its last "on" behind) */
+static esp_err_t value_age(const char *name, uint32_t *age_ms)
+{
+    double value = 0;
+    int64_t ts = 0;
+
+    if (strncmp(name, "autopid.", 8) != 0 || strcmp(name, "autopid.data") == 0 ||
+        autopid_get_value(name + 8, &value, &ts) != ESP_OK || ts <= 0)
+    {
+        return ESP_ERR_NOT_FOUND;
+    }
+
+    int64_t age = (esp_timer_get_time() - ts) / 1000;
+
+    *age_ms = (age < 0) ? 0 : (age > UINT32_MAX) ? UINT32_MAX : (uint32_t)age;
+    return ESP_OK;
 }
 
 static esp_err_t value_read(const char *name, char *out, size_t out_len)
@@ -553,4 +603,5 @@ void ap_events_register(void)
     ap_send_events_register(); /* can.send (autopid_send.c) */
     (void)event_manager_register_value("autopid.data", value_read);
     (void)event_manager_register_value("autopid.", value_read);
+    (void)event_manager_register_value_age("autopid.", value_age);
 }

@@ -660,6 +660,33 @@ detection (`detect: "wwh"`). Probe: `probe_wwh.mjs` (38 checks).
   checks, the mock preset `dtcDb`); on the unit `.\test.ps1 dtcdb` judges
   the routes.
 
+- **Groups, and rules that hold them (2026-12-11, GitHub issue #1048;
+  after pull request 21 of overkillthemighty).** Automate > Parameters has
+  a Groups tab (`grpPane()`): a card a group with its rate, "Switched on at
+  start and after Apply", its rows, the rules that switch it and what the
+  unit says of it now ("Polling", "Polling, stops in N s" from a rule's
+  `undo_in_s`, "Switched off"). A row's Group is a select of the groups (a
+  name that matches none reads "name (no such group)"). "Poll only
+  while..." asks, then switches the group off at start, applies the
+  Parameters page and opens the rule builder with a while rule on
+  `autopid.group` filled in (`hold_s` 60, `fresh_s` 120). Its dialog says
+  all of that (it applies every change of the page, and the group stays
+  off until the rule is saved), it stops and puts the group back when the
+  apply did not work (`saveCfg()` says whether the tables reached the
+  unit), and it leaves no draft behind when the page is not left. A group
+  that a rule switches cannot be removed (the button says which rule). The
+  editor's explanations and the rule builder's two rows for a while rule
+  ("Wait before undoing (s)", "Ignore values older than (s)") sit in info
+  bubbles. The rule builder offers the values of CAN filters too (a power
+  mode is usually one; only the rows' values were listed).
+- **Automate > Settings: "Read main-bus filters with the CAN interface"**
+  (`filters_via_can`, 2026-12-11, GitHub issue #1109) is behind "Show
+  advanced". Its help says what the user gets (a message the car sends
+  only once is not missed) and what it needs (the CAN interface on at the
+  car's bit rate). Probes: `probe_groups.mjs` (27 checks),
+  `probe_automate.mjs`, `probe_rules.mjs`; on the unit
+  `.\test.ps1 grouprules` judges the rule and the feed, not the page.
+
 ### Pause VPN per network (2026-10-11, issue #976)
 
 The flags live with the networks under Settings > WiFi > Station: the schema-driven

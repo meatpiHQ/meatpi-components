@@ -4,6 +4,7 @@ idf_component_register(
          "event_manager_registry.c"
          "event_manager_rules.c"
          "event_manager_eval.c"
+         "event_manager_recheck.c"
          "event_manager_template.c"
          "event_manager_defer.c"
          "event_manager_asleep.c"

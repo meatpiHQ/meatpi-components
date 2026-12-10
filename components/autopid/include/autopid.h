@@ -75,6 +75,11 @@ esp_err_t autopid_group_set(const char *group, bool enabled,
  *  `autopid.group` rule action (a "while" rule ending). */
 esp_err_t autopid_group_restore(const char *group);
 
+/** A while rule's hold on @p group (2026-12-03): take = one more rule holds
+ *  it, else one lets go; @p last = none is left, the caller restores the
+ *  configured state. */
+esp_err_t autopid_group_hold(const char *group, bool take, bool *last);
+
 /**
  * The live value snapshot as a cJSON object: the LEGACY autopid_data
  * shape ({"ParamName": value, ...}) so existing dashboards keep working;

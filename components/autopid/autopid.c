@@ -48,11 +48,13 @@
 #include "battery_monitor.h"
 #include "sleep_manager.h"
 #include "dev_status_manager.h"
+#include "event_manager.h" /* event_manager_reapply (2026-12-03) */
 #include "log_manager.h"
 #include "obd_chip.h"
 
 #include "expression_parser.h"
 
+#include "autopid_hs.h"
 #include "autopid_private.h"
 #include "autopid_poller.h"
 #include "autopid_runner_private.h" /* ap_base_proto */
@@ -142,6 +144,10 @@ static void arm_scheduler(void)
     ap_runner_j1939_reset(); /* row indexes changed: publish afresh */
     ap_cut_reset();          /* ... and a row's cut reply is due in the log */
     s_tables_new = true;     /* ... and the chip rows send their inits again */
+    /* every group is back to its configured state: the while rules that hold
+       a group switch it again (2026-12-03, a group polled only while the car
+       says so; its hold count starts afresh with the tables) */
+    event_manager_reapply("autopid.group");
     s_stats.params_loaded = s_cfg.n_params;
     s_stats.pids_loaded = s_cfg.n_pids;
     s_stats.filters_loaded = s_cfg.n_filters;
@@ -328,6 +334,16 @@ esp_err_t autopid_stop(void)
 /* ---- runtime group control (autopid_group.c) and the poller task
    (autopid_poller.c) borrow the core's lock and tables through these;
    ap_core_wake / ap_core_scan_pause live with the task ------------------ */
+
+bool ap_core_chip_quiet(bool *groups_off)
+{
+    ap_core_lock();
+
+    bool quiet = ap_sched_chip_quiet(&s_sched, &s_cfg, ap_hs_takes, groups_off);
+
+    ap_core_unlock();
+    return quiet;
+}
 
 void ap_core_lock(void)
 {

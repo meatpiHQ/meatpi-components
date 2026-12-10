@@ -53,6 +53,7 @@
 
 #include "obd_gate.h"
 #include "autopid_bus.h"
+#include "autopid_hs.h"
 #include "autopid_private.h"
 #include "autopid_poller.h"
 #include "autopid_transport.h"
@@ -133,6 +134,14 @@ static void turn_off(void)
         ap_be()->turn_end();
         s_turn = false;
     }
+}
+
+/* nothing to do for @p ticks */
+static void poller_idle(TickType_t ticks)
+{
+    dev_status_manager_set(DEV_STATUS_BIT_AUTOPID_IDLE);
+    turn_off();
+    ulTaskNotifyTake(pdTRUE, ticks);
 }
 
 /* ---- the poller task --------------------------------------------------------------- */
@@ -290,6 +299,16 @@ static void poller_task(void *arg)
             }
         }
 
+        /* the chip has no row to ask (ap_sched_chip_quiet): quiet; and that
+           because a group is switched off (an automation, or at start):
+           then nothing is asked of the car at all, no periodic scan and no
+           first contact either (2026-12-11, GitHub issue #1048) */
+        bool groups_off = false;
+        bool quiet = ap_core_chip_quiet(&groups_off);
+        bool gated_off = quiet && groups_off;
+
+        ap_hs_update(s_params_copy, s_paused_voltage); /* car's-bus filters */
+
         if (s_bus_out && !s_paused_client && !s_paused_chip_fw &&
             (!ap_core_enabled() || s_paused_voltage || s_scan_pause ||
              s_paused_diag))
@@ -312,7 +331,8 @@ static void poller_task(void *arg)
          * without enabled; TASK_dtc.md §5). Voltage pause gates it: a
          * weak battery is no time for bus traffic; the client pause too. */
         if (!s_paused_voltage && !s_scan_pause && !s_paused_client &&
-            !s_paused_diag && !s_paused_chip_fw && !sleep_manager_short_wake())
+            !s_paused_diag && !s_paused_chip_fw && !gated_off &&
+            !sleep_manager_short_wake())
         {
             ap_dtc_periodic_check();
         }
@@ -370,9 +390,7 @@ static void poller_task(void *arg)
         if (classes == 0)
         {
             stats->running = false;
-            dev_status_manager_set(DEV_STATUS_BIT_AUTOPID_IDLE);
-            turn_off();
-            ulTaskNotifyTake(pdTRUE, AP_IDLE_WAIT);
+            poller_idle(AP_IDLE_WAIT);
             continue;
         }
 
@@ -450,22 +468,22 @@ static void poller_task(void *arg)
                and its own init are due again (the baseline goes back first
                when the old rows moved the chip) */
             ap_runner_reset();
+            ap_hs_tables_new();
         }
 
-        if (chip_i < 0)
+        if (chip_i < 0 && !gated_off)
         {
             /* the chip has no row to poll (empty tables, or a table of
                passive rows only): first contact's probe stands in for the
-               poll, paced by itself */
+               poll, paced by itself; not while its rows wait for their
+               groups (2026-12-11) */
             ap_runner_idle();
         }
 
         if (i < 0)
         {
             stats->running = false;
-            dev_status_manager_set(DEV_STATUS_BIT_AUTOPID_IDLE);
-            turn_off();
-            ulTaskNotifyTake(pdTRUE, AP_IDLE_WAIT);
+            poller_idle(AP_IDLE_WAIT);
             continue;
         }
 
@@ -476,7 +494,8 @@ static void poller_task(void *arg)
             int64_t wait_us = due - now;
             TickType_t ticks = pdMS_TO_TICKS((wait_us / 1000) + 1);
 
-            if (chip_ok && ap_runner_kline_keep_due((uint32_t)(wait_us / 1000)))
+            if (chip_ok && !quiet &&
+                ap_runner_kline_keep_due((uint32_t)(wait_us / 1000)))
             {
                 /* a K-line session ends by itself when nothing is asked for
                    five seconds: one short request in time (a busy window,
@@ -487,10 +506,7 @@ static void poller_task(void *arg)
                 continue;
             }
 
-            dev_status_manager_set(DEV_STATUS_BIT_AUTOPID_IDLE);
-            turn_off();
-            ulTaskNotifyTake(pdTRUE,
-                             (ticks > AP_IDLE_WAIT) ? AP_IDLE_WAIT : ticks);
+            poller_idle((ticks > AP_IDLE_WAIT) ? AP_IDLE_WAIT : ticks);
             continue; /* re-evaluate: config/groups may have changed */
         }
 
@@ -536,15 +552,19 @@ static void poller_task(void *arg)
                 poller_base_back(true);
             }
 
-            ok = is_pid ? ap_runner_run(&pid_copy, i, params_copy)
-                        : ap_runner_run_filter(&flt_copy, params_copy);
+            /* fed by the CAN controller: ok = a frame since its last turn */
+            bool hs = is_filter && ap_hs_takes(&flt_copy);
+
+            ok = hs       ? ap_hs_heard(i - cfg->n_pids)
+               : is_pid   ? ap_runner_run(&pid_copy, i, params_copy)
+                          : ap_runner_run_filter(&flt_copy, params_copy);
 
             if (ok)
             {
                 stats->polls_ok++;
                 s_last_ok_us = esp_timer_get_time();
 
-                if (!on_bus)
+                if (!on_bus && !hs)
                 {
                     ap_guard_proven(); /* an answer proves the bitrate */
                 }

@@ -21,6 +21,11 @@ SOURCES ──publish──▶ queue ──dispatcher──▶ match/when/cooldo
 - `event_manager_declare_source(decl)` / `_register_action(action)` /
   `_register_value(name, read)`: the three registries (static writes, any
   time after the component's own init; a name ending in `.` is a prefix).
+- `event_manager_register_value_age(name, age)` (2026-12-03): the age of a
+  registered value's values, for a while-rule's `fresh_s`; optional.
+- `event_manager_reapply(action)` (2026-12-03): the owner of what active
+  while rules set has reset it (AutoPID after new tables); the dispatcher
+  runs those rules' action again on its next pass. Any task, never blocks.
 - `event_manager_publish(ev)`: copy into the queue, never blocks
   (drop-oldest when full).
 - `event_manager_rule_match_values(selector, key, out, max)`: a hot source's
@@ -119,8 +124,61 @@ trigger event, or on the dispatcher's 1 s re-check of the live-value
 conditions (the trigger may stay silent while SOC drifts). Only
 actions declared `undoable` accept it (validation rejects the rest):
 `autopid.group` restores the group's configured enable + rate,
-`led.indicate` clears. Two while-rules on the same group: the last
-undo restores the CONFIGURED state, not the other rule's override.
+`led.indicate` clears. A while rule's action carries `"hold": true`
+when it is applied (2026-12-03), so an action can count the rules that
+hold it: `autopid.group` restores a group's configured state only when
+the LAST while rule holding it lets go. Two while rules on one group are
+an OR (until then the first undo switched the group back while the other
+still held). `event_manager_reapply(action)` (2026-12-03): an owner that
+reset what its active while rules set (new AutoPID tables put every group
+back to its configured state) has the dispatcher run their action again
+on its next 1 s pass, except a rule that already ran its action since the
+request (2026-12-03: its hold would count twice). A rule's own `hold` or
+`undo` key in `with` is dropped: only the engine sets them. `undo_in_s`
+never reports below 0.
+**`hold_s` and `fresh_s`** (2026-12-03, GitHub issue #1048: a group
+polled only while the car says so is a while-rule on `autopid.group`,
+the single place for such triggers). `hold_s` (0 to 86400, while rules
+only): the undo waits this long after the conditions stop holding, and
+does not come when they hold again meanwhile; the 1 s re-check ends a
+hold that runs out between events. `fresh_s` (0 to 86400, with a live
+value only): a live value older than this does not hold (a bus gone
+quiet leaves its last "on" behind). Its age comes from the provider's
+age reader (`event_manager_register_value_age()`: AutoPID's values have
+one); a provider without one counts as fresh. Both whole seconds, 0 =
+none; a plain rule with `hold_s`, or `fresh_s` without a live value, is
+refused (`rules[0]: hold_s needs undo (a while rule)`). `GET
+/api/events/rules` gives `undo_in_s` while a hold runs (else -1).
+`fresh_s` on a value whose provider gives no age (`battery.voltage`,
+`wifi.*`, `time.*`) is accepted and does nothing.
+
+**Let go for an old value, and back (2026-12-11).** A value is announced
+when it changes (`autopid.param`). A rule undone because its value got
+OLD saw no event when the value came back as it was, and stayed off until
+the value took another number, the tables were applied again or the unit
+restarted: the very rule the issue prescribes (trigger `autopid.param`,
+`fresh_s`) lost its group for good the first time the bus was quiet with
+the car's "on" as its last word. The pass between events now takes such
+a rule up again (`em_rule_rearm()`, pure): undone by `em_rule_recheck()`
+with every live condition holding but for a value's age, it is applied
+again when the conditions hold on young values (with the cooldown
+counted as for an event). A value that comes back and fails ends the wait:
+from there the rule's own events decide, as after any undo. A rule undone
+because its value said so is not touched between events.
+
+**An event's "no" and the live values (2026-12-11).** For a rule whose
+conditions are all live values (none on the trigger's own field, none
+`changed`), an event that found them failing no longer stands until the
+next event: the live values are judged at every pass. One announcement of
+a value that was good again a moment later (the next one lost to
+`min_event_interval_ms`) ended the rule after its hold although the value
+was good the whole time. A rule with a condition on the trigger's field
+keeps the event's verdict, as before: nothing else can judge it.
+
+**The pass between events** is `event_manager_recheck.c` (out of
+`event_manager.c` 2026-12-11, 700-line rule). It runs only while the unit
+is awake, and takes a request to apply again only then (taking it consumes
+it): the reapply merged in front of that gate.
 For an undo rule put the trigger's state (`connected`, `edge`) in
 `when`, not `match`: a `match` mismatch is silently skipped, so the
 opposite event would never reach the undo. Per-rule counters (`fired`,
@@ -293,7 +351,8 @@ vocabulary (zero hardcoded dropdowns; actions carry `undoable`).
 | `event_manager.c` | queue, dispatcher, rules+settings, timers, lifecycle |
 | `event_manager_registry.c` | source/action/value registries, kv constructors, the log ring, JSON builders |
 | `event_manager_rules.c` | PURE parse (incl. live-value conditions, `undo`) + the undo-vs-action check (host-tested) |
-| `event_manager_eval.c` | PURE evaluation: match, when over trigger fields + live values, the while-rule step + live re-check, cooldown (host-tested) |
+| `event_manager_eval.c` | PURE evaluation: match, when over trigger fields + live values, the while-rule step + live re-check, a rule let go for an old value taken up again, cooldown (host-tested) |
+| `event_manager_recheck.c` | the dispatcher's pass between events: a request to apply again, the undo of an active while rule, a rule taken up again (the decisions are `event_manager_eval.c`'s) |
 | `event_manager_template.c` | PURE `${key}` substitution (host-tested) |
 | `event_manager_http.c` | the five routes |
 | `event_manager_defer.c` | PURE, 2026-12-10: `asleep` / `wake_car` against the action's class, the gate (run, keep, skip, drop), the store of kept actions (host-tested) |
@@ -322,6 +381,20 @@ vocabulary (zero hardcoded dropdowns; actions carry `undoable`).
   store giving up the oldest, the three wakes a rule may ask for (also one
   that fires again at every wake), a refusal by class (the car's actions
   given up, the network's parked), the six tries and the tickets: 40 tests.
+  Since 2026-12-03 a while rule's `hold_s` and `fresh_s` (`test_hold.c`,
+  components pull request 21: the parse and its refusals, a hold on a
+  trigger field started, cancelled by a holding event, ended by the
+  re-check and by a later event, `hold_s` 0 as before; on a live value
+  ageing out while active, no `hold_s` with a value ageing out past
+  `fresh_s` (undo at once), a provider without an age), and since
+  2026-12-11 the rule of GitHub issue #1048 with the trigger it
+  prescribes (`autopid.param`, announced on a change only): let go for
+  an old value it takes hold again when the value is back as it was,
+  waits while the value stays old, gives the wait up when the value is
+  back with another number, respects the cooldown, and is not taken up
+  between events after an undo its value asked for; and one event's
+  "no" does not outlive a live value that is good again, while a
+  condition on the trigger's own field or `changed` keeps it: 47 tests.
 - Bench (`.\test.ps1 sleeprules`, `tools/testbench/sleep/sleep_rules_bench.py`,
   `SLEEP RULES PASS`, 2026-12-10): rules with `asleep` on a unit that
   sleeps: a row logged and a console line with nothing woken, a publish

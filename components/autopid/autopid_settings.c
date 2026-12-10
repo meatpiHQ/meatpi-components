@@ -35,6 +35,7 @@
 #include "settings_manager.h"
 
 #include "autopid.h" /* autopid_register_cli (settings-gated §6b) */
+#include "autopid_hs.h"
 #include "autopid_private.h"
 
 static const settings_field_t FIELDS[] =
@@ -82,6 +83,11 @@ static const settings_field_t FIELDS[] =
        polling can never hold the ECU awake on a parked car */
     SETTINGS_BOOL("pause_follow_sleep", true),
     SETTINGS_STR_ENUM("pause_mode", "all,requests_only", "requests_only"),
+    /* the car's own bus's filters read by WiCAN's CAN interface, not in
+     * the chip's windows (autopid_hs.h, 2026-12-11, GitHub issue #1109):
+     * opt-in, off = unchanged. A new key with a default, nothing stored
+     * changes its meaning: the version stays (an older build ignores it). */
+    SETTINGS_BOOL("filters_via_can", false),
     SETTINGS_INT("min_event_interval_ms", 10, 600000, 1000),
     SETTINGS_BOOL("cli", true),
     /* DTC scan/report/clear (v3, TASK_dtc.md §6): BOTH gates default
@@ -231,6 +237,7 @@ static esp_err_t on_apply(const cJSON *settings)
     s_pause_all = (strcmp(mode, "all") == 0);
 
     ap_dtc_apply_settings(settings); /* dtc_* knobs (TASK_dtc.md §6) */
+    ap_hs_apply_settings(settings);  /* filters_via_can (autopid_hs.h) */
 
     /* CLI ownership: settings-gated self-registration (Standard §6b) */
     if (!cJSON_IsFalse(cJSON_GetObjectItemCaseSensitive(settings, "cli")))

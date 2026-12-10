@@ -88,6 +88,50 @@ void ap_sched_reset(ap_sched_t *st, const ap_config_t *cfg, int64_t now_us)
         st->group_enabled[g] = cfg->groups[g].enabled_default;
         st->group_period_override[g] = -1;
     }
+
+    memset(st->group_holds, 0, sizeof(st->group_holds)); /* 2026-12-03 */
+}
+
+bool ap_sched_entry_group_off(const ap_sched_t *st, const ap_config_t *cfg,
+                              int i)
+{
+    int g = entry_group(cfg, i);
+
+    return entry_self_enabled(cfg, i) && g >= 0 && g < cfg->n_groups &&
+           !st->group_enabled[g];
+}
+
+bool ap_sched_chip_quiet(const ap_sched_t *st, const ap_config_t *cfg,
+                         bool (*fed)(const ap_filter_t *f), bool *groups_off)
+{
+    bool waits = false;
+
+    *groups_off = false;
+
+    for (int i = 0; i < cfg->n_pids + cfg->n_filters; i++)
+    {
+        ap_row_class_t c = ap_sched_entry_class(cfg, i);
+        bool chip = (c == AP_CLASS_CHIP || c == AP_CLASS_CHIP_BUS) &&
+                    (i < cfg->n_pids || fed == NULL ||
+                     !fed(&cfg->filters[i - cfg->n_pids]));
+
+        if (!chip)
+        {
+            continue;
+        }
+
+        if (ap_sched_entry_enabled(st, cfg, i))
+        {
+            return false;
+        }
+
+        /* a row that is on and waits for its group. A row switched off by
+           its own flag is no such thing, whatever its group says */
+        waits = waits || ap_sched_entry_group_off(st, cfg, i);
+    }
+
+    *groups_off = waits;
+    return true;
 }
 
 bool ap_sched_entry_enabled(const ap_sched_t *st, const ap_config_t *cfg,
@@ -197,6 +241,22 @@ void ap_sched_group_restore(ap_sched_t *st, const ap_config_t *cfg, int g)
 {
     st->group_enabled[g] = cfg->groups[g].enabled_default;
     st->group_period_override[g] = -1;
+}
+
+int ap_sched_group_hold(ap_sched_t *st, int g, bool take)
+{
+    uint8_t *n = &st->group_holds[g];
+
+    if (take)
+    {
+        *n = (*n < 255) ? (uint8_t)(*n + 1) : *n;
+    }
+    else if (*n > 0)
+    {
+        (*n)--;
+    }
+
+    return *n;
 }
 
 ap_row_class_t ap_sched_entry_class(const ap_config_t *cfg, int i)

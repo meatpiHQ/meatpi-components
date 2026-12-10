@@ -35,6 +35,7 @@
 
 #include "driver/gpio.h"
 #include "esp_log.h"
+#include "esp_newlib.h"
 #include "esp_sleep.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -72,6 +73,36 @@ void sm_usb_rail_release(void)
     gpio_reset_pin(SM_USB_PWR_GPIO);
 }
 
+/* The system clock before the first nap (issue #1127). In this build the wall
+ * clock is a boot time + an offset + the high-resolution timer, and the offset
+ * is read from the RTC slow counter: once at boot, then again at the end of
+ * EVERY light sleep (esp_light_sleep_start()). That counter runs on the chip's
+ * internal RC oscillator, and until the first nap nobody has read it: the
+ * first nap turns the ticks of the whole uptime into time with the period
+ * measured at boot, so the offset it takes carries the oscillator's error over
+ * the whole uptime and the wall clock jumps by it, with nobody having set it
+ * (bench 2026-12-10: 5.3 s after 8 minutes of uptime; the reporter's car: 2
+ * hours after 2.2 days). A deep sleep and a restart settle this with
+ * esp_sync_timekeeping_timers(), which moves the error into the boot time; a
+ * light sleep does not. So the same here, once, with the offset read again
+ * right behind it: the IDF call alone leaves the wall clock wrong by the error
+ * until the first nap's end. Between the two calls the clock IS wrong by it:
+ * the top priority keeps this core's tasks out of those microseconds. Not the
+ * other core's: a task there that reads the clock right then gets the error
+ * once (the IDF has no call that moves the boot time and the offset as one,
+ * and its own nap end stores the offset in the same way). From here on every
+ * nap finds a counter that was read 2 s ago, against a period measured at
+ * that nap's entry. */
+static void clock_settle(void)
+{
+    UBaseType_t prio = uxTaskPriorityGet(NULL);
+
+    vTaskPrioritySet(NULL, configMAX_PRIORITIES - 1);
+    esp_sync_timekeeping_timers();
+    esp_set_time_from_rtc();
+    vTaskPrioritySet(NULL, prio);
+}
+
 void sm_entry_sequence(float volts, const char *cause, uint32_t wake_after_s)
 {
     /* a firmware update still running, the OBD chip's or the device's own
@@ -103,6 +134,7 @@ void sm_entry_sequence(float volts, const char *cause, uint32_t wake_after_s)
     ESP_LOGI(TAG, "components down; napping (wake >= %.2f V)",
              sleep_settings_config()->wake_v);
     vTaskDelay(pdMS_TO_TICKS(1000));
+    clock_settle(); /* last: the first nap is milliseconds away */
 }
 
 /* one 2 s light-sleep nap + OBD-still-asleep verification */

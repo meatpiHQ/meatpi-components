@@ -195,6 +195,37 @@ sleep, then the sleep pin; the chip's README "The sleep word") → USB
 power rail held low (GPIO10, open-drain + hold). Pins via Kconfig
 (`WICAN_SLEEP_*_GPIO`, defaults = WiCAN Pro).
 
+**The clock is settled before the first nap (2026-12-10, GitHub issue
+#1127).** The sequence's last step is `clock_settle()`
+(`sleep_manager_nap.c`). The wall clock of this build is a boot time + an
+offset + the high-resolution timer, and the offset is read from the RTC
+slow counter: once at boot, then at the end of every light sleep. That
+counter runs on the chip's internal RC oscillator, and while the unit is
+awake nobody reads it. The first nap of a boot therefore turned the ticks
+of the whole uptime into time with the period measured at boot, and the
+wall clock jumped by the oscillator's error over that uptime, with nobody
+having set it: no step counted, no `time.step` event. Bench, before: 5.3 s
+back after 8 minutes awake, 7.2 s back after 20 minutes (0.6 % to 1.1 %,
+it follows the temperature); the report: 2 hours after 2.2 days, on the
+rows a rule logged from inside the sleep. The boot after the wake put the
+clock back from the RTC chip. `clock_settle()` does what ESP-IDF does
+before a deep sleep and a restart (`esp_sync_timekeeping_timers()`: the
+error goes into the boot time) and reads the offset again right behind it
+(`esp_set_time_from_rtc()`; the first call alone leaves the clock wrong
+until the first nap's end), at the top priority, so that no task of this
+core reads the clock between the two. A task of the other core can: a stamp
+taken there in those microseconds carries the error once (ESP-IDF has no
+call that moves both values as one). Every nap after that finds a counter
+read 2 s ago. No host test (two calls into ESP-IDF, no logic of its own);
+the proof is the firmware's stage `sleepclock`: on a build without
+`clock_settle()` the clock moved 5.08 s back at the first nap after 603 s
+awake, with it the clock read the same before the sleep and inside it
+(2026-12-10). The error is the oscillator's drift since the boot's own
+measurement, so its size follows how the boot began: a unit that woke from
+a sleep or was powered on starts cool and drifts 0.6 % to 1.1 % of its
+uptime, a unit that restarts warm 0.2 % at the most. That is why the stage
+sleeps once before the boot it measures.
+
 **The board-level half on its own (2026-10-05).** The pin writes of the
 entry (CAN transceiver to standby, the OBD chip's sleep pin, the USB rail off
 and held) are `sleep_manager_board_down()`: public, and usable with nothing
@@ -374,4 +405,8 @@ deadlines, on what counts only, across the wrap). Bench:
 `tools/testbench/sleep/sleep_bench_test.py` (`.\test.ps1 sleep`) walks
 the supply across sleep and wake, including a wake-voltage leg (a step
 between sleep and wake must NOT wake the device) that also times the wake
-with a 5 s hold against the default 0.5 s.
+with a 5 s hold against the default 0.5 s. The clock across the first nap:
+`tools/testbench/system/sleep_clock_bench.py` (`.\test.ps1 sleepclock`,
+`SLEEP CLOCK PASS`, 2026-12-10): the wall clock against the uptime before
+a sleep by request and inside it, on a unit that woke from a sleep of the
+stage's own and was then awake for 10 minutes.

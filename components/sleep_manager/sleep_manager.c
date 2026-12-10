@@ -120,6 +120,24 @@ static void enter_sleep_sequence(float volts, const char *cause)
     sm_entry_sequence(volts, cause, sm_request_wake_after_s());
 }
 
+/* `sleep.state` = sleeping for an entry the ladder did not take (a request,
+ * the critical floor, the boot-loop guard): BEFORE the entry sequence, as the
+ * ladder's own is. Published behind it (until 2026-12-10, issue #1128), a
+ * rule that logs the state handed its row to a logger the sequence had
+ * stopped, and a logger that is stopped for a sleep takes no row.
+ * Once: the guard can trip while the unit sleeps already (it has no test for
+ * that), and the state was said then. */
+static void state_sleeping(float volts)
+{
+    if (s_status.state == SLEEP_MANAGER_SLEEPING)
+    {
+        return;
+    }
+
+    s_status.state = SLEEP_MANAGER_SLEEPING;
+    sm_events_state(state_name(SLEEP_MANAGER_SLEEPING), volts);
+}
+
 /* one 2 s light-sleep nap + OBD-still-asleep verification (the nap, the
  * check, the re-sleep and its fault codes: sleep_manager_nap.c) */
 static void nap_and_verify(void)
@@ -266,6 +284,7 @@ static void state_task(void *arg)
             s_hold_active = false;
             s_activity.active = false;
             xSemaphoreGive(s_lock);
+            state_sleeping(volts);
             enter_sleep_sequence(volts, "guard");
             s_run = true; /* wake machinery runs even if sleep disabled */
         }
@@ -337,18 +356,16 @@ static void state_task(void *arg)
             ESP_LOGW(TAG, "critical battery: %.2f V under %.2f V for %u s; "
                      "sleeping regardless of the setting", volts,
                      SM_CRITICAL_V, SM_CRITICAL_DELAY_MS / 1000u);
+            state_sleeping(volts);
             enter_sleep_sequence(volts, "critical");
-            s_status.state = SLEEP_MANAGER_SLEEPING;
-            sm_events_state(state_name(s_policy.state), volts);
             s_run = true; /* wake machinery runs even if sleep disabled */
             continue;
         }
 
         if (req_trip)
         {
+            state_sleeping(s_status.voltage);
             enter_sleep_sequence(have_v ? volts : s_status.voltage, "request");
-            s_status.state = SLEEP_MANAGER_SLEEPING;
-            sm_events_state(state_name(s_policy.state), s_status.voltage);
             s_run = true; /* wake machinery runs even if sleep disabled */
             continue;
         }

@@ -95,6 +95,14 @@ static esp_err_t act_write(const cJSON *with, const em_event_t *ev)
         return ESP_ERR_INVALID_ARG;
     }
 
+    if (dl_intake_closed())
+    {
+        /* the unit sleeps: no row, and nothing went wrong. A rule still
+           fires between two naps, and an error here is one W line of the
+           rule engine per firing, all night */
+        return ESP_OK;
+    }
+
     dl_param_t param;
     esp_err_t err = data_logger_register_param(
         cJSON_IsString(source) ? source->valuestring : "events",

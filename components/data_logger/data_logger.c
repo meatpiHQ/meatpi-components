@@ -71,13 +71,22 @@ static data_logger_stats_t s_stats;  /* enabled, running, salvaged; the
                                         are the writer's and the store's */
 static bool s_hooked;                /* esp_restart shutdown handler in place */
 
+/* The intake, closed by the sleep entry (2026-12-10, Ali: the unit does not
+ * log while it sleeps; issue #1128). Between two naps of a sleep whatever is
+ * ready runs for a moment, a rule that writes a row among it: until then such
+ * rows queued behind the stopped writer, stamped inside the sleep, and the
+ * next boot wrote them. Closed, no producer's row is taken; the next start
+ * opens it, which after a sleep is the next boot's (a wake is a restart). */
+static volatile bool s_closed;
+
 static void hook_once(void);
 
 /* ---- the CAN front end's way in, the settings' landing point -------------------- */
 
 esp_err_t dl_frame_push(const dl_record_t *rec)
 {
-    if (!dl_settings_config()->enabled || !dl_writer_stream_active(DL_ST_CAN))
+    if (!dl_settings_config()->enabled || s_closed ||
+        !dl_writer_stream_active(DL_ST_CAN))
     {
         return ESP_ERR_INVALID_STATE;
     }
@@ -134,6 +143,19 @@ esp_err_t data_logger_init(void)
                  (unsigned long)names_freed);
     }
 
+    /* the last boot's own count, which went with it until 2026-12-10 (issue
+       #1128: a sleep longer than the queue holds, `dropped` 0 after the wake) */
+    s_stats.dropped_last_boot = dl_core_dropped_last(DL_ST_PARAM);
+    s_stats.frames_dropped_last_boot = dl_core_dropped_last(DL_ST_CAN);
+
+    if (s_stats.dropped_last_boot > 0 || s_stats.frames_dropped_last_boot > 0)
+    {
+        ESP_LOGW(TAG, "the last boot's queues were full: %lu row(s) and %lu "
+                 "frame(s) dropped, the oldest ones",
+                 (unsigned long)s_stats.dropped_last_boot,
+                 (unsigned long)s_stats.frames_dropped_last_boot);
+    }
+
     dl_events_register();
     return dl_settings_register();
 }
@@ -170,6 +192,8 @@ static void hook_once(void)
 esp_err_t data_logger_start(void)
 {
     const dl_cfg_t *cfg = dl_settings_config();
+
+    s_closed = false; /* a start takes rows again, whatever closed it */
 
     if (!dl_settings_is_configured())
     {
@@ -220,6 +244,26 @@ esp_err_t data_logger_stop(void)
     return ESP_OK;
 }
 
+esp_err_t data_logger_stop_for_sleep(void)
+{
+    /* the intake first, the writer behind it: what the writer finds queued
+       is from before the sleep, and nothing joins it behind its back */
+    s_closed = true;
+
+    if (s_stats.running)
+    {
+        ESP_LOGI(TAG, "sleep: no row is taken from here on; what is queued "
+                 "is written first");
+    }
+
+    return data_logger_stop();
+}
+
+bool dl_intake_closed(void)
+{
+    return s_closed;
+}
+
 /* ---- public API --------------------------------------------------------------- */
 
 esp_err_t data_logger_register_param(const char *source, const char *name,
@@ -246,7 +290,7 @@ static esp_err_t param_push(dl_param_t param, int64_t epoch_ms, double value,
         return ESP_ERR_INVALID_ARG;
     }
 
-    if (!dl_settings_config()->enabled)
+    if (!dl_settings_config()->enabled || s_closed)
     {
         return ESP_ERR_INVALID_STATE;
     }
@@ -290,9 +334,9 @@ static void value_sink(const char *source, const char *name, double value,
     const dl_cfg_t *cfg = dl_settings_config();
 
     if (cfg->autopid_log == 0 || (cfg->autopid_log == 1 && !changed) ||
-        !cfg->enabled)
+        !cfg->enabled || s_closed)
     {
-        return;
+        return; /* closed: no name is taken for a row that is not */
     }
 
     dl_param_t param;

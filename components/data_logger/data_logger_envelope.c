@@ -66,6 +66,9 @@ typedef struct
     uint32_t     dropped;
     uint32_t     seq;     /* pushes so far: the next record's number, the
                              one its check is made with */
+    uint32_t     gap;     /* of the dropped: those the file has no marker
+                             for yet, all in front of the next record to be
+                             written (issue #1128) */
 } __attribute__((aligned(DL_PS_CACHE_LINE))) dl_ring_t;
 
 /* ---- PSRAM .noinit envelope (2026-09-07, ROBUSTNESS.md case 6) ------------
@@ -127,7 +130,21 @@ typedef struct
    when the name is added, and no record of it exists before that call
    returned. The write-back at a restart (dl_core_commit) waits 200 ms for
    the lock and then runs without it, as before: the reset that follows
-   drops the cache, and what reached the chip has its checks. */
+   drops the cache, and what reached the chip has its checks.
+
+   What a full ring dropped, since 2026-12-10 (issue #1128). A ring that is
+   full drops its oldest record, which happens while the writer cannot write
+   (no card, the logger paused; until that day also the unit asleep, when
+   producers went on behind the stopped writer: the intake is closed for a
+   sleep now, data_logger.c). The count was the boot's own and the adoption
+   set it to 0: after a restart nothing told of the loss. Now the
+   adoption hands the last run's count on (dl_core_dropped_last), and the
+   ring counts the dropped a second time in `gap`: those the file has no
+   marker for yet. They all lie between the last record the writer took and
+   the next one, so the writer puts one row there that says how many
+   (dl_core_gap, dl_core_gap_marked). `gap` sits in what was the index
+   line's padding, which every earlier envelope of version 4 holds as 0
+   (ps_reset clears the whole object): the version stays. */
 #define DL_PS_MAGIC   0x53504C44u /* "DLPS" */
 
 typedef struct
@@ -166,6 +183,8 @@ static int      s_reg_cursor;    /* where the search for a free slot starts */
 static uint32_t s_reg_refused;   /* names the table did not take, this boot */
 static bool     s_full_said;     /* the full table: said and latched once   */
 static bool     s_bad_said;      /* a name the log cannot hold: said once   */
+static uint32_t s_dropped_last[DL_ST_COUNT]; /* what the last run's full rings
+                                    dropped, as its envelope came back      */
 
 #define PS_C2M (ESP_CACHE_MSYNC_FLAG_DIR_C2M | ESP_CACHE_MSYNC_FLAG_UNALIGNED)
 
@@ -294,6 +313,7 @@ uint32_t dl_core_init(uint32_t *lost, uint32_t *names_freed)
     *lost = 0;
     *names_freed = 0;
     s_reg_cursor = 0;
+    memset(s_dropped_last, 0, sizeof(s_dropped_last));
 
     if (!ps_holds())
     {
@@ -305,6 +325,8 @@ uint32_t dl_core_init(uint32_t *lost, uint32_t *names_freed)
 
     s_ps.param_ring.buf = s_ps.param_slots;
     s_ps.frame_ring.buf = s_ps.frame_slots;
+    s_dropped_last[DL_ST_PARAM] = s_ps.param_ring.dropped;
+    s_dropped_last[DL_ST_CAN] = s_ps.frame_ring.dropped;
     *lost = ring_adopt(&s_ps.param_ring, DL_REC_PARAM) +
             ring_adopt(&s_ps.frame_ring, DL_REC_FRAME);
 
@@ -347,6 +369,7 @@ esp_err_t dl_core_push(int st, const dl_record_t *rec)
         r->tail = (r->tail + 1) % r->cap; /* drop-oldest */
         r->fill--;
         r->dropped++;
+        r->gap++;
 
         if ((r->dropped % 256) == 1)
         {
@@ -412,6 +435,37 @@ uint32_t dl_core_dropped(int st)
     return dropped;
 }
 
+uint32_t dl_core_dropped_last(int st)
+{
+    return (st == DL_ST_CAN) ? s_dropped_last[DL_ST_CAN]
+                             : s_dropped_last[DL_ST_PARAM];
+}
+
+/* the dropped records the file has no marker for: they lie in front of the
+ * next record a pop gives (the ring drops its oldest) */
+uint32_t dl_core_gap(int st)
+{
+    const dl_ring_t *r = ring_of(st);
+
+    ps_lock();
+
+    uint32_t gap = r->gap;
+
+    ps_unlock();
+    return gap;
+}
+
+/* the marker for `rows` of them is on the card. What was dropped since the
+ * writer asked stays counted, for the next marker */
+void dl_core_gap_marked(int st, uint32_t rows)
+{
+    dl_ring_t *r = ring_of(st);
+
+    ps_lock();
+    r->gap -= (rows < r->gap) ? rows : r->gap;
+    ps_unlock();
+}
+
 /* After a batch reached the card: the rings' indices go to the PSRAM chip,
  * so that a reset finds the read position behind that batch. Until then the
  * chip may hold the position from before it, and the next boot would adopt
@@ -450,6 +504,7 @@ void dl_core_frame_ring_len(uint32_t want)
         s_frame_ring.head = 0;
         s_frame_ring.tail = 0;
         s_frame_ring.fill = 0;
+        s_frame_ring.gap = 0;
     }
 
     ps_unlock();

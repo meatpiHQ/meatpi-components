@@ -28,6 +28,7 @@ void test_crc32_known_vector(void);
 void test_record_check_binds_the_fields_and_the_push_number(void);
 void test_ring_keep_takes_whole_records_only(void);
 void test_ring_keep_drops_the_torn_and_the_stale_record(void);
+void test_gap_marker_takes_the_next_records_place_and_carries_the_count(void);
 void test_open_floor_is_one_kilobyte_in_one_block(void);
 void test_fault_detail_tells_the_memory_from_the_card(void);
 void test_corrupt_is_no_verdict_under_the_floor(void);
@@ -668,6 +669,7 @@ void app_main(void)
     RUN_TEST(test_record_check_binds_the_fields_and_the_push_number);
     RUN_TEST(test_ring_keep_takes_whole_records_only);
     RUN_TEST(test_ring_keep_drops_the_torn_and_the_stale_record);
+    RUN_TEST(test_gap_marker_takes_the_next_records_place_and_carries_the_count);
     RUN_TEST(test_open_floor_is_one_kilobyte_in_one_block);
     RUN_TEST(test_fault_detail_tells_the_memory_from_the_card);
     RUN_TEST(test_corrupt_is_no_verdict_under_the_floor);

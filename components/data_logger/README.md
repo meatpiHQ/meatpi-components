@@ -21,7 +21,9 @@ the only file toucher, PSRAM stack (SD-only IO), drains both rings in
 batches. A yanked card parks the writer while the rings keep
 absorbing; producers never stall. Params and frames have SEPARATE
 rings so a CAN flood can never evict param records (frame ring sized
-by `ring_len`).
+by `ring_len`). What a full ring dropped is counted, kept across a restart
+and marked in the file: "A full queue". While the unit sleeps nothing is
+logged: "Sleep".
 
 Five files share that work (split 2026-10-13 and 2026-11-29, the
 standard's 700-line rule): `data_logger.c` is the lifecycle and the public
@@ -170,9 +172,11 @@ Actions:
 
 - `GET /api/logger`: status JSON: param-stream fields at the top
   level (enabled/running/paused/storage_ok, file, rows, files,
-  written/dropped/errors/rotations) + a `names{}` block (used, cap,
+  written/dropped/errors/rotations, and since 2026-12-10
+  `dropped_last_boot`: "A full queue") + a `names{}` block (used, cap,
   refused: "The name table", since 2026-11-29) + a `can{}` block (enabled, file,
   file_rows, files, queued, frames_written, frames_dropped,
+  frames_dropped_last_boot,
   rotations) + a `clock{}` block (valid, source, steps_this_boot,
   rotations_by_clock, journal_bytes, journal: the "Time" section) +
   `salvaged`, `salvage_dropped`, `corrupt` (ROBUSTNESS.md).
@@ -296,6 +300,130 @@ reported. A log file fetched whole, replaced or deleted goes through the
 file routes, which file it themselves (`api_http/README.md`). Proof on a
 unit: the firmware's stage `seclog`, leg m.
 
+## Sleep: nothing is logged while the unit sleeps (2026-12-10, issue #1128)
+
+The unit's sleep is a row of 2 s naps, and between two naps whatever is
+ready runs for a few milliseconds. The sleep entry stops the writer (the
+card goes down with the rest), but a rule that fires in such a gap still
+called `logger.write`, and its row waited in the ring behind the stopped
+writer until the boot after the wake wrote it. Nobody had meant the unit to
+log asleep; it was what a stop without a closed intake left over. The
+report (a rule that logs the 12 V battery every 5 s, a sleep of 13 hours)
+came back with the sleep's last 2.8 hours, because the ring holds 2048 rows
+and drops its oldest, and in one of two such sleeps without the row a rule
+writes at `sleep.state` = `sleeping`.
+
+Ali's decision, 2026-12-10: the unit does not log while it sleeps. What was
+logged before the sleep is kept whole, and the rows go on with the boot
+after the wake (a wake is a restart). Three parts:
+
+- **The intake closes at the sleep entry.** The firmware's sleep sequence
+  calls `data_logger_stop_for_sleep()` in place of `data_logger_stop()`: it
+  closes the intake first and stops the writer behind it. From that call on
+  no row is taken from any producer (`data_logger_write()`,
+  `data_logger_write_at()`, the value sinks, the frame front end): the call
+  returns `ESP_ERR_INVALID_STATE`, the answer of a logger that is disabled,
+  and no name is taken for a row that is not. The rule action
+  `logger.write` returns `ESP_OK` then: a rule that fires asleep is no
+  error, and an error would be one W line of the rule engine per firing,
+  all night. The next `data_logger_start()` opens the intake, which after a
+  sleep is the next boot's. A plain `data_logger_stop()` (a restart) and a
+  pause leave it open, as before: their rows wait and are written. CAN
+  frames the bus had handed over and that still sat in the front end's own
+  queue (256 frames) when the intake closed are not taken either: the sleep
+  entry stops the bus one call earlier, so on a busy bus that is the last
+  few milliseconds before the entry.
+- **The stop writes what is queued.** `data_logger_stop()` closed the files
+  at once, and the rows of up to the last `flush_ms` stayed in the ring.
+  Now the writer writes what is queued before it closes
+  (`flush_at_stop()`: only into files that are open, the parameters first,
+  until 1.5 s after the stop was asked for and with a look at the time
+  every 256 records, because the caller waits 3 s for the park and then
+  takes the card away. The time counts from the request, not from the
+  moment the writer gets to it: a lap the stop found under way has had its
+  share by then, and one that ran longer than the 1.5 s leaves nothing for
+  this write). What does not fit stays queued and is written by the next
+  boot: on the bench card three batches of sqlite fit at the most, 768
+  rows, which is more than `flush_ms` lets queue up unless it is set to
+  tens of seconds under a heavy load (the stage `logsleep` does that: 14
+  rows a second and a flush every 60 s; its run of 2026-12-10 08:40 left
+  81 rows of one sleep entry for the boot after the wake and none of the
+  other). They are rows from before the sleep either way. A
+  pause by `logger.disable` or the gate writes nothing at its start: the
+  rows from before the trigger are what a pause keeps.
+- **`sleeping` is said before the entry.** In `sleep_manager`: a sleep by
+  request, by the critical floor or by the boot-loop guard published
+  `sleep.state` = `sleeping` behind the entry sequence, and the sequence is
+  where the logger stops. Now every path publishes it first, so a rule's
+  row for it is queued before the intake closes and on the card before the
+  unit goes down.
+
+What a file shows of a sleep: the rows up to the entry, the row of
+`sleeping` if a rule writes one, then nothing until the first row of the
+boot after the wake. A state the unit reaches asleep (`wake_pending`, when
+the voltage is back) has no row. Measured on the bench unit before the
+change, 2026-12-10: 14 rules on a 1 s timer wrote 14 rows a second awake
+and about 1.6 a second asleep.
+
+Proof: the firmware's stage `logsleep` (Testing).
+
+## A full queue (2026-12-10, issue #1128)
+
+The param ring holds 2048 records (`DL_RING_LEN`) and drops its oldest when
+it is full. That takes a writer that is away while the producers go on: a
+card that is out or slower than the producers, a pause (`logger.disable`,
+the gate, an export that reads the file). Until 2026-12-10 it went unsaid:
+`dropped` lived in the ring's header and a restart set it to 0, and nothing
+in the file showed where rows were missing. (The unit's sleep was the third
+such case and the one of the report; it is none any more: "Sleep".)
+
+- **The count goes over the restart.** The boot that adopts the ring keeps
+  the number first: `dropped_last_boot` (and `can.frames_dropped_last_boot`)
+  on `GET /api/logger`, `the boot before: dropped P+F` in the console's
+  `logger`, and one W line at the start when it is not 0 (`the last boot's
+  queues were full: N row(s) and M frame(s) dropped, the oldest ones`). Every
+  boot adopts the ring, with the logger disabled too, so the number is the
+  boot before's. A power cut loses the envelope and the count with it.
+- **The file says where.** The ring counts its dropped records a second
+  time (`gap`: those the file has no marker for yet). They all lie in front
+  of the next record the writer takes, so the next batch starts with one row
+  of its own: `logger.dropped` = how many are missing there, with the time
+  stamp of the row that follows it (`write_gap_row()`, the pure
+  `dl_recover_gap_marker()`). The count is taken off when the batch is on
+  the card, so a batch that failed writes the row again. It is an ordinary
+  row of the params stream in every format, also in the export (a reader
+  that only knows its own names skips it: Home Assistant's import counts it
+  among the names without a sensor). The frame stream has no row for it (a
+  frame file holds frames only): its count is `frames_dropped`. With the
+  name table full the row cannot be written (no name for it): that hole
+  stays unmarked, and the counters tell.
+
+Proof: the host test `test_gap_marker_takes_the_next_records_place_and_
+carries_the_count`, and the firmware's stage `logsleep` (Testing).
+
+Three limits, read out of the code in the review of 2026-12-10. None was
+seen on the bench and none was made there (the first needs a push inside a
+window of microseconds, the second a boot that ends within moments of its
+start, the third a memory fault), so nothing was changed for them:
+
+- **A marker can be one short, and the one behind it one batch late.** The
+  writer reads the count, then takes the batch's first record. A record the
+  full ring drops in between (a producer pushing while the writer writes)
+  is missing in front of that first record but counted by the next batch's
+  marker. The same holds for records dropped while a batch is being
+  written: their marker opens the next batch. The numbers of all markers
+  together are right.
+- **`dropped_last_boot` can be said a second time.** The adoption sets the
+  ring's own count to 0 in the processor's cache; the PSRAM chip gets that
+  with the line's next write-back (the first batch, a restart through the
+  shutdown hook, or the cache giving the line up, which a running system
+  does within moments). A boot that ends before that hands the old count to
+  the boot after it once more.
+- **The two counts have no check of their own.** The envelope's checks cover
+  its header, the name table, a ring's positions and every record, not
+  `dropped` and `gap`. A bit that flips there in an envelope that passes
+  otherwise is a wrong number on `/api/logger` and in one marker row.
+
 ## Time (2026-10-13, issue #984)
 
 Every stamp is **UTC epoch milliseconds from the system clock** at the
@@ -378,7 +506,9 @@ chip whole before the reset (`salvage_dropped`, case 6: without it such a
 record was written under another parameter's name); `data_logger_stop()`
 is synchronous and an `esp_restart` shutdown hook calls it and then
 writes the envelope to the chip, so sleep entry and every planned restart
-close the files first and carry the rest over intact.
+close the files first and carry the rest over intact. The sleep entry's own
+stop closes the intake first (`data_logger_stop_for_sleep()`, 2026-12-10:
+"Sleep").
 
 **A unit short of internal RAM (case 14, 2026-11-14).** The logger takes
 the internal RAM its files need once, at its start, and keeps it: the
@@ -411,7 +541,7 @@ no longer depends on the flash worker (`filesystem`, the stream helpers).
 
 ## Testing
 
-- Host: `host_test/` (58 tests: file-name/prefix rules, the export's start, `since` parse, line and window rules, hex filter
+- Host: `host_test/` (59 tests: file-name/prefix rules, the export's start, `since` parse, line and window rules, hex filter
   parse, `.wdl` + csv frame-encoder golden vectors, the recovery
   helpers (torn text/.wdl tails, set-aside names, salvage sanity, CRC,
   the floor under an open, the fault's detail, no corrupt verdict under
@@ -424,7 +554,18 @@ no longer depends on the flash worker (`filesystem`, the stream helpers).
   names taken and the next refused, the check that follows a new name
   with one value and catches a changed, a missing and a swapped name, a
   table from PSRAM judged before it is walked, the sweep that keeps what
-  a queued record points at)).
+  a queued record points at), and the row that marks dropped records
+  (2026-12-10: the count, the stamps and the flags of the record behind
+  the gap)).
+- A sleep, and a full queue: `tools/testbench/system/log_sleep_gap_bench.py`
+  (`.\test.ps1 logsleep`, `LOG SLEEP GAP PASS`, 2026-12-10, issue #1128):
+  rules that write 14 rows a second and one row at every `sleep.state`; a
+  sleep by request and one by voltage (the row of `sleeping` and every row
+  before it on the card before the unit went down, no row stamped inside
+  the sleep, nothing dropped, no marker, rows again after the wake), and a
+  restart with the queue full (the count on `/api/logger` and in the log,
+  ONE marker row with the number of rows missing, in front of the first row
+  kept, as large as the hole is long). TESTING.md.
 - The name table: `tools/testbench/system/log_names_bench.py` (`.\test.ps1
   lognames`, `LOG NAMES PASS`, issue #1107): 400 new names from the
   console (`logger names`) all held and in the file with their records,

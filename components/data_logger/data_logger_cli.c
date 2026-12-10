@@ -262,6 +262,9 @@ static int cmd_logger(int argc, char **argv)
                    (unsigned long)st.errors,
                    (unsigned long)st.rotations,
                    (unsigned long)st.can_rotations);
+    cmdline_printf("  the boot before: dropped %lu+%lu\n",
+                   (unsigned long)st.dropped_last_boot,
+                   (unsigned long)st.frames_dropped_last_boot);
     cmdline_printf("  names:  %lu of %lu, refused %lu\n",
                    (unsigned long)st.names_used,
                    (unsigned long)st.names_cap,

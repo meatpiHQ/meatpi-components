@@ -469,6 +469,9 @@ dl_store_stats_t *dl_store_stats(void);
 void        dl_writer_bind(const dl_cfg_t *cfg);  /* engines, limits, active streams */
 esp_err_t   dl_writer_start(void);                /* the task (+ the CAN front end) */
 void        dl_writer_stop(void);                 /* synchronous: files flushed, closed */
+/** Is the intake closed for a sleep (data_logger_stop_for_sleep())? A producer
+ *  with somebody to answer asks before it reports a refused row as an error. */
+bool        dl_intake_closed(void);
 void        dl_writer_set_gate(bool on);          /* the runtime gate; wakes the writer */
 bool        dl_writer_gated(void);
 bool        dl_writer_stream_active(int st);
@@ -501,6 +504,14 @@ uint16_t dl_recover_record_check(const dl_record_t *r, uint32_t seq);
 uint32_t dl_recover_ring_keep(dl_record_t *buf, uint32_t cap, uint32_t tail,
                               uint32_t fill, uint32_t next_seq, int kind,
                               const dl_param_entry_t *params);
+/* The row that stands in the file where a full queue dropped records (issue
+ * #1128): `logger.dropped` = how many, written in front of the record that
+ * follows the gap. It takes that record's stamps and flags, so it sorts with
+ * it and a clock step moves both alike; `param` is the name's slot. */
+#define DL_GAP_SOURCE "logger"
+#define DL_GAP_NAME   "dropped"
+void     dl_recover_gap_marker(dl_record_t *out, const dl_record_t *next,
+                               int16_t param, uint32_t rows);
 uint32_t dl_recover_crc32_update(uint32_t crc, const void *data, size_t len);
 /* an open is tried only with DL_OPEN_RAM_MIN bytes in one free block of the
  * DMA-capable internal heap (the largest one is what the caller passes) */

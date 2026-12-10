@@ -195,6 +195,24 @@ sleep, then the sleep pin; the chip's README "The sleep word") → USB
 power rail held low (GPIO10, open-drain + hold). Pins via Kconfig
 (`WICAN_SLEEP_*_GPIO`, defaults = WiCAN Pro).
 
+**`sleep.state` = `sleeping` comes before the sequence (2026-12-10, GitHub
+issue #1128).** The ladder has always published the state and then called
+the sequence. An entry the ladder does not take (a client's request, the
+critical floor, the boot-loop guard) published it behind the sequence until
+that day, and the sequence is where the composition root stops the data
+logger: a rule that logs the state queued its row behind a stopped logger,
+as the oldest row of the sleep, the first one a full queue dropped (and
+since the same day the logger takes no row at all once the sequence has
+stopped it: the unit does not log while it sleeps). Now those three paths
+publish it first too (`state_sleeping()`), once: the status
+already says `sleeping` when the ladder's own compare comes round, and a
+guard that trips while the unit sleeps already (it has no test for that,
+and runs the sequence a second time, as before) does not say it again. With the
+logger's flush at its stop (data_logger's README, "Sleep") the row is on
+the card before the unit goes down. The bench hook `sleep test`
+publishes no state, as before. Proof: the firmware's stage `logsleep`, legs
+L2 (a request) and L4 (the ladder).
+
 **The clock is settled before the first nap (2026-12-10, GitHub issue
 #1127).** The sequence's last step is `clock_settle()`
 (`sleep_manager_nap.c`). The wall clock of this build is a boot time + an
@@ -410,3 +428,4 @@ with a 5 s hold against the default 0.5 s. The clock across the first nap:
 `SLEEP CLOCK PASS`, 2026-12-10): the wall clock against the uptime before
 a sleep by request and inside it, on a unit that woke from a sleep of the
 stage's own and was then awake for 10 minutes.
+The state's row across a sleep: the data logger's stage `logsleep`.

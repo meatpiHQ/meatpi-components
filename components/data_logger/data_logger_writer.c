@@ -36,6 +36,7 @@
 
 #include "esp_attr.h"
 #include "esp_log.h"
+#include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 
@@ -74,6 +75,8 @@ static volatile bool s_run;
 static volatile bool s_gate = true;  /* logger.enable/disable rules */
 static volatile uint32_t s_park_seq; /* bumps each time the writer parks with
                                         both files closed (stop() waits on it) */
+static volatile uint32_t s_stop_ms;  /* the uptime at which the last stop was
+                                        asked for: its write counts from there */
 
 static void bind_engine(int idx, const char *fmt)
 {
@@ -234,15 +237,47 @@ void dl_writer_clock_mark(const dl_clock_step_t *step)
 
 /* ---- the batches ---------------------------------------------------------------- */
 
-/* drain up to batch_rows records of stream @p idx inside one
+/* Records were dropped from the full queue in front of @p next (the writer
+ * away while the producers went on: no card, a pause, a card slower than
+ * they are): the file says so where they are missing, with a row of its own,
+ * `logger.dropped` = how many (issue #1128). A name table that is full takes
+ * no name for it: counted and said there, and the batch goes on without the
+ * row. False = the write failed. */
+static bool write_gap_row(dl_stream_t *st, const dl_record_t *next,
+                          uint32_t rows, uint32_t *n)
+{
+    dl_param_t param;
+    dl_record_t mark;
+
+    if (dl_core_register(DL_GAP_SOURCE, DL_GAP_NAME, &param) != ESP_OK)
+    {
+        return true;
+    }
+
+    dl_recover_gap_marker(&mark, next, param, rows);
+
+    if (st->eng->write(st->ctx, &mark, dl_core_param(param)) != ESP_OK)
+    {
+        return false;
+    }
+
+    (*n)++;
+    return true;
+}
+
+/* drain up to @p batch_rows records of stream @p idx inside one
  * transaction/flush */
-static void write_batch(int idx)
+static void write_batch(int idx, uint32_t batch_rows)
 {
     dl_stream_t *st = &s_stream[idx];
     dl_record_t rec;
     uint32_t n = 0;
     bool failed = false;
-    uint32_t batch_rows = dl_settings_config()->batch_rows;
+    /* what the full queue dropped since the last marker: one row in front
+       of this batch's first record (a frame file has no place for one, its
+       count is `frames_dropped`) */
+    uint32_t gap = st->frames ? 0 : dl_core_gap(idx);
+    bool gap_due = gap > 0;
 
     /* a clock step since the last batch: journal, markers, rotation; the
        records below are then re-based one by one (outside any batch) */
@@ -259,6 +294,17 @@ static void write_batch(int idx)
             (rec.kind == DL_REC_PARAM) ? dl_core_param(rec.u.p.param) : NULL;
 
         dl_journal_rebase(&rec);
+
+        if (gap_due)
+        {
+            gap_due = false;
+
+            if (!write_gap_row(st, &rec, gap, &n))
+            {
+                failed = true;
+                break;
+            }
+        }
 
         if (st->eng->write(st->ctx, &rec, p) != ESP_OK)
         {
@@ -292,7 +338,14 @@ static void write_batch(int idx)
     }
 
     /* the batch is on the card: the ring's read position follows it to
-       the PSRAM chip (a reset must not find the one from before it) */
+       the PSRAM chip (a reset must not find the one from before it), and
+       with it the count the marker row has taken over. A batch that failed
+       leaves the count: the next one writes the row */
+    if (gap > 0 && !gap_due)
+    {
+        dl_core_gap_marked(idx, gap);
+    }
+
     dl_core_commit_indices();
 
     st->written += n;
@@ -305,10 +358,60 @@ static void write_batch(int idx)
     }
 }
 
+/* A stop (the way to sleep, a restart): what is queued goes to the card
+ * before the files close. Until 2026-12-10 the files closed at once and the
+ * rows of the last flush_ms stayed in the queue: across a sleep they were the
+ * oldest ones there (rules still queued rows asleep then), so a sleep longer
+ * than the queue holds dropped them first, the row a rule writes at
+ * `sleep.state` = `sleeping` among them
+ * (issue #1128; the bench with a flush every 60 s: at a short sleep by
+ * request none of the 1031 rows queued was on the card, the wake had them).
+ * Only files that are open, the parameters first, and only until
+ * DL_STOP_FLUSH_MS after the stop was ASKED FOR: the caller waits 3 s for
+ * the park and then takes the card away, and a lap the stop found under way
+ * (up to two batches of `batch_rows`) has had its share of that time when
+ * the writer gets here. The time is looked at every DL_STOP_BATCH_ROWS
+ * records at the most, whatever `batch_rows` says (the bench card took 256
+ * rows of sqlite in 0.5 to 0.7 s: 1.5 s + one such batch + the close stay
+ * inside the 3 s; a lap that ran longer than the 1.5 s leaves nothing for
+ * this write, and the stop takes what it took before this change). What does
+ * not fit stays queued as before, the oldest rows written first. */
+#define DL_STOP_FLUSH_MS   1500
+#define DL_STOP_BATCH_ROWS 256
+
+static uint32_t uptime_ms(void)
+{
+    return (uint32_t)(esp_timer_get_time() / 1000);
+}
+
+static void flush_at_stop(void)
+{
+    uint32_t rows = dl_settings_config()->batch_rows;
+
+    if (rows > DL_STOP_BATCH_ROWS)
+    {
+        rows = DL_STOP_BATCH_ROWS;
+    }
+
+    for (int i = 0; i < DL_ST_COUNT; i++)
+    {
+        dl_stream_t *st = &s_stream[i];
+
+        /* unsigned: right across the counter's wrap (49 days of uptime) */
+        while (st->active && external_storage_is_mounted() &&
+               st->eng->is_open(st->ctx) && dl_core_fill(i) > 0 &&
+               (uint32_t)(uptime_ms() - s_stop_ms) < DL_STOP_FLUSH_MS)
+        {
+            write_batch(i, rows);
+        }
+    }
+}
+
 static void writer_task(void *arg)
 {
     const dl_cfg_t *cfg = dl_settings_config();
     dl_store_stats_t *ss = dl_store_stats();
+    bool writing = false; /* the files were in use since the last park */
 
     (void)arg;
 
@@ -318,7 +421,15 @@ static void writer_task(void *arg)
         {
             /* stopped, or paused by a logger.disable rule: the rings
              * keep absorbing (drop-oldest), so re-enabling flushes
-             * the newest records from before the trigger */
+             * the newest records from before the trigger. A stop writes
+             * what is queued first; a pause must not (the records before
+             * the trigger are what it keeps) */
+            if (writing && !s_run && s_gate)
+            {
+                flush_at_stop();
+            }
+
+            writing = false;
             close_all();
             ss->storage_ok = false;
             s_park_seq++; /* dl_writer_stop() waits for this */
@@ -362,6 +473,7 @@ static void writer_task(void *arg)
         }
 
         ss->storage_ok = true;
+        writing = true;
 
         /* a quiet logger still journals a clock step and rotates on it
            without waiting for the next record */
@@ -373,13 +485,13 @@ static void writer_task(void *arg)
             /* keep draining hot rings without the nap */
             if (dl_core_fill(DL_ST_PARAM) >= cfg->batch_rows)
             {
-                write_batch(DL_ST_PARAM);
+                write_batch(DL_ST_PARAM, cfg->batch_rows);
             }
 
             if (dl_core_fill(DL_ST_CAN) >= cfg->batch_rows &&
                 s_stream[DL_ST_CAN].active)
             {
-                write_batch(DL_ST_CAN);
+                write_batch(DL_ST_CAN, cfg->batch_rows);
             }
 
             continue;
@@ -400,12 +512,12 @@ static void writer_task(void *arg)
 
         if (dl_core_fill(DL_ST_PARAM) > 0 && s_stream[DL_ST_PARAM].active)
         {
-            write_batch(DL_ST_PARAM);
+            write_batch(DL_ST_PARAM, cfg->batch_rows);
         }
 
         if (dl_core_fill(DL_ST_CAN) > 0 && s_stream[DL_ST_CAN].active)
         {
-            write_batch(DL_ST_CAN);
+            write_batch(DL_ST_CAN, cfg->batch_rows);
         }
     }
 }
@@ -457,6 +569,8 @@ void dl_writer_stop(void)
 {
     uint32_t seq = s_park_seq;
 
+    s_stop_ms = uptime_ms(); /* in front of the flag: the writer reads it
+                                once it has seen the flag */
     s_run = false;
 
     if (s_task == NULL)

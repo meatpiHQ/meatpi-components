@@ -57,6 +57,14 @@ esp_err_t         dl_core_register(const char *source, const char *name,
 /* one record into the ring of stream `st` (drop-oldest, counted) */
 esp_err_t         dl_core_push(int st, const dl_record_t *rec);
 uint32_t          dl_core_dropped(int st);
+/* what the last run's full ring dropped, when its envelope came back whole
+ * (a warm reset: the wake from a sleep, a restart); 0 after a power cut */
+uint32_t          dl_core_dropped_last(int st);
+/* of the dropped, those the file has no marker for yet: they lie in front of
+ * the next record a pop gives. The writer puts one row there
+ * (dl_recover_gap_marker) and says so once the row is on the card */
+uint32_t          dl_core_gap(int st);
+void              dl_core_gap_marked(int st, uint32_t rows);
 void              dl_core_names(uint32_t *used, uint32_t *refused);
 /* as the writer sees them */
 bool              dl_core_pop(int st, dl_record_t *rec);

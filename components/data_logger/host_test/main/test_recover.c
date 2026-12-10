@@ -301,6 +301,39 @@ void test_crc32_known_vector(void)
     TEST_ASSERT_EQUAL_HEX32(crc, dl_recover_crc32_update(a, "56789", 5));
 }
 
+/* ---- the row that marks dropped records (2026-12-10, issue #1128) ---------- */
+
+void test_gap_marker_takes_the_next_records_place_and_carries_the_count(void)
+{
+    /* a record carried over a reset (absolute stamp) follows the gap */
+    dl_record_t next = param_rec(1796826201000LL, 12.5, 7, 528252, 9000);
+    dl_record_t mark;
+
+    next.flags = DL_REC_ABS;
+    memset(&mark, 0xA5, sizeof(mark));
+    dl_recover_gap_marker(&mark, &next, 42, 9472);
+
+    TEST_ASSERT_EQUAL_UINT8(DL_REC_PARAM, mark.kind);
+    TEST_ASSERT_EQUAL_INT16(42, mark.u.p.param);
+    TEST_ASSERT_EQUAL_DOUBLE(9472.0, mark.u.p.value);
+    /* the stamps and the flags of the record behind the gap: it sorts with
+       that record, and a clock step moves both or neither */
+    TEST_ASSERT_EQUAL_INT64(next.ts_ms, mark.ts_ms);
+    TEST_ASSERT_EQUAL_UINT32(next.mono_ms, mark.mono_ms);
+    TEST_ASSERT_EQUAL_UINT8(DL_REC_ABS, mark.flags);
+    TEST_ASSERT_TRUE(dl_recover_record_sane(&mark));
+
+    /* a record of this boot: no flag, re-based like any other */
+    next.flags = 0;
+    dl_recover_gap_marker(&mark, &next, 3, 1);
+    TEST_ASSERT_EQUAL_UINT8(0, mark.flags);
+    TEST_ASSERT_EQUAL_DOUBLE(1.0, mark.u.p.value);
+
+    /* the name it is written under fits the table's rules */
+    TEST_ASSERT_TRUE(strlen(DL_GAP_SOURCE) < DL_SOURCE_MAX);
+    TEST_ASSERT_TRUE(strlen(DL_GAP_NAME) < DL_NAME_MAX);
+}
+
 /* ---- an open and the internal heap (ROBUSTNESS.md case 14) ---------------- */
 
 void test_open_floor_is_one_kilobyte_in_one_block(void)

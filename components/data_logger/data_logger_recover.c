@@ -27,6 +27,7 @@
  *        - torn tails: how much of a text log / a .wdl log is intact
  *        - set-aside names for corrupt files (*.corrupt) and their parse
  *        - the PSRAM salvage envelope: ring index and record sanity, CRC
+ *        - the row that marks where a full queue dropped records
  *        - an open against the internal heap: the floor under which none
  *          is tried, and what the latched fault says about it
  */
@@ -302,6 +303,20 @@ uint32_t dl_recover_ring_keep(dl_record_t *buf, uint32_t cap, uint32_t tail,
     }
 
     return kept;
+}
+
+/* ---- the gap marker ------------------------------------------------------- */
+
+void dl_recover_gap_marker(dl_record_t *out, const dl_record_t *next,
+                           int16_t param, uint32_t rows)
+{
+    memset(out, 0, sizeof(*out));
+    out->ts_ms = next->ts_ms;
+    out->u.p.value = (double)rows;
+    out->u.p.param = param;
+    out->kind = DL_REC_PARAM;
+    out->flags = next->flags;
+    out->mono_ms = next->mono_ms;
 }
 
 uint32_t dl_recover_crc32_update(uint32_t crc, const void *data, size_t len)

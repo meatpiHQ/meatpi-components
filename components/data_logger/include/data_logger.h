@@ -86,6 +86,9 @@ typedef struct
     uint32_t queued;       /**< records waiting in the ring right now   */
     uint32_t written;      /**< rows committed since boot               */
     uint32_t dropped;      /**< ring overflows since boot               */
+    uint32_t dropped_last_boot; /**< ... and those of the boot before, when
+                                     a warm reset kept its count (the wake
+                                     from a sleep, a restart)            */
     uint32_t errors;       /**< storage errors since boot (both streams)*/
     uint32_t rotations;    /**< file rotations since boot               */
     /* the name table (2026-11-29, issue #1107; README "The name table") */
@@ -103,6 +106,7 @@ typedef struct
     uint32_t can_queued;         /**< frames waiting (ring + sub queue) */
     uint32_t frames_written;     /**< frames committed since boot       */
     uint32_t frames_dropped;     /**< frame-ring overflows since boot   */
+    uint32_t frames_dropped_last_boot; /**< ... and of the boot before  */
     uint32_t can_rotations;      /**< CAN-file rotations since boot     */
     /* robustness (2026-09-07, ROBUSTNESS.md) */
     uint32_t salvaged;           /**< records carried over a warm reset      */
@@ -154,8 +158,17 @@ esp_err_t data_logger_init(void);
  *  the writer follows external_storage_is_mounted(). */
 esp_err_t data_logger_start(void);
 
-/** Flush and close the current file; the writer parks. */
+/** Flush and close the current file; the writer parks. Rows a producer
+ *  hands in while the logger is stopped still queue, and the next start
+ *  writes them (a restart of the logger, a restart of the unit). */
 esp_err_t data_logger_stop(void);
+
+/** The stop of the sleep entry (2026-12-10): the logger does not log while
+ *  the unit sleeps. No row is taken from this call on, from any producer;
+ *  what was queued before it is written, as far as the stop's time goes, and
+ *  the rest by the next boot. The next data_logger_start() takes rows again:
+ *  after a sleep that is the next boot's, because a wake is a restart. */
+esp_err_t data_logger_stop_for_sleep(void);
 
 /** Register (or look up) parameter `source`.`name`. Cheap, RAM-only;
  *  callable before start. Same pair returns the same handle; a handle is
@@ -174,7 +187,8 @@ void data_logger_capacity(size_t *used, size_t *cap);
 /** Queue one record stamped with the current system time (rtc_manager
  *  restores the clock at boot, so epochs are sane; a record queued
  *  before a clock step is re-based by the writer, README "Time").
- *  Never blocks; ESP_ERR_INVALID_STATE when the logger is disabled. */
+ *  Never blocks; ESP_ERR_INVALID_STATE when the logger is disabled, and
+ *  after data_logger_stop_for_sleep() (the row is not kept). */
 esp_err_t data_logger_write(dl_param_t param, double value);
 
 /** Same with an explicit timestamp (epoch milliseconds): the producer's

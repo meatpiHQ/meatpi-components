@@ -54,12 +54,14 @@ static esp_err_t logger_handler(httpd_req_t *req)
              "\"format\":\"%s\",\"autopid_log\":\"%s\","
              "\"file\":\"%s\",\"file_rows\":%lu,\"files\":%lu,"
              "\"queued\":%lu,"
-             "\"written\":%lu,\"dropped\":%lu,\"errors\":%lu,"
+             "\"written\":%lu,\"dropped\":%lu,"
+             "\"dropped_last_boot\":%lu,\"errors\":%lu,"
              "\"rotations\":%lu,"
              "\"names\":{\"used\":%lu,\"cap\":%lu,\"refused\":%lu},"
              "\"can\":{\"enabled\":%s,\"file\":\"%s\","
              "\"file_rows\":%lu,\"files\":%lu,\"queued\":%lu,"
              "\"frames_written\":%lu,\"frames_dropped\":%lu,"
+             "\"frames_dropped_last_boot\":%lu,"
              "\"rotations\":%lu},"
              "\"salvaged\":%lu,\"salvage_dropped\":%lu,\"corrupt\":%lu,"
              "\"clock\":{\"valid\":%s,\"source\":\"%s\","
@@ -78,6 +80,7 @@ static esp_err_t logger_handler(httpd_req_t *req)
              (unsigned long)st.file_rows, (unsigned long)st.files,
              (unsigned long)st.queued,
              (unsigned long)st.written, (unsigned long)st.dropped,
+             (unsigned long)st.dropped_last_boot,
              (unsigned long)st.errors, (unsigned long)st.rotations,
              (unsigned long)st.names_used, (unsigned long)st.names_cap,
              (unsigned long)st.names_refused,
@@ -88,6 +91,7 @@ static esp_err_t logger_handler(httpd_req_t *req)
              (unsigned long)st.can_queued,
              (unsigned long)st.frames_written,
              (unsigned long)st.frames_dropped,
+             (unsigned long)st.frames_dropped_last_boot,
              (unsigned long)st.can_rotations,
              (unsigned long)st.salvaged,
              (unsigned long)st.salvage_dropped, (unsigned long)st.corrupt,

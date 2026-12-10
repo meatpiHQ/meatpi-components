@@ -58,6 +58,11 @@ static char s_json[AP_VEH_INDEX_JSON_MAX] EXT_RAM_BSS_ATTR; /* persist scratch *
 static char s_proto_cache[AP_VEH_PROTO_LEN];          /* current's protocol  */
 static volatile uint8_t s_dialect_cache;              /* current's dialect   */
 static volatile bool    s_j1939_cache;                /* current's network   */
+static volatile bool    s_assumed_cache;              /* current = the car
+                                                         identified since
+                                                         the supply came   */
+static volatile bool    s_vin_owed_cache;             /* current: J1939 and
+                                                         no VIN stored     */
 static SemaphoreHandle_t s_lock;
 static StaticSemaphore_t s_lock_buf;                  /* internal: FreeRTOS  */
 
@@ -111,19 +116,25 @@ void ap_veh_car_path(const char *key, char *out, size_t cap)
 void ap_veh_refresh_protocol_cache(void)
 {
     const char *p = "";
+    const char *key = NULL;
     uint8_t dialect = AP_DIALECT_OBD2;
     bool j1939 = false;
+    bool vin_owed = false;
 
     if (s_idx.current >= 0 && s_idx.current < s_idx.n)
     {
         p = s_idx.v[s_idx.current].protocol;
+        key = s_idx.v[s_idx.current].key;
         dialect = s_idx.v[s_idx.current].dialect;
         j1939 = s_idx.v[s_idx.current].j1939;
+        vin_owed = ap_veh_j1939_vin_owed(&s_idx.v[s_idx.current]);
     }
 
     snprintf(s_proto_cache, sizeof(s_proto_cache), "%s", p);
     s_dialect_cache = dialect;
     s_j1939_cache = j1939;
+    s_assumed_cache = ap_veh_mark_is(key);
+    s_vin_owed_cache = vin_owed;
 }
 
 const char *autopid_vehicle_protocol(void)
@@ -139,6 +150,16 @@ ap_dialect_t autopid_vehicle_dialect(void)
 bool autopid_vehicle_j1939(void)
 {
     return s_j1939_cache;
+}
+
+bool autopid_vehicle_assumed(void)
+{
+    return s_assumed_cache;
+}
+
+bool autopid_vehicle_j1939_vin_owed(void)
+{
+    return s_vin_owed_cache;
 }
 
 /** Serialize the RAM copy and replace the index file (internal-stack
@@ -298,6 +319,7 @@ void ap_vehicle_load(void)
     size_t got = 0;
 
     ap_veh_lock();
+    ap_veh_mark_boot();     /* a power-on forgets the identified car */
     ap_vidx_init(&s_idx);
     ap_veh_refresh_protocol_cache();
     ap_veh_unlock();

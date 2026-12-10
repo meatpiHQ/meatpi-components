@@ -344,6 +344,59 @@ struct cJSON;
 struct cJSON *ap_vidx_entry_json(const ap_veh_entry_t *e,
                                  bool with_current, bool current);
 
+/* ---- pure: the car over a restart (autopid_vehicle_core.c) -----------------
+ * First contact looks for the car once per power-on, not once per boot
+ * (2026-12-10, GitHub issue #1126): a unit that kept its supply since it
+ * identified the car is still on that car's plug, and a request of its own
+ * after every restart (which is also every wake from its sleep) wakes a car
+ * whose OBD port sits behind a gateway. */
+
+/* esp_reset_reason_t as plain numbers, so the rule stays host-buildable (the
+   IDF 5+ numbering; autopid_vehicle_mark.c holds each one against the enum) */
+#define AP_RST_SW         3u
+#define AP_RST_PANIC      4u
+#define AP_RST_INT_WDT    5u
+#define AP_RST_TASK_WDT   6u
+#define AP_RST_WDT        7u
+#define AP_RST_DEEPSLEEP  8u
+#define AP_RST_CPU_LOCKUP 15u
+
+#define AP_VEH_MARK_MAGIC 0x41504D31u /* "APM1": this layout */
+
+/** The note of the car the unit identified, kept in RTC memory: there over
+ *  a restart and a wake from sleep, random after a power-on, another
+ *  firmware's bytes after an update. It checks itself. */
+typedef struct
+{
+    uint32_t magic;               /* AP_VEH_MARK_MAGIC                   */
+    char     key[AP_VEH_KEY_LEN]; /* the identified car's store key      */
+    uint32_t check;               /* FNV-1a 32 over the magic and the key */
+} ap_veh_mark_t;
+
+/** Did the restart that began this boot leave the unit's supply on? True
+ *  for the restarts the chip does to itself: esp_restart (a planned restart,
+ *  and the way the unit's sleep ends), a panic, the watchdogs, a wake from
+ *  deep sleep, a CPU lockup. False for a power-on and for everything that
+ *  may hide one or that somebody did at the plug: a brownout, the reset pin,
+ *  a reset over USB or JTAG, a power glitch, an unknown reason, and a number
+ *  this table does not know. */
+bool ap_veh_power_kept(uint32_t reset_reason);
+
+/** Note @p key as the identified car; NULL, "" and a key that does not fit
+ *  leave no note. */
+void ap_veh_mark_set(ap_veh_mark_t *m, const char *key);
+
+/** Does the note hold, and name @p key? False for an empty key, another
+ *  car, and bytes that are not a note. */
+bool ap_veh_mark_names(const ap_veh_mark_t *m, const char *key);
+
+/** Is @p e a J1939 vehicle stored without its VIN (a detection that ran
+ *  with the listener off keys it by its controllers)? The listener can
+ *  still hear the VIN, also in a boot that takes the car as given. False
+ *  for NULL, for a stored VIN and for every other dialect (an EU truck is
+ *  identified through the chip). */
+bool ap_veh_j1939_vin_owed(const ap_veh_entry_t *e);
+
 #ifndef AUTOPID_HOST_TEST
 #include "cJSON.h"
 
@@ -390,6 +443,16 @@ ap_dialect_t autopid_vehicle_dialect(void);
 /** Is the current car's network J1939 (its `j1939` flag; false when there
  *  is no current car)? Lock-free read of a one-byte static. */
 bool autopid_vehicle_j1939(void);
+/** Is the store's current car the one on the plug without asking (GitHub
+ *  issue #1126)? True when the unit identified that car on the bus and has
+ *  kept its supply since: over restarts and wakes from its sleep, not over
+ *  a power-on (autopid_vehicle_mark.c). False without a current car and for
+ *  a car made current by hand. Lock-free read of a one-byte static. */
+bool autopid_vehicle_assumed(void);
+/** Is the current car a J1939 vehicle stored without its VIN
+ *  (ap_veh_j1939_vin_owed; false when there is no current car)? Lock-free
+ *  read of a one-byte static. */
+bool autopid_vehicle_j1939_vin_owed(void);
 /** Point the runner's SPECIFIC type init at the current car's
  *  `specific_init` (the settings value when the car has none). Called
  *  from settings on_apply and after every switch/edit. */
@@ -447,8 +510,31 @@ bool ap_runner_proto_fallback(void);        /* stored protocol silent:
                                                ATTP0 this boot           */
 /** Nothing scheduled this cycle: while the per-boot identity check has
  *  not run yet, probe the bus (one 0100 every 10 s) so first contact
- *  happens on a device with empty tables too. Poller-task context. */
+ *  happens on a device with empty tables too. Not for a car that is
+ *  assumed (autopid_vehicle_assumed): its identity is settled without a
+ *  request. Poller-task context. */
 void ap_runner_idle(void);
+
+/* first contact with a J1939 network (autopid_contact_j1939.c) */
+#define AP_J1939_SETTLE_US (10LL * 1000 * 1000) /* the listener's head start on
+                                                   a truck before the chip
+                                                   probes; the VIN broadcast
+                                                   (PGN 65260, on request or
+                                                   at start-up) gets the same
+                                                   time before an identity
+                                                   without it                  */
+/** The listener's sighting put to the store (once a second at most).
+ *  @p first_idle_us: since when the VIN's settle time runs. @p done: the
+ *  identity is settled for this boot (the same car, a switch, or the
+ *  detection of a new one started). @return what the store decided;
+ *  AP_VEH_RES_NONE also when nothing was heard yet. */
+ap_veh_result_t ap_contact_j1939(int64_t first_idle_us, bool *done);
+/** After an identity without VIN: the VIN the listener hears later. */
+void ap_contact_j1939_vin_watch(void);
+/** The boot takes the current car as given (autopid_vehicle_assumed): when
+ *  that car is a J1939 vehicle stored without its VIN, the watch above runs
+ *  for it too. Heard, not asked. Poller-task context, once per boot. */
+void ap_contact_j1939_assumed(void);
 /** The current car changed (store switch / detection): re-send the boot
  *  prelude before the next poll so it pins that car's protocol. Any
  *  task (plain flag writes). */
@@ -465,6 +551,16 @@ void ap_veh_lock(void);
 void ap_veh_unlock(void);
 ap_veh_index_t *ap_veh_index(void);         /* under the lock only       */
 void ap_veh_refresh_protocol_cache(void);   /* under the lock            */
+/* the note of the identified car (autopid_vehicle_mark.c), under the lock */
+/** Once a boot, before the index is read: a boot that began with a possible
+ *  power loss forgets the note. */
+void ap_veh_mark_boot(void);
+/** The car with @p key was identified on the bus just now (first contact or
+ *  the detection job, never a choice by hand). The caller refreshes the
+ *  cache after it. */
+void ap_veh_mark_identified(const char *key);
+/** Is @p key the car the note names (NULL: there is no current car)? */
+bool ap_veh_mark_is(const char *key);
 int64_t ap_veh_epoch_now(void);             /* 0 when the clock is unset */
 void ap_veh_car_path(const char *key, char *out, size_t cap);
 esp_err_t ap_veh_persist(void);             /* internal-stack caller     */

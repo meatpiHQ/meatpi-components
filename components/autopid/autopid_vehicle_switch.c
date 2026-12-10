@@ -307,6 +307,10 @@ ap_veh_result_t autopid_vehicle_seen(const ap_veh_seen_t *seen)
 
     dirty |= ap_vidx_touch(e, ap_veh_epoch_now());
 
+    /* identified on the bus: the car on the plug until the supply goes
+       (autopid_vehicle_mark.c) */
+    ap_veh_mark_identified(e->key);
+
     if (i == idx->current)
     {
         ap_veh_refresh_protocol_cache();
@@ -497,6 +501,7 @@ esp_err_t autopid_vehicle_detected(const ap_veh_seen_t *seen,
     }
 
     idx->current = (int8_t)i;
+    ap_veh_mark_identified(idx->v[i].key); /* the job found it on the bus */
     ap_veh_refresh_protocol_cache();
     result = idx->v[i];
     ap_veh_unlock();

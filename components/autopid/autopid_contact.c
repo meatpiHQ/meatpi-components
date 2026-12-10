@@ -62,11 +62,27 @@
  * requests go out where a standard request answers.
  *
  * A J1939 network (phase 5) is heard, not asked: once the chip's probe found
- * nobody, the listener's sources and VIN are the sighting (j1939_contact). A
- * stored J1939 vehicle gives the listener a ten second head start, so a
- * truck's boot sends no OBD request at all; the VIN broadcast gets the same
- * time before an identity without it, and one heard later is still adopted
- * (j1939_vin_watch).
+ * nobody, the listener's sources and VIN are the sighting (j1939_contact,
+ * autopid_contact_j1939.c). A stored J1939 vehicle gives the listener a ten
+ * second head start, so a truck's boot sends no OBD request at all; the VIN
+ * broadcast gets the same time before an identity without it, and one heard
+ * later is still adopted.
+ *
+ * The car is looked for once per power-on, not once per boot (2026-12-10,
+ * GitHub issue #1126). A request of the unit's own is a request like any
+ * other, and a car whose OBD port sits behind a gateway wakes up for it:
+ * with every group switched off such a car was woken once per restart of the
+ * unit, which is also once per wake of the unit from its own sleep. The unit
+ * is fed from the plug, so it cannot change cars without losing its supply:
+ * the car it identified since the supply came (the store's note,
+ * autopid_vehicle_mark.c) is taken as the car on the plug, and all of the
+ * above is skipped for the boot (identity_settled): no probe, no identity
+ * request behind the first answered poll, no walk, and a stored protocol
+ * that stays silent is a car that sleeps, not another car. A start with a
+ * possible power loss, a car made current by hand and a unit that has not
+ * identified a car yet look as they always did. One thing is still learned
+ * in such a boot, by listening: the VIN of a J1939 vehicle that was stored
+ * without it (autopid_contact_j1939.c).
  *
  * Never touches flash: the store hands every write to its worker.
  */
@@ -486,131 +502,71 @@ static void contact_behind_row(void)
 
 /* ---- the listener's word (a J1939 network) --------------------------------- */
 
-#define AP_J1939_LOOK_US   (1LL * 1000 * 1000)  /* the store is asked this often */
-#define AP_J1939_SETTLE_US (10LL * 1000 * 1000) /* the listener's head start on
-                                                   a truck before the chip
-                                                   probes; the VIN broadcast
-                                                   (PGN 65260, on request or
-                                                   at start-up) gets the same
-                                                   time before an identity
-                                                   without it                  */
-#define AP_J1939_VIN_WATCH_US (120LL * 1000 * 1000) /* after an identity
-                                                   without VIN: a VIN heard
-                                                   this much later is still
-                                                   adopted                     */
-
-static int64_t s_j1939_last_us;
 static int64_t s_first_idle_us;
-static int64_t s_vin_watch_until_us;   /* 0 = no watch                     */
 
 /**
  * A J1939 network the listener hears is a sighting like a chip answer: its
  * source addresses are the responder set, its VIN (when one was broadcast)
- * the VIN, and the store decides as for any other car. Only once the chip
- * found nobody (its probe ran): an EU truck answers the chip too, and the
- * chip's responders are the better fingerprint of such a vehicle.
+ * the VIN, and the store decides as for any other car
+ * (autopid_contact_j1939.c). Only once the chip found nobody (its probe
+ * ran): an EU truck answers the chip too, and the chip's responders are the
+ * better fingerprint of such a vehicle.
  * @return true when the store took a decision.
  */
 static bool j1939_contact(void)
 {
-    static ap_veh_seen_t seen EXT_RAM_BSS_ATTR; /* poller-task only      */
-    int64_t now = esp_timer_get_time();
+    bool done = false;
+    ap_veh_result_t res = ap_contact_j1939(s_first_idle_us, &done);
 
-    if (now - s_j1939_last_us < AP_J1939_LOOK_US)
+    if (res == AP_VEH_RES_NONE)
     {
         return false;
     }
 
-    s_j1939_last_us = now;
-    memset(&seen, 0, sizeof(seen));
+    s_ident_done = done;
 
-    if (!ap_j1939_identify(&seen, NULL, NULL))
+    if (res == AP_VEH_RES_SWITCHED)
     {
-        return false;
-    }
-
-    if (seen.vin[0] == '\0' && now - s_first_idle_us < AP_J1939_SETTLE_US)
-    {
-        /* the groups come at once, the VIN a few seconds later (a BAM,
-           sent on request or at start-up): a VIN keys the car for good,
-           the fingerprint only by its controllers. Worth the wait. */
-        return false;
-    }
-
-    seen.dialect = AP_DIALECT_J1939; /* the store keeps a chip dialect it
-                                        already knows for this car */
-
-    ESP_LOGI(TAG, "vehicle identity (J1939 network): vin %s, %u sources",
-             seen.vin[0] ? seen.vin : "(none)", (unsigned)seen.n_ecus);
-
-    /* an identity without VIN: a VIN heard later is adopted by the store
-       (an entry learned without its VIN is matched by its fingerprint) */
-    s_vin_watch_until_us = (seen.vin[0] == '\0') ? now + AP_J1939_VIN_WATCH_US
-                                                 : 0;
-
-    switch (autopid_vehicle_seen(&seen))
-    {
-        case AP_VEH_RES_NONE:
-            s_vin_watch_until_us = 0;
-            return false;
-
-        case AP_VEH_RES_SAME:
-            s_ident_done = true;
-            break;
-
-        case AP_VEH_RES_SWITCHED:
-            s_ident_done = true;
-            s_proto_fallback = false;
-            ap_runner_restore_baseline();
-            break;
-
-        case AP_VEH_RES_NEW:
-            /* the detection job stores it (its chip walk finds nothing on
-               a J1939-only truck, its network step the rows) */
-            ap_std_scan_hint('\0', AP_DIALECT_J1939);
-            s_ident_done = (autopid_std_scan_start() == ESP_OK);
-            break;
+        s_proto_fallback = false;
+        ap_runner_restore_baseline();
     }
 
     return true;
 }
 
-/** After an identity without VIN: the VIN the listener hears later. */
-static void j1939_vin_watch(void)
+/**
+ * Is the identity settled for this boot? At the poller's first pass the
+ * store is asked once whether its current car is the one the unit identified
+ * since it got its supply (the file header): that car is taken as the car on
+ * the plug without a request. Asked once: a car made current by hand later
+ * in the boot stands until the next start, as it does after a check.
+ */
+static bool identity_settled(void)
 {
-    static ap_veh_seen_t seen EXT_RAM_BSS_ATTR; /* poller-task only      */
-    int64_t now = esp_timer_get_time();
+    static bool s_asked;
 
-    if (s_vin_watch_until_us == 0 || now - s_j1939_last_us < AP_J1939_LOOK_US)
+    if (!s_asked)
     {
-        return;
+        s_asked = true;
+
+        if (autopid_vehicle_assumed())
+        {
+            s_ident_done = true;
+            ESP_LOGI(TAG, "first contact: the unit identified the stored car "
+                          "and has kept its supply since, it is taken as the "
+                          "car on the plug (no request of our own)");
+            ap_contact_j1939_assumed(); /* a VIN still owed is listened for */
+        }
     }
 
-    s_j1939_last_us = now;
-
-    if (now > s_vin_watch_until_us)
-    {
-        s_vin_watch_until_us = 0;
-        return;
-    }
-
-    memset(&seen, 0, sizeof(seen));
-
-    if (ap_j1939_identify(&seen, NULL, NULL) && seen.vin[0] != '\0')
-    {
-        seen.dialect = AP_DIALECT_J1939;
-        ESP_LOGI(TAG, "vehicle identity (J1939 network): VIN %s heard",
-                 seen.vin);
-        (void)autopid_vehicle_seen(&seen); /* SAME, the VIN learned */
-        s_vin_watch_until_us = 0;
-    }
+    return s_ident_done;
 }
 
 void ap_runner_idle(void)
 {
-    if (s_ident_done)
+    if (identity_settled())
     {
-        j1939_vin_watch();
+        ap_contact_j1939_vin_watch();
         return;
     }
 
@@ -651,7 +607,7 @@ void ap_runner_idle(void)
 
 void ap_runner_poll_result(bool ok)
 {
-    if (s_ident_done)
+    if (identity_settled())
     {
         return;
     }

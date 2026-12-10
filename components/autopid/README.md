@@ -146,7 +146,8 @@ same day.
 | `autopid_j1939_std.c` | the J1939 standard set: the built-in SPN table as config rows (one row per SPN), the listener's view of the vehicle for the detection job and first contact (sources as the responder set, the VIN when broadcast, the rows of the groups heard), and the same from a one second listen-only bus sample when the listener is off (`can_manager_sample_ids`) |
 | `autopid_dtc_j1939.c` | the J1939 codes in the DTC report: every controller's DM1 from the listener's store (`SPN110-0`, source address, occurrence count, the four lamps), nothing asked |
 | `autopid_http_test.c` | `POST /api/autopid/test` (split out of autopid_http.c 2026-10-03): one shot through the runner, or the listener's store for a `PGN:` command, or one monitor window for a CAN filter (`"filter"`, 2026-11-14, see "Filters") |
-| `autopid_contact.c` | first contact, once per boot (moved out of the runner 2026-10-03): the identity check after the first answered poll, the stored-protocol fallback, and the contact probes that look for a car the tables do not reach (see "OBD dialects") |
+| `autopid_contact.c` | first contact, once per boot (moved out of the runner 2026-10-03): the identity check after the first answered poll, the stored-protocol fallback, and the contact probes that look for a car the tables do not reach (see "OBD dialects"); since 2026-12-10 all of it once per power-on: the car the unit identified since its supply came is taken as the car on the plug (see "The car is looked for once per power-on") |
+| `autopid_contact_j1939.c` | first contact's J1939 half (moved out of `autopid_contact.c` 2026-12-10, the 700-line rule): what the listener's store says about the network once the chip probed and found nobody, the vehicle it makes of that, and the short watch for a truck's VIN behind it, which also runs in a boot that takes the truck as given when it was stored without its VIN |
 | `autopid_identify.c` | who is this car, shared by first contact and the detection job: the responder set (one headers-on bitmap request) and the VIN, per dialect |
 | `autopid_dialect.c` / `autopid_dialect.h` | PURE OBD dialects (`obd2`, `uds`, `j1939`): the requests of a dialect, the data shift of its expressions, the bitmap + responder parser for every print shape of the chip (11-bit, 29-bit as four byte tokens, headers off), the per-ECU support table and the owner of a PID, the physical address of a responder, the CAN protocols a contact probe may use on a given bus |
 | `autopid_filter.c` | the ATMA filter window: MONITOR claim, header/CRA choreography, the protocol of the id's width and the chip's CAN auto formatting off for the window (2026-11-14, both as the legacy firmware had them), frame capture (`ap_filter_frame`, pure), retried stop; the same window for a poll (`ap_runner_run_filter()`) and for the test of a filter (`ap_runner_test_filter()`, nothing published) |
@@ -156,11 +157,12 @@ same day.
 | `autopid_scan_store.c` | the detection job's hand-over to the vehicle store (out of `autopid_std_scan.c` 2026-11-27, 700-line rule, unchanged): `autopid_vehicle_detected`, the rows stored off, the profile the wizard named for a new car |
 | `autopid_scan_walk.c` | the job's `pids` phase: the support bitmap walk of the car's dialect (per ECU with headers on for `uds`) and one config row per supported PID that decodes something |
 | `autopid_scan_rows.c` | PURE (2026-10-09): the detection's rows as a new car's tables document (`ap_scan_rows_config()`: type `std`, group `default`, a uds row with its ECU), every row stored `"enabled": false`: nothing is read until the user ticks the ones they want; see "A new car" below |
-| `autopid_vehicle_core.c` | PURE vehicle identity (TASK_quick_setup.md): ATDPN parse, VIN from 0902 / 22F190 replies, responder fingerprint (FNV-1a over sorted ECU id + 0100 bitmap pairs), effective-protocol + prelude selection, the first-pass vehicle.json reader (import); `autopid_vehicle.h` holds every vehicle contract |
+| `autopid_vehicle_core.c` | PURE vehicle identity (TASK_quick_setup.md): ATDPN parse, VIN from 0902 / 22F190 replies, responder fingerprint (FNV-1a over sorted ECU id + 0100 bitmap pairs), effective-protocol + prelude selection, the first-pass vehicle.json reader (import), and the car over a restart (2026-12-10): which reset reasons leave the supply on (`ap_veh_power_kept`) and the note of the identified car with its own check (`ap_veh_mark_set` / `ap_veh_mark_names`); `autopid_vehicle.h` holds every vehicle contract |
 | `autopid_vehicle_index.c` | PURE store index (second pass): key derivation (`VIN` or `fp:<hash>`), the route key's percent-decode (`ap_vidx_key_decode`, 2026-10-26), find by key / VIN / fingerprint, the fingerprint SUBSET rule, `ap_vidx_match`, the LRU eviction pick, add/remove, the once-a-day `last_seen` touch |
 | `autopid_vehicle_codec.c` | PURE store codec: the responder set as text, one entry as JSON (API + file shape), `vehicles.json` round trip with bounds and sanitizing |
 | `autopid_vehicle.c` | the store: RAM index under one lock, load + the first-pass import, queries, edits (`update` / `activate` / `delete`), the `config.json` mirror, the current car's protocol and dialect getters, the one-shot internal-stack worker `apid_veh` that does the poller's file work |
 | `autopid_vehicle_switch.c` | the store's files: per-car tables copy/snapshot, the switch (snapshot, copy, live reload, SPECIFIC init, event), the new-car path with LRU eviction, first contact (`autopid_vehicle_seen`), the detection result (`autopid_vehicle_detected`) and the one-time `obd_chip_protocol_save()` |
+| `autopid_vehicle_mark.c` | the note of the car the unit identified since its supply came (2026-12-10, GitHub issue #1126): one record in RTC memory, kept over a restart and a wake from sleep, cleared by a boot whose reset reason may hide a power loss; written where first contact or the detection job identifies a car, read by the store whenever its current car changes (`autopid_vehicle_assumed()`) |
 | `autopid_sched.c` | PURE scheduler: due times, group inheritance/override (`ap_sched_group_set`/`_restore`, 2026-09-17), fail backoff (×4 after 3), period-0 high-fidelity round-robin, stagger; `ap_sched_next_of()` picks among the entries of given classes (the poller asks for the chip's rows only while it may use the chip), a passive row at period 0 is looked at every 20 ms |
 | `autopid_group.c` | runtime group control: `autopid_group_set`/`_restore` (name lookup under the core lock + poller wake-up over the pure scheduler calls) and the group state JSON (split out of autopid.c 2026-09-17) |
 | `autopid_resp.c` | PURE ELM text → bytes: the framing-free payload for the parsers and the guard (`ap_resp_to_payload`: headers on/off, ISO-TP single/multi, lowest-responder rule, noise/error lines, an extended address byte before the PCI, the chip's 29-bit header print `18 DA F1 xx` and a row's own 29-bit id by hint, `7F xx 78` response-pending lines dropped) and the reply as the chip prints it with headers on for the expressions (`ap_resp_frames`, 2026-10-24, issue #1014; headers-off replies rebuilt into that shape, rows in arrival order), from the ECU a row reads when several answer one request (`ap_resp_row_frames`, 2026-11-27: the lowest id for a standard row, the first ECU that answers the request for a custom or vehicle row; see "Which ECU a row reads") |
@@ -735,6 +737,10 @@ this bus, `0100`, then `22F400` (0.6 s each when nobody answers).
   was found as a hint. This is what makes the device find its car again
   when it is moved between an OBD-II car and a WWH van (bench: values 12 to
   16 s after boot, both directions).
+- All of this once per power-on (2026-12-10: "The car is looked for once per
+  power-on" below): after a restart or a wake from sleep the car the unit
+  identified since its supply came is taken as the car on the plug, and
+  none of these requests goes out.
 - A pinned `std_protocol` is never left: both dialects are asked on it.
 - An answered poll while NO protocol is in effect (no car current, or the
   stored one stayed silent) is read two ways (2026-11-10). When no chain of
@@ -2092,8 +2098,9 @@ refreshed when it changed.
 
 **First contact per boot** (the runner, after the first successful poll;
 with empty tables an idle probe sends one `0100` every 10 s until the
-check ran): the prelude, `0902`, `0100` (headers on), then
-`autopid_vehicle_seen()`:
+check ran; none of it in a boot that takes the car as known, see "The car
+is looked for once per power-on"): the prelude, `0902`, `0100` (headers
+on), then `autopid_vehicle_seen()`:
 
 - the current car: `last_seen` touched (daily), a re-detected protocol
   recorded (case I); nothing else happens;
@@ -2110,6 +2117,153 @@ Where no protocol is named, or the named one stays silent, the probe
 walks the CAN protocols of this bus and, with nobody else on the CAN pins,
 SAE J1850 and the K-line (2026-11-13: "First contact finds a pre-CAN
 car").
+
+**The car is looked for once per power-on** (2026-12-10, GitHub issue
+#1126; Ali's rule). Until then first contact ran once per BOOT, and a boot
+is also every wake of the unit from its own sleep. With nothing to poll the
+idle probe did the asking: `0100` 10 s after the boot. The car in the report
+(a 2024 Nissan Ariya) wakes up for any request at its OBD port, and its
+tables are full of rows whose groups are stored off (rules switch them on
+once the car is on): the unit woke the sleeping car after every wake of its
+own. Bench 2026-12-10, on a build without the change: two groups stored
+off, one row each, the bench car in the store; after a restart 6 frames
+reached the simulator in the first 100 s of the boot and the identity check
+ran at 13.9 s, with no poll counted, and after a wake from the unit's sleep
+the same 6 frames, the check at 13.5 s.
+
+The unit is fed from the OBD plug: it cannot move to another car without
+losing its supply. So the car is looked for after a power-on, and the car
+that was identified then stays the car on the plug until the supply goes:
+
+- **The note.** When first contact or the detection job identifies a car on
+  the bus (`autopid_vehicle_seen()` with the result "the current car" or "a
+  stored car, switched", `autopid_vehicle_detected()`), the store writes that
+  car's key into one record in RTC memory (`autopid_vehicle_mark.c`). RTC
+  memory keeps its content over a restart and over the unit's sleep and
+  loses it with the supply. The record checks itself (a magic word and an
+  FNV-1a hash over it and the key): after a power-on it is random, and what
+  does not pass the check reads as "no note". After a firmware update the
+  note stands only when the new firmware keeps the record at the same place
+  in RTC memory (the place follows from everything the firmware keeps
+  there); where it moved, the record holds other bytes, reads as "no note",
+  and that one boot looks for the car.
+- **The boot.** `ap_vehicle_load()` asks for the reset reason once. Only the
+  restarts the chip does to itself leave the note standing
+  (`ap_veh_power_kept()`, pure): `esp_restart` (every planned restart, an
+  update, and the end of the unit's sleep), a panic, the three watchdogs, a
+  wake from deep sleep, a CPU lockup. A power-on clears it, and so does
+  everything that may hide one or that somebody did at the unit: a brownout
+  or a power glitch (a supply that dips while the plug goes in reads like
+  that), the reset pin, a reset over USB or JTAG, an unknown reason, a
+  number newer than the table. RTC memory can outlive a supply that was
+  gone for a moment, which is why the reason is asked and the note is not
+  trusted alone. The reason is asked about 350 ms into `app_main`, so a
+  boot that ends before that does not clear the note, and the boot after it
+  has a restart's reason: a unit pushed into another car with its button
+  held goes into safe mode, which never starts AutoPID and leaves by a
+  restart (the review of 2026-12-10 read this out of the code). Tried on
+  the bench that day with a test overlay that ends a power-on boot 150 ms
+  into `app_main` (the firmware's `internal/issue_1126/overlay/early_end`),
+  the bench car noted, real cuts of 5.8 s, 1.0 s and 0.2 s: the boot behind
+  the cut-short one looked for the car every time (`vehicle identity` 6.8 s
+  into it). The note had gone with the supply by itself; a gap in which RTC
+  memory survives is shorter than any in which a unit changes cars. Nothing
+  was changed for it.
+- **The decision.** `autopid_vehicle_assumed()` is true when the store has a
+  current car and the note names it. First contact asks once, at the
+  poller's first pass of a boot (`identity_settled()` in
+  `autopid_contact.c`). True: the identity is settled for this boot without
+  a request, exactly as after a check that found the same car, and one `I`
+  line says so (`first contact: the unit identified the stored car and has
+  kept its supply since, it is taken as the car on the plug (no request of
+  our own)`). No idle probe, no identity requests behind the first answered
+  poll, no walk over the protocols, and a stored protocol that stays silent
+  is not given up for the chip's search: a car that does not answer is
+  asleep, not another car.
+
+What still looks for the car, as before: a boot after a power-on; a unit
+that has not identified a car since its supply came (nothing answered yet:
+it goes on probing over restarts and wakes until one does); a store without
+a current car; a car made current by hand (`activate`, or the target of a
+`merge`): the note names the car that was identified, so the next start
+checks the choice against the bus, as every start did. The detection
+started by hand (`POST /api/autopid/vehicles/detect`) always runs.
+
+What this gives up: a unit that is fed from somewhere else (a bench, USB)
+and carried from one car to another with its supply on keeps the first
+car's tables until it is power-cycled or the detection is started by hand.
+`last_seen` of a car is now the last day it was identified, which is the
+last power-on in it, no longer the last boot. There is no setting.
+
+What a car's record no longer follows between two power-ons, because each
+of these was part of the look: the responder set (an ECU that was asleep at
+the look is added at the next one), and the protocol (a record that names a
+protocol the car does not answer on stays as it is, and the polls stay on
+it: a stored protocol that is silent is a car that sleeps, and the chip's
+search with its K-line starts is not sent into it). "Detect my vehicle" and
+a power-on put both right.
+
+**What a boot that kept the supply still learns: the VIN of a J1939 vehicle,
+by listening.** A detection that runs with the J1939 listener off stores a
+truck by its controllers, without its VIN (the key is `fp:...`). When the
+listener is switched on later, that is a settings submit and a restart: the
+truck is the car the unit identified, so nothing is looked for. The VIN is
+still owed, and it is heard, not asked: `identity_settled()` calls
+`ap_contact_j1939_assumed()` once, and when the current car is a J1939
+vehicle without a VIN (`ap_veh_j1939_vin_owed()`, pure: the dialect is
+J1939 and the VIN is empty; an EU truck is identified through the chip and
+is not one) the same watch runs that follows an identity without VIN
+(`ap_contact_j1939_vin_watch()`, 120 s, the store asked once a second): a
+VIN the listener hears is put to the store, which keeps the entry and its
+key and fills the VIN in. One `I` line says that the watch runs (`first
+contact: this J1939 vehicle is stored without its VIN, one the listener
+hears in the next 120 s is adopted`). Nothing is sent for it, also when the
+J1939 mode is `active`: the watch of such a boot looks through
+`ap_j1939_identify_heard()`, which never asks. The look the detection uses
+(`ap_j1939_identify()`) asks everybody for a VIN nobody broadcast, once per
+half minute, and the watch went through it at first: found by review, and
+red on the bench (leg `a1b` of the `j1939` stage, 2026-12-10 12:54: one
+Request for PGN FEEC from the unit's address F9 inside 45 s of a boot that
+kept the supply, the VIN learned from its answer; green with the fix at
+13:03: no Request, the truck still stored without its VIN). A truck that sends its
+VIN on request only therefore gets it into the store when the unit may ask
+for it: with the mode `active`, at the next power-on or with "Detect my
+vehicle". The watch behind an identity without VIN in a boot that looked
+for the car asks as before. Found by the
+`j1939` stage on the first build with the rule (2026-12-10 09:55: "the truck
+current with its VIN: not within 60 s"); without it the VIN arrived at the
+next power-on only, which a unit in a truck may not see for months. With it
+the same leg is green (10:24 that day: the VIN in the store when the bench
+first looked, 0.4 s behind the restart's answer, no detection job, 0 bytes
+written to the chip in 12 s; the firmware's `testing/j1939.md`).
+
+The benches that put another vehicle on the plug cut the unit's supply
+since that day, because that is what the rule asks of a unit that changes
+cars (the firmware's `TESTING.md`, "Another vehicle on the plug is a
+power-on"): `j1939`, `wwh`, `eutruck`, `precan`, `autobaud` and three
+benches run by hand. Their records of 2026-12-10 are on their pages.
+
+Host tests (`test_vehicle.c`):
+`test_veh_power_kept_only_for_the_chips_own_restarts` (every reset reason
+of the enum, and numbers beyond it), `test_veh_mark_names_the_identified_car_only`
+(random and empty memory, another car, no current car),
+`test_veh_mark_checks_itself` (every single flipped bit of a note is seen),
+`test_veh_mark_cleared_and_refused` and
+`test_veh_j1939_vin_owed_only_to_a_j1939_car_without_one` (a truck stored by
+its controllers, the same with its VIN, an EU truck, an OBD-II car without
+a VIN, no car). The target file holds the rule's
+numbers against the IDF's enum at build time. Bench: `.\test.ps1
+contactonce` (`CONTACT ONCE PASS`; TESTING.md): a power-on looks, a restart
+and a wake from sleep send nothing and say the line, a group switched on is
+polled and nothing else is asked, the next power-on looks again. With the
+change, 2026-12-10: no frame in the 100 s after the restart and none from
+the moment the unit slept until 60 s after its wake, the line 3.4 s and
+3.6 s into those boots, and both power-ons looked (6 frames, the identity
+check at 13.5 s and 13.9 s). The records: the firmware's
+`testing/contactonce.md`. One of the red runs showed why the watchdogs are
+in the list: a planned restart came back with the RTC watchdog as its reset
+reason (`ESP_RST_WDT`), not `esp_restart`'s own, with the supply and the
+RTC memory kept.
 
 **The switch** (automatic from first contact, by the detection job, or by
 hand through `POST /api/autopid/vehicles/<key>/activate`; one code path,
@@ -2432,7 +2586,7 @@ it is what found the two defects above.
 
 ## Tests
 
-`host_test/` (run: `.\test.ps1 host autopid`, 215 tests): a reply longer than a row reads (`test_cut.c`, 6 cases, 2026-12-02, GitHub issue #1114: the report's record of 483 bytes, 70 frames, printed as the chip printed it on the bench, whole on an 11-bit and on a 29-bit id with the stamps of frames 31, 32 and 68 decoded; 160 frames whole and the 161st making the reply a cut one with the front good, the lines behind the table's end counted and an error line behind them still failing the reply; a buffer of the old 256 bytes cut at the 33rd frame with nothing written behind its end; the same record with headers off rebuilt whole; the text that filled its buffer losing its half line, and the frame with a wrong last byte it would have been; a row due in the log once, again after a whole reply, the counter and the last row's name, the sentence); a park of the bus guard is about the CAN pins (`test_other_pins.c`, 2 cases, 2026-11-27, GitHub issue #1022: `ap_guard_other_pins_open()` leaves SAE J1850 and the K-line to the detection job when no CAN protocol is pinned and the traffic cannot be read, never under a pinned CAN protocol and never without a park; the park's sentence says "nothing is sent on CAN", and a car asked on a K-line protocol behind such a bus reads "is asked on other pins"); the test route and an app's hold on the chip (`test_test_hold.c`, 2 cases, 2026-11-24, GitHub issue #1078: a test that takes the chip waits while an app's monitor runs and in the 10 s after its last command, as the poller does, a J1939 group's test does not wait, and the 409 starts with can.send's sentence); a group's state at boot and after a PUT (`test_group_default.c`, 2 cases, 2026-11-24, GitHub issue #1058: `"enabled"` and `"enabled_default"` each keep a group off, both on or neither on, the scheduler's reset and a rule's undo leaving it off); a raw row's reply (`test_resp_raw_cmd_request`, `test_resp_raw_row_guard`, 2026-11-21, pull request 7, issue #1077: the request behind an ISO-TP length byte with and without spaces, padding and a reply count, a GMLAN `$AA` read and every frame that is no single frame as nothing to compare, cross-talk still refused) and the bit that says a row is raw following the chip (`test_chain_moved_follows_the_formatting`, 2026-11-23: an `ATCAF1` of the tables takes it back, the last word of a chain counts, a row with formatting on behind a raw row is read as written); can.send (`test_send.c`, 9 cases, 2026-11-21, issue #1072: a request's JSON into frames and every refusal with its sentence, the issue's whole sequence as one request, what the car decides for `obd`, the slot definitions with 29-bit ids, the single-wire wake mode and the HS slot, every word of the send undone by the restore and none of them a stored one, how the chip's reply reads, and the seven answers of a 7DF request whole in `reply` and one a line in `replies`; see "can.send"); the sentence of a park on traffic a CAN node at a fixed bit rate could not read (`test_guard_a_fixed_nodes_unreadable_names_its_setting`, 2026-11-13: the node's bit rate and its setting, whole in the 176 bytes that keep it at 1000 kbit/s too, the listener's sentence unchanged, a chain's sentence, nothing of it on a bus that is not "unreadable"); which pictures of a running CAN node may be the OBD chip's own doing and what the quiet makes of them (`test_guard_sent_marks`, `test_guard_a_running_nodes_picture_may_be_the_chips_own`, `test_guard_a_picture_held_against_the_quiet`, `test_guard_who_was_heard_stays_heard_for_a_while`, 2026-11-13: frames at a bit rate the chip talked at and unreadable traffic once it talked on CAN, not frames at the other bit rate, not before the chip talked; nothing heard = silent, frames read = live stands, noise = live turns unreadable, and noise heard stands for ten seconds); what first contact tries by itself behind the CAN candidates (`test_dialect_precan_candidates`, 2026-11-13: SAE J1850 and the K-line when nobody else is on the CAN pins, nothing when somebody talks there); the pre-CAN protocols (`test_precan.c`, 7 cases, 2026-11-12: the protocol table with its kinds, its start and session times, the walk in its order of cost (`21534`, every entry a pre-CAN protocol) and the keep-alive rule; the request header of each protocol, at the end of its prelude and behind an init that takes the chip there; GitHub issue #1045's own replies (the 4Runner's, and the Cayman S's with its ECU at 0x11 and with headers off) and the bench's on all five protocols decoded by the expression that reads them on CAN, read the CAN way first to show the wrong value; two ECUs told apart by their address, as a row's reply and as the detection's responder set, and a message with a wrong checksum left out; the VIN from five ISO 9141-2 messages, from five ISO 14230 messages and from one long ISO 14230 message; trouble codes in several messages of three, the bench's own lines: five and seven stored and four pending joined into the CAN layout and read by the DTC codec, one message with an unused place, no code at all, headers off, two ECUs with their messages mixed, a refusal behind a list, more codes than a payload holds, J1850 VPW, ISO 14230 with seven data bytes a message and with one long message that carries a count; what the protocol hint must not take: a CAN reply under it, the rows of a long headers-off reply, data whose last byte is no checksum); the words the chip stores (`test_store_words.c`, 5 cases, 2026-11-11: which words they are and which RAM words only look like them, no chain keeps one behind the sanitizing, the parser refuses a row that is on and lets a switched-off row keep it, a stored file repaired once with the clean rows left on, the rows of the car's protocol that wait while their type's init carries one, with the row on another bus, the J1939 group and the other types going on); the bus of a row (`test_bus.c`, 11 cases, 2026-11-11: the words, the speed of a bus and its chain with no stored word in it, what a row of another bus may carry, the config parse and its refusals, the rows of a bus asked together, an excursion asking every row once and coming home with two buses at max rate, the rest after CAN ERRORs, the class that keeps such rows out of the HS bus guard's hands); the frame of reference of a reply (`test_frames.c`, 11 cases, 2026-10-24, issue #1014: a stored config's standard rows re-numbered to the table's expressions, a custom row and an unknown command left alone, a second pass a no-op; the chip's own prints from the bench, an extended-addressed BMW SME with a pending frame and padding, decoded as the published rows mean (`[B6:B7]/10` = 72.6 %, the i3's `[B11:B12]` shown to count the pending frame); a Hyundai Ioniq 2021 BMS reply of nine frames from a Car Scanner log (`B10/2` = 75 %, `[B19:B20]/10` = 341.9 V); a Leaf AZE0 reply with its padding kept; the MEB 29-bit print of issue #914 taken as an id by the row's filter or the protocol hint and left alone without; headers-off replies rebuilt into frames, the 28-row reply in arrival order, a missing row stopping the assembly; the lowest responder; the ECU a row reads when two answer one request (2026-11-27, the bench's own print: `7EC 06 62 20 06 01 E2 40` then `7EA 06 62 20 06 FF FF FF` read as 123456 by a custom or vehicle row and as 16777215 by a standard row and by `ap_resp_frames`, the order turned round, a refusal ahead of the answer and behind it, the answer to another identifier passed over, nobody answering, nothing to compare, a raw row's request, two long replies with their frames mixed, 29-bit ids, headers off and a pre-CAN reply with their one view, an error line); ATH0/ATS0/ATE1 dropped from a chain and the receive filter a chain sets; the standard table's numbering); the bounds on a decoded value and the SAE rows inside their own range (`test_bounds.c`, 5 cases, 2026-10-20: the report's 100.000001646 clamped to 100 on a standard and on a custom row, the reporter's controlled values, the tolerance, a J1939 not-available raw dropped, the exact ratio and the signed span, every ranged table row decoded at 0x00 / 0xFF / 0x7F / 0x80 through the real parser inside its range; 2026-11-27: a profile's bounds written as strings, the Outlander's Odometer row through the config parser reading min 0 and max 1000000, its `FF FF FF` = 16777215 dropped and 123456 kept, blanks around a number and an exponent read, a string that is no number, `inf` / `nan`, `true`, `null` and a missing key as no bound, numbers as before); what a chain of the tables sets on the chip and the chain that puts the baseline back (`test_chain.c`, 4 cases, 2026-10-20: the BMW row of issue #964, the published i3 / Mini / e-Ulysse chains, the off and reset forms set nothing, every undo command fits `AP_RESTORE_LEN`); the detection's rows as a new car's tables, on or off (`test_scan_rows.c`, 3 cases, 2026-10-09); the J1939 rows
+`host_test/` (run: `.\test.ps1 host autopid`, 221 tests): the VIN still owed to a J1939 vehicle (`test_veh_j1939_vin_owed_only_to_a_j1939_car_without_one`, 2026-12-10); the car over a restart (`test_veh_power_kept_only_for_the_chips_own_restarts`, `test_veh_mark_names_the_identified_car_only`, `test_veh_mark_checks_itself` and `test_veh_mark_cleared_and_refused` in `test_vehicle.c`, 2026-12-10, GitHub issue #1126: "The car is looked for once per power-on"); a reply longer than a row reads (`test_cut.c`, 6 cases, 2026-12-02, GitHub issue #1114: the report's record of 483 bytes, 70 frames, printed as the chip printed it on the bench, whole on an 11-bit and on a 29-bit id with the stamps of frames 31, 32 and 68 decoded; 160 frames whole and the 161st making the reply a cut one with the front good, the lines behind the table's end counted and an error line behind them still failing the reply; a buffer of the old 256 bytes cut at the 33rd frame with nothing written behind its end; the same record with headers off rebuilt whole; the text that filled its buffer losing its half line, and the frame with a wrong last byte it would have been; a row due in the log once, again after a whole reply, the counter and the last row's name, the sentence); a park of the bus guard is about the CAN pins (`test_other_pins.c`, 2 cases, 2026-11-27, GitHub issue #1022: `ap_guard_other_pins_open()` leaves SAE J1850 and the K-line to the detection job when no CAN protocol is pinned and the traffic cannot be read, never under a pinned CAN protocol and never without a park; the park's sentence says "nothing is sent on CAN", and a car asked on a K-line protocol behind such a bus reads "is asked on other pins"); the test route and an app's hold on the chip (`test_test_hold.c`, 2 cases, 2026-11-24, GitHub issue #1078: a test that takes the chip waits while an app's monitor runs and in the 10 s after its last command, as the poller does, a J1939 group's test does not wait, and the 409 starts with can.send's sentence); a group's state at boot and after a PUT (`test_group_default.c`, 2 cases, 2026-11-24, GitHub issue #1058: `"enabled"` and `"enabled_default"` each keep a group off, both on or neither on, the scheduler's reset and a rule's undo leaving it off); a raw row's reply (`test_resp_raw_cmd_request`, `test_resp_raw_row_guard`, 2026-11-21, pull request 7, issue #1077: the request behind an ISO-TP length byte with and without spaces, padding and a reply count, a GMLAN `$AA` read and every frame that is no single frame as nothing to compare, cross-talk still refused) and the bit that says a row is raw following the chip (`test_chain_moved_follows_the_formatting`, 2026-11-23: an `ATCAF1` of the tables takes it back, the last word of a chain counts, a row with formatting on behind a raw row is read as written); can.send (`test_send.c`, 9 cases, 2026-11-21, issue #1072: a request's JSON into frames and every refusal with its sentence, the issue's whole sequence as one request, what the car decides for `obd`, the slot definitions with 29-bit ids, the single-wire wake mode and the HS slot, every word of the send undone by the restore and none of them a stored one, how the chip's reply reads, and the seven answers of a 7DF request whole in `reply` and one a line in `replies`; see "can.send"); the sentence of a park on traffic a CAN node at a fixed bit rate could not read (`test_guard_a_fixed_nodes_unreadable_names_its_setting`, 2026-11-13: the node's bit rate and its setting, whole in the 176 bytes that keep it at 1000 kbit/s too, the listener's sentence unchanged, a chain's sentence, nothing of it on a bus that is not "unreadable"); which pictures of a running CAN node may be the OBD chip's own doing and what the quiet makes of them (`test_guard_sent_marks`, `test_guard_a_running_nodes_picture_may_be_the_chips_own`, `test_guard_a_picture_held_against_the_quiet`, `test_guard_who_was_heard_stays_heard_for_a_while`, 2026-11-13: frames at a bit rate the chip talked at and unreadable traffic once it talked on CAN, not frames at the other bit rate, not before the chip talked; nothing heard = silent, frames read = live stands, noise = live turns unreadable, and noise heard stands for ten seconds); what first contact tries by itself behind the CAN candidates (`test_dialect_precan_candidates`, 2026-11-13: SAE J1850 and the K-line when nobody else is on the CAN pins, nothing when somebody talks there); the pre-CAN protocols (`test_precan.c`, 7 cases, 2026-11-12: the protocol table with its kinds, its start and session times, the walk in its order of cost (`21534`, every entry a pre-CAN protocol) and the keep-alive rule; the request header of each protocol, at the end of its prelude and behind an init that takes the chip there; GitHub issue #1045's own replies (the 4Runner's, and the Cayman S's with its ECU at 0x11 and with headers off) and the bench's on all five protocols decoded by the expression that reads them on CAN, read the CAN way first to show the wrong value; two ECUs told apart by their address, as a row's reply and as the detection's responder set, and a message with a wrong checksum left out; the VIN from five ISO 9141-2 messages, from five ISO 14230 messages and from one long ISO 14230 message; trouble codes in several messages of three, the bench's own lines: five and seven stored and four pending joined into the CAN layout and read by the DTC codec, one message with an unused place, no code at all, headers off, two ECUs with their messages mixed, a refusal behind a list, more codes than a payload holds, J1850 VPW, ISO 14230 with seven data bytes a message and with one long message that carries a count; what the protocol hint must not take: a CAN reply under it, the rows of a long headers-off reply, data whose last byte is no checksum); the words the chip stores (`test_store_words.c`, 5 cases, 2026-11-11: which words they are and which RAM words only look like them, no chain keeps one behind the sanitizing, the parser refuses a row that is on and lets a switched-off row keep it, a stored file repaired once with the clean rows left on, the rows of the car's protocol that wait while their type's init carries one, with the row on another bus, the J1939 group and the other types going on); the bus of a row (`test_bus.c`, 11 cases, 2026-11-11: the words, the speed of a bus and its chain with no stored word in it, what a row of another bus may carry, the config parse and its refusals, the rows of a bus asked together, an excursion asking every row once and coming home with two buses at max rate, the rest after CAN ERRORs, the class that keeps such rows out of the HS bus guard's hands); the frame of reference of a reply (`test_frames.c`, 11 cases, 2026-10-24, issue #1014: a stored config's standard rows re-numbered to the table's expressions, a custom row and an unknown command left alone, a second pass a no-op; the chip's own prints from the bench, an extended-addressed BMW SME with a pending frame and padding, decoded as the published rows mean (`[B6:B7]/10` = 72.6 %, the i3's `[B11:B12]` shown to count the pending frame); a Hyundai Ioniq 2021 BMS reply of nine frames from a Car Scanner log (`B10/2` = 75 %, `[B19:B20]/10` = 341.9 V); a Leaf AZE0 reply with its padding kept; the MEB 29-bit print of issue #914 taken as an id by the row's filter or the protocol hint and left alone without; headers-off replies rebuilt into frames, the 28-row reply in arrival order, a missing row stopping the assembly; the lowest responder; the ECU a row reads when two answer one request (2026-11-27, the bench's own print: `7EC 06 62 20 06 01 E2 40` then `7EA 06 62 20 06 FF FF FF` read as 123456 by a custom or vehicle row and as 16777215 by a standard row and by `ap_resp_frames`, the order turned round, a refusal ahead of the answer and behind it, the answer to another identifier passed over, nobody answering, nothing to compare, a raw row's request, two long replies with their frames mixed, 29-bit ids, headers off and a pre-CAN reply with their one view, an error line); ATH0/ATS0/ATE1 dropped from a chain and the receive filter a chain sets; the standard table's numbering); the bounds on a decoded value and the SAE rows inside their own range (`test_bounds.c`, 5 cases, 2026-10-20: the report's 100.000001646 clamped to 100 on a standard and on a custom row, the reporter's controlled values, the tolerance, a J1939 not-available raw dropped, the exact ratio and the signed span, every ranged table row decoded at 0x00 / 0xFF / 0x7F / 0x80 through the real parser inside its range; 2026-11-27: a profile's bounds written as strings, the Outlander's Odometer row through the config parser reading min 0 and max 1000000, its `FF FF FF` = 16777215 dropped and 123456 kept, blanks around a number and an exponent read, a string that is no number, `inf` / `nan`, `true`, `null` and a missing key as no bound, numbers as before); what a chain of the tables sets on the chip and the chain that puts the baseline back (`test_chain.c`, 4 cases, 2026-10-20: the BMW row of issue #964, the published i3 / Mini / e-Ulysse chains, the off and reset forms set nothing, every undo command fits `AP_RESTORE_LEN`); the detection's rows as a new car's tables, on or off (`test_scan_rows.c`, 3 cases, 2026-10-09); the J1939 rows
 (`test_j1939_rows.c`, 10 cases: the `PGN:` grammar and its refusals, the
 config parser's typed fields and the `init` / `rxheader` refusal, the
 scheduler's class-masked pick and the 20 ms passive floor, the built-in

@@ -130,8 +130,10 @@ bool ap_j1939_listening(void)
     return j1939_status(&st) == ESP_OK && st.state == J1939_STATE_LISTENING;
 }
 
-bool ap_j1939_identify(ap_veh_seen_t *seen, cJSON *supported,
-                       uint16_t *found)
+/* @p may_ask: in active mode a VIN nobody broadcast is asked for. A caller
+ * that must put nothing on the bus passes false (ap_j1939_identify_heard) */
+static bool identify(ap_veh_seen_t *seen, cJSON *supported, uint16_t *found,
+                     bool may_ask)
 {
     j1939_status_t st;
 
@@ -176,7 +178,7 @@ bool ap_j1939_identify(ap_veh_seen_t *seen, cJSON *supported,
            once per look-round and give the answer (a BAM, three packets
            50 ms apart) a moment. Blocks the caller: the scan job, or the
            poller while a J1939 car is being identified */
-        if (!have && j1939_active() &&
+        if (may_ask && !have && j1939_active() &&
             esp_timer_get_time() - s_vin_asked_us > AP_J1939_VIN_ASK_US &&
             j1939_request(J1939_PGN_VIN, J1939_ADDR_GLOBAL) == ESP_OK)
         {
@@ -220,6 +222,17 @@ bool ap_j1939_identify(ap_veh_seen_t *seen, cJSON *supported,
     }
 
     return true;
+}
+
+bool ap_j1939_identify(ap_veh_seen_t *seen, cJSON *supported,
+                       uint16_t *found)
+{
+    return identify(seen, supported, found, true);
+}
+
+bool ap_j1939_identify_heard(ap_veh_seen_t *seen)
+{
+    return identify(seen, NULL, NULL, false);
 }
 
 /* ---- without the listener: a sample of the bus -------------------------------- */

@@ -143,6 +143,17 @@ bool ap_j1939_identify(ap_veh_seen_t *seen, cJSON *supported,
                        uint16_t *found);
 
 /**
+ * The same look with nothing put on the bus, whatever the J1939 mode: who
+ * is on the network and the VIN when one was heard. ap_j1939_identify asks
+ * for a VIN nobody broadcast when the mode is `active` (a Request to
+ * everybody, once per half minute, and up to 1.5 s of waiting); this one
+ * never does. For first contact at a boot that takes the stored car as
+ * given (GitHub issue #1126: no request of the unit's own at such a boot).
+ * @return as ap_j1939_identify.
+ */
+bool ap_j1939_identify_heard(ap_veh_seen_t *seen);
+
+/**
  * The same without the listener (can_manager off, or j1939 off): a one
  * second sample of the bus through can_manager_sample_ids (never
  * transmits; a node of its own when the native bus is down). The sources

@@ -330,6 +330,97 @@ bool ap_veh_ecus_union(ap_veh_ecu_t *set, uint8_t *n, size_t max,
     return true;
 }
 
+/* ---- the car over a restart (GitHub issue #1126) ---------------------------- */
+
+bool ap_veh_power_kept(uint32_t reset_reason)
+{
+    switch (reset_reason)
+    {
+        case AP_RST_SW:         /* esp_restart: a planned restart, an update,
+                                   and the end of the unit's own sleep     */
+        case AP_RST_PANIC:
+        case AP_RST_INT_WDT:
+        case AP_RST_TASK_WDT:
+        case AP_RST_WDT:
+        case AP_RST_DEEPSLEEP:
+        case AP_RST_CPU_LOCKUP:
+            return true;
+
+        default:
+            /* a power-on, and all that may hide one or was done at the plug
+               (a brownout, the reset pin, USB, JTAG, a power glitch, an
+               eFuse error, unknown, a reason newer than this table) */
+            return false;
+    }
+}
+
+/** FNV-1a 32 over the note's magic and key (the fingerprint's hash; the
+ *  padding behind the key is not part of it). */
+static uint32_t mark_check(const ap_veh_mark_t *m)
+{
+    uint8_t b[4 + sizeof(m->key)] =
+    {
+        (uint8_t)(m->magic >> 24), (uint8_t)(m->magic >> 16),
+        (uint8_t)(m->magic >> 8), (uint8_t)m->magic,
+    };
+    uint32_t h = 2166136261u;
+
+    memcpy(&b[4], m->key, sizeof(m->key));
+
+    for (size_t i = 0; i < sizeof(b); i++)
+    {
+        h ^= b[i];
+        h *= 16777619u;
+    }
+
+    return h;
+}
+
+void ap_veh_mark_set(ap_veh_mark_t *m, const char *key)
+{
+    if (m == NULL)
+    {
+        return;
+    }
+
+    memset(m, 0, sizeof(*m));   /* all zero is no note */
+
+    if (key == NULL || key[0] == '\0' || strlen(key) >= sizeof(m->key))
+    {
+        return;
+    }
+
+    m->magic = AP_VEH_MARK_MAGIC;
+    memcpy(m->key, key, strlen(key));
+    m->check = mark_check(m);
+}
+
+bool ap_veh_mark_names(const ap_veh_mark_t *m, const char *key)
+{
+    if (m == NULL || key == NULL || key[0] == '\0')
+    {
+        return false;
+    }
+
+    /* RTC memory: random after a power-on, another firmware's bytes after
+       an update. The end of the key is looked at before it is compared. */
+    if (m->magic != AP_VEH_MARK_MAGIC ||
+        m->key[sizeof(m->key) - 1] != '\0' || m->check != mark_check(m))
+    {
+        return false;
+    }
+
+    return strcmp(m->key, key) == 0;
+}
+
+bool ap_veh_j1939_vin_owed(const ap_veh_entry_t *e)
+{
+    /* the dialect, not the `j1939` flag: an EU truck's network is J1939 too,
+       but its identity is the chip's (its responders and the VIN it answers
+       with), and the listener's sources are another fingerprint */
+    return e != NULL && e->dialect == AP_DIALECT_J1939 && e->vin[0] == '\0';
+}
+
 /* ---- protocol selection + prelude ----------------------------------------------- */
 
 static bool has(const char *s)

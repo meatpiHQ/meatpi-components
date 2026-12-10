@@ -3,10 +3,14 @@
  * @brief Host suite for autopid_vehicle_core.c (TASK_quick_setup.md):
  *        ATDPN shapes, VIN from 0902 / 22F190 replies as the chip prints
  *        them, the responder fingerprint, the effective-protocol +
- *        prelude selection, the first-pass vehicle.json import and the
- *        ATSP-in-a-profile-chain guard rule. The store index has its own
- *        file (test_vehicle_index.c). Run from test_main.c's app_main.
+ *        prelude selection, the first-pass vehicle.json import, the
+ *        ATSP-in-a-profile-chain guard rule, and the car over a restart
+ *        (which reset reasons leave the supply on, the note of the
+ *        identified car and its own check; GitHub issue #1126). The store
+ *        index has its own file (test_vehicle_index.c). Run from
+ *        test_main.c's app_main.
  */
+#include <stddef.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -480,6 +484,170 @@ void test_veh_dpn_is_the_search_only_without_a_row_pin(void)
     TEST_ASSERT_FALSE(ap_veh_dpn_is_search('3', '\0'));
 }
 
+/* ---- the car over a restart (GitHub issue #1126) --------------------------- */
+
+void test_veh_power_kept_only_for_the_chips_own_restarts(void)
+{
+    /* esp_reset_reason_t, the IDF 5+ numbering: UNKNOWN 0, POWERON 1, EXT 2,
+       SW 3, PANIC 4, INT_WDT 5, TASK_WDT 6, WDT 7, DEEPSLEEP 8, BROWNOUT 9,
+       SDIO 10, USB 11, JTAG 12, EFUSE 13, PWR_GLITCH 14, CPU_LOCKUP 15 */
+
+    /* the unit's sleep ends in esp_restart (SW), and so does every planned
+       restart and an update: the car that was identified is still there */
+    TEST_ASSERT_TRUE(ap_veh_power_kept(3));
+    /* a crash and the watchdogs restart the chip, not the supply */
+    TEST_ASSERT_TRUE(ap_veh_power_kept(4));
+    TEST_ASSERT_TRUE(ap_veh_power_kept(5));
+    TEST_ASSERT_TRUE(ap_veh_power_kept(6));
+    TEST_ASSERT_TRUE(ap_veh_power_kept(7));
+    TEST_ASSERT_TRUE(ap_veh_power_kept(8));
+    TEST_ASSERT_TRUE(ap_veh_power_kept(15));
+
+    /* a power-on: the unit may sit in another car now */
+    TEST_ASSERT_FALSE(ap_veh_power_kept(1));
+    /* what may hide a power loss (a supply that dipped while the unit was
+       pushed into the plug reads as a brownout or a glitch) */
+    TEST_ASSERT_FALSE(ap_veh_power_kept(9));
+    TEST_ASSERT_FALSE(ap_veh_power_kept(14));
+    /* what somebody did at the unit: the reset pin, USB, JTAG */
+    TEST_ASSERT_FALSE(ap_veh_power_kept(2));
+    TEST_ASSERT_FALSE(ap_veh_power_kept(11));
+    TEST_ASSERT_FALSE(ap_veh_power_kept(12));
+    /* unknown, the rest of the enum, and numbers no table knows yet: the
+       car is looked for */
+    TEST_ASSERT_FALSE(ap_veh_power_kept(0));
+    TEST_ASSERT_FALSE(ap_veh_power_kept(10));
+    TEST_ASSERT_FALSE(ap_veh_power_kept(13));
+    TEST_ASSERT_FALSE(ap_veh_power_kept(16));
+    TEST_ASSERT_FALSE(ap_veh_power_kept(0xFFFFFFFFu));
+}
+
+void test_veh_mark_names_the_identified_car_only(void)
+{
+    ap_veh_mark_t m;
+
+    /* RTC memory after a power-on: whatever was there */
+    memset(&m, 0xA5, sizeof(m));
+    TEST_ASSERT_FALSE(ap_veh_mark_names(&m, SIM_VIN));
+    memset(&m, 0x00, sizeof(m));
+    TEST_ASSERT_FALSE(ap_veh_mark_names(&m, SIM_VIN));
+    TEST_ASSERT_FALSE(ap_veh_mark_names(&m, ""));
+    memset(&m, 0xFF, sizeof(m));
+    TEST_ASSERT_FALSE(ap_veh_mark_names(&m, SIM_VIN));
+
+    /* identified: that car, and no other */
+    ap_veh_mark_set(&m, SIM_VIN);
+    TEST_ASSERT_TRUE(ap_veh_mark_names(&m, SIM_VIN));
+    TEST_ASSERT_FALSE(ap_veh_mark_names(&m, "1WCAN0FW0P0000002"));
+    TEST_ASSERT_FALSE(ap_veh_mark_names(&m, "fp:0a1b2c3d"));
+    /* no current car */
+    TEST_ASSERT_FALSE(ap_veh_mark_names(&m, NULL));
+    TEST_ASSERT_FALSE(ap_veh_mark_names(&m, ""));
+    TEST_ASSERT_FALSE(ap_veh_mark_names(NULL, SIM_VIN));
+
+    /* a car without a VIN is known by its fingerprint key */
+    ap_veh_mark_set(&m, "fp:0a1b2c3d");
+    TEST_ASSERT_TRUE(ap_veh_mark_names(&m, "fp:0a1b2c3d"));
+    TEST_ASSERT_FALSE(ap_veh_mark_names(&m, SIM_VIN));
+
+    /* the same key written twice is the same note, byte for byte (the
+       padding too: the note is compared nowhere, but it is cleared whole) */
+    ap_veh_mark_t again;
+
+    memset(&again, 0x5A, sizeof(again));
+    ap_veh_mark_set(&again, "fp:0a1b2c3d");
+    TEST_ASSERT_EQUAL_MEMORY(&m, &again, sizeof(m));
+}
+
+void test_veh_j1939_vin_owed_only_to_a_j1939_car_without_one(void)
+{
+    ap_veh_entry_t e;
+
+    /* a truck the detection stored with the listener off: keyed by its
+       controllers, no VIN. The listener can still hear it. */
+    memset(&e, 0, sizeof(e));
+    snprintf(e.key, sizeof(e.key), "fp:b84d5512");
+    e.dialect = AP_DIALECT_J1939;
+    e.j1939 = true;
+    TEST_ASSERT_TRUE(ap_veh_j1939_vin_owed(&e));
+
+    /* its VIN arrived: nothing is owed any more */
+    snprintf(e.vin, sizeof(e.vin), "1WCANJ1939TRUCK01");
+    TEST_ASSERT_FALSE(ap_veh_j1939_vin_owed(&e));
+
+    /* an EU truck: the network is J1939, the identity is the chip's (its
+       responders are the fingerprint). The listener's sources would be
+       another car to the store. */
+    memset(&e, 0, sizeof(e));
+    e.dialect = AP_DIALECT_UDS;
+    e.j1939 = true;
+    TEST_ASSERT_FALSE(ap_veh_j1939_vin_owed(&e));
+
+    /* a car without a VIN (the chip did not get one): not the listener's */
+    memset(&e, 0, sizeof(e));
+    e.dialect = AP_DIALECT_OBD2;
+    TEST_ASSERT_FALSE(ap_veh_j1939_vin_owed(&e));
+
+    /* no current car */
+    TEST_ASSERT_FALSE(ap_veh_j1939_vin_owed(NULL));
+}
+
+void test_veh_mark_checks_itself(void)
+{
+    ap_veh_mark_t m;
+
+    /* every single flipped bit of a note is seen: the key's, the magic's,
+       the check's (the bytes of padding are not part of the note) */
+    for (size_t byte = 0; byte < sizeof(m); byte++)
+    {
+        bool in_note = byte < offsetof(ap_veh_mark_t, key) + sizeof(m.key) ||
+                       byte >= offsetof(ap_veh_mark_t, check);
+
+        for (int bit = 0; bit < 8; bit++)
+        {
+            ap_veh_mark_set(&m, SIM_VIN);
+            ((uint8_t *)&m)[byte] ^= (uint8_t)(1u << bit);
+            TEST_ASSERT_EQUAL_MESSAGE(!in_note,
+                                      ap_veh_mark_names(&m, SIM_VIN),
+                                      "a flipped bit");
+        }
+    }
+
+    /* another layout's magic over a right check: not this note */
+    ap_veh_mark_set(&m, SIM_VIN);
+    m.magic = AP_VEH_MARK_MAGIC + 1;
+    TEST_ASSERT_FALSE(ap_veh_mark_names(&m, SIM_VIN));
+}
+
+void test_veh_mark_cleared_and_refused(void)
+{
+    ap_veh_mark_t m;
+    ap_veh_mark_t zero;
+
+    memset(&zero, 0, sizeof(zero));
+
+    /* a start that may have lost the supply clears it: all zero, no note */
+    ap_veh_mark_set(&m, SIM_VIN);
+    ap_veh_mark_set(&m, NULL);
+    TEST_ASSERT_FALSE(ap_veh_mark_names(&m, SIM_VIN));
+    TEST_ASSERT_EQUAL_MEMORY(&zero, &m, sizeof(m));
+
+    ap_veh_mark_set(&m, SIM_VIN);
+    ap_veh_mark_set(&m, "");
+    TEST_ASSERT_FALSE(ap_veh_mark_names(&m, SIM_VIN));
+    TEST_ASSERT_FALSE(ap_veh_mark_names(&m, ""));
+
+    /* a key that does not fit (17 characters is the longest the store
+       makes) leaves no note, and above all not the note of its first part */
+    ap_veh_mark_set(&m, SIM_VIN);
+    ap_veh_mark_set(&m, SIM_VIN "X");
+    TEST_ASSERT_FALSE(ap_veh_mark_names(&m, SIM_VIN));
+    TEST_ASSERT_FALSE(ap_veh_mark_names(&m, SIM_VIN "X"));
+    TEST_ASSERT_EQUAL_MEMORY(&zero, &m, sizeof(m));
+
+    ap_veh_mark_set(NULL, SIM_VIN); /* nothing to write to */
+}
+
 /* ---- runner ------------------------------------------------------------------------ */
 
 void run_vehicle_tests(void)
@@ -497,5 +665,10 @@ void run_vehicle_tests(void)
     RUN_TEST(test_veh_init_chain_atsp_stays_ram_only);
     RUN_TEST(test_veh_chip_learns_only_a_standard_answer);
     RUN_TEST(test_veh_dpn_is_the_search_only_without_a_row_pin);
+    RUN_TEST(test_veh_power_kept_only_for_the_chips_own_restarts);
+    RUN_TEST(test_veh_mark_names_the_identified_car_only);
+    RUN_TEST(test_veh_j1939_vin_owed_only_to_a_j1939_car_without_one);
+    RUN_TEST(test_veh_mark_checks_itself);
+    RUN_TEST(test_veh_mark_cleared_and_refused);
 }
 

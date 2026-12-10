@@ -31,7 +31,10 @@
 #include "esp_adc/adc_cali_scheme.h"
 #include "esp_adc/adc_oneshot.h"
 #include "esp_log.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/semphr.h"
 
+#include "battery_monitor.h"
 #include "battery_monitor_private.h"
 
 static const char *TAG = "battery_monitor";
@@ -45,11 +48,27 @@ static adc_oneshot_unit_handle_t s_unit;
 static adc_cali_handle_t s_cali;
 static bool s_calibrated;
 
+/* One burst of conversions at a time, and none while the chip enters or
+ * leaves a light sleep (battery_monitor_adc_hold()). adc_oneshot_read()
+ * holds IDF's `rtc_spinlock` for a conversion; the light sleep entry takes
+ * the same lock AFTER it has stalled the other core (ESP-IDF 6.1,
+ * sleep_modes.c: sar_periph_ctrl_power_disable(), its own note "Todo:
+ * IDF-5257"). A conversion under way on the other core at that moment never
+ * ends, the entering core spins on the lock with its interrupts off, and
+ * the unit resets by the interrupt watchdog (found 2026-12-10). */
+static SemaphoreHandle_t s_adc_lock;
+static StaticSemaphore_t s_adc_lock_buf; /* internal: FreeRTOS object */
+
 esp_err_t bm_adc_init(void)
 {
     if (s_unit != NULL)
     {
         return ESP_OK;
+    }
+
+    if (s_adc_lock == NULL)
+    {
+        s_adc_lock = xSemaphoreCreateMutexStatic(&s_adc_lock_buf);
     }
 
     adc_oneshot_unit_init_cfg_t unit_cfg = { .unit_id = BM_ADC_UNIT };
@@ -120,6 +139,8 @@ esp_err_t bm_adc_read(float *out)
     int sum_mv = 0;
     int valid = 0;
 
+    xSemaphoreTake(s_adc_lock, portMAX_DELAY);
+
     for (int i = 0; i < BM_SAMPLES; i++)
     {
         int raw;
@@ -147,6 +168,8 @@ esp_err_t bm_adc_read(float *out)
         valid++;
     }
 
+    xSemaphoreGive(s_adc_lock);
+
     if (valid == 0)
     {
         return ESP_FAIL;
@@ -160,4 +183,21 @@ esp_err_t bm_adc_read(float *out)
 
     *out = batt_mv / 1000.0f;
     return ESP_OK;
+}
+
+void battery_monitor_adc_hold(bool hold)
+{
+    if (s_adc_lock == NULL)
+    {
+        return; /* no ADC yet: nothing reads */
+    }
+
+    if (hold)
+    {
+        xSemaphoreTake(s_adc_lock, portMAX_DELAY);
+    }
+    else
+    {
+        xSemaphoreGive(s_adc_lock);
+    }
 }

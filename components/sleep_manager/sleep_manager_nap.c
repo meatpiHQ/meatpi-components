@@ -40,6 +40,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 
+#include "battery_monitor.h"
 #include "dev_status_manager.h"
 #include "obd_chip.h"
 #include "restart_tracker.h"
@@ -137,11 +138,16 @@ void sm_entry_sequence(float volts, const char *cause, uint32_t wake_after_s)
     clock_settle(); /* last: the first nap is milliseconds away */
 }
 
-/* one 2 s light-sleep nap + OBD-still-asleep verification */
+/* one 2 s light-sleep nap + OBD-still-asleep verification. No battery
+ * reading is under way while the chip enters or leaves the nap: one in
+ * flight on the other core deadlocks the entry, and the unit resets by the
+ * interrupt watchdog (battery_monitor_adc_hold(), 2026-12-10). */
 void sm_nap(uint32_t *naps, uint32_t *resleeps)
 {
     esp_sleep_enable_timer_wakeup(SM_NAP_US);
+    battery_monitor_adc_hold(true);
     esp_light_sleep_start();
+    battery_monitor_adc_hold(false);
     (*naps)++;
     sm_nap_verify_chip(*naps, resleeps);
 }

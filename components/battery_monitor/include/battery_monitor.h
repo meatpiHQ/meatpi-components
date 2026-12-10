@@ -96,10 +96,24 @@ esp_err_t battery_monitor_voltage(float *out);
  * callers that cannot rely on the sampler task's cadence: the
  * light-sleep nap loop advances the RTOS tick ~40x slower than wall
  * time, so the cache goes minutes stale there (2026-07-21 wake bug).
- * May race a concurrent sampler cycle: one of the two reads can fail
- * that round (adc_oneshot unit lock): retry-tolerant by design.
+ * A read waits for a sampler cycle that is under way (one burst of
+ * conversions at a time since 2026-12-10, under a millisecond).
  */
 esp_err_t battery_monitor_read_now(float *out);
+
+/**
+ * Keep the ADC still across a light sleep (2026-12-10). The task that puts
+ * the chip to sleep calls it with true right before esp_light_sleep_start()
+ * and with false right after, from the same task: it waits for a burst of
+ * conversions that is under way (under a millisecond) and no reading starts
+ * while it is held. A reading in flight on the other core at the moment the
+ * chip enters a light sleep deadlocks the entry (ESP-IDF 6.1 takes the ADC's
+ * spinlock there after it has stalled the other core) and the unit resets
+ * by the interrupt watchdog. Never held across anything but the sleep call:
+ * a reading from the holding task would wait on itself. Before
+ * battery_monitor_init() it does nothing.
+ */
+void battery_monitor_adc_hold(bool hold);
 
 /**
  * Register a threshold watch delivering battery_monitor_event_t into

@@ -18,6 +18,8 @@ sag, MQTT alert on low battery, etc.
 | `battery_monitor_init()` | Settings + log descriptors. No ADC. |
 | `battery_monitor_start()` | ADC + calibration up, one synchronous reading (boot log shows the supply), sampler task. `ESP_ERR_INVALID_STATE` when unconfigured. |
 | `battery_monitor_voltage(*v)` | Latest averaged volts; `ESP_ERR_INVALID_STATE` before the first sample. |
+| `battery_monitor_read_now(*v)` | One reading now, by the caller's task (it also refreshes the cached value). For a caller that cannot wait for the sampler: between two naps the RTOS tick hardly moves. It waits for a sampler cycle that is under way. |
+| `battery_monitor_adc_hold(hold)` | `true` right before `esp_light_sleep_start()`, `false` right after, from the same task: no conversion is under way in between ("No reading across a light sleep" below). Nothing before `battery_monitor_start()`. |
 | `battery_monitor_watch(cfg, q, *id)` | Register a threshold watch (below). |
 | `battery_monitor_unwatch(id)` | Remove it. |
 | `battery_monitor_register_http()` | `GET /api/battery` → `{"voltage":11.56}` (main wires it; the ADC code has no HTTP dep). |
@@ -63,8 +65,46 @@ them as a watch).
 - `battery_monitor_policy.c`: PURE watch state machine (host-tested,
   6 tests: hysteresis, hold, initial state, clock wrap).
 - `battery_monitor_adc.c`: oneshot + calibration + divider scaling
-  (ported from legacy sleep_mode.c; the ×11 + 0.1 V bench numbers).
+  (ported from legacy sleep_mode.c; the ×11 + 0.1 V bench numbers), the
+  lock around a burst and `battery_monitor_adc_hold()`.
 - `battery_monitor_http.c`: the optional route.
+
+## No reading across a light sleep (2026-12-10)
+
+A battery reading on one core at the moment the other core enters a light
+sleep resets the unit. Read in ESP-IDF 6.1: `adc_oneshot_read()` holds the
+framework's `rtc_spinlock` for a conversion, and `esp_light_sleep_start()`
+takes the same lock (`sar_periph_ctrl_power_disable()`, and
+`sar_periph_ctrl_power_enable()` on the way out) AFTER it has stalled the
+other core. A core that is stalled inside a conversion keeps the lock, the
+entering core spins on it with its interrupts off, and the interrupt
+watchdog resets the chip 300 ms later: `interrupt watchdog, cause 6`, the
+program counter in `esp_cpu_compare_and_set`. The framework's own comment at
+that place names the chance ("Todo: IDF-5257"); its deep sleep takes the
+lock first, its light sleep does not.
+
+Two tasks read here: the sampler, and whoever calls
+`battery_monitor_read_now()` (the sleep manager's task, between two naps).
+The firmware's bench for rules that run asleep met the reset once; a test
+build with one task per core reading in a loop while the unit sleeps met it
+11 s after the first nap.
+
+The guard is one mutex in `battery_monitor_adc.c`: every burst of 8
+conversions takes it, and `battery_monitor_adc_hold()` gives it to the
+task that puts the chip to sleep, around the sleep call and nothing else
+(a reading from the holding task would wait on itself). The wait is one
+burst at the most, under a millisecond. It also ends the old race of two
+readers on the driver's unit lock, where one of two readings failed.
+With the guard the same test build: 614 s asleep (about 300 naps), 5,076 bursts (40,608 conversions) read by the two test tasks in that time, no reset, and the wake by voltage at its end as planned (bench unit, 2026-12-10).
+
+A new caller of `esp_light_sleep_start()` in a build where this component
+runs takes the hold the same way. The firmware's crash park naps without
+it: nothing of the composition runs there, so nothing reads. The guard
+covers this component's readings only; any other user of the SAR ADC or of
+the chip's temperature sensor on another task during a nap would need its
+own (none is known: the temperature is read for a status request and for
+a push to Home Assistant, and both need the network, which is down by
+then).
 
 ## Verified
 

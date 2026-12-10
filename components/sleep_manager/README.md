@@ -213,6 +213,15 @@ the card before the unit goes down. The bench hook `sleep test`
 publishes no state, as before. Proof: the firmware's stage `logsleep`, legs
 L2 (a request) and L4 (the ladder).
 
+**No battery reading across a nap (2026-12-10).** `sm_nap()` takes
+`battery_monitor_adc_hold()` around `esp_light_sleep_start()`: a reading
+under way on the other core at the moment a light sleep begins deadlocks
+the entry in ESP-IDF 6.1 and the unit resets by the interrupt watchdog
+(the cause, the proof and the limits: battery_monitor's README, "No reading
+across a light sleep"). The sampler task and this task's own reading
+between two naps were the two readers; the firmware's bench `sleeprules`
+met the reset once, on 2026-12-10.
+
 **The clock is settled before the first nap (2026-12-10, GitHub issue
 #1127).** The sequence's last step is `clock_settle()`
 (`sleep_manager_nap.c`). The wall clock of this build is a boot time + an

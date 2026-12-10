@@ -55,7 +55,8 @@ spoken NMEA). Two surfaces read the cache (never any ACM I/O):
   no console at all) and `car` (`car_gps`). `usb_acm_cli_gps_get_src()`
   also says which one; `GET /api/gps` carries it as `"source"` (`usb`,
   `link`, `car`) with a valid fix. `usb_acm_cli_set_gps_fallback()` is
-  kept: it registers the `link` getter. The order's parse is pure
+  kept: it registers the `link` getter. The order's parse and the walk
+  over it (`usb_acm_gps_order_first()`, 2026-12-11) are pure
   (`usb_acm_gps_order.c`, host-tested). The parser also accepts the dongle's HTTP `/api/gps`
   spelling (`latitude`/`longitude`) next to the console's `lat`/`lon`.
 
@@ -110,9 +111,15 @@ StreamBuffer control block, the task TCBs and mutexes. PSRAM: the 2 KB
 StreamBuffer store, the 4 KB RX task stack, the 4 KB poll task stack. Flash
 writes: none (settings are the manager's).
 
+The order of the GPS sources (2026-12-02), measured 2026-12-11 in the
+linker map of the WiCAN PRO image: 24 B internal `.data` (the default
+order and its count, in place before the settings apply: 16 B; their
+spinlock: 8 B) and 12 B of PSRAM `.bss` (the three getters). No task, no
+heap.
+
 ## Testing
 
-Host suite (`host_test/`, 15 tests): the pure `usb_acm_gps_parse`, the
+Host suite (`host_test/`, 16 tests): the pure `usb_acm_gps_parse`, the
 `gps -p -j` → fix mapping incl. the `"lat"` vs `"cached_lat"` quote
 disambiguation and the "valid:false → not a fix, cached position not
 adopted" rule; the NMEA reader (2026-10-07): GGA then RMC = a fix with
@@ -126,7 +133,10 @@ alone, bad input refused; and the `gps_sources` parse (2026-12-02): the
 default, the car first with spaces around the words, a source left out,
 one alone, an empty list, and the refusals with their sentence (an unknown
 word, a word twice, an empty item, a trailing comma, capitals, a space for
-a comma). The suite needs cJSON (`main/idf_component.yml`;
+a comma); and the walk over the order (2026-12-11): a live USB fix served
+before the car's without the car being asked, the car's with the car
+first, a source left out never asked, a source without a live fix or with
+nothing to say passed over, an empty list asking nobody. The suite needs cJSON (`main/idf_component.yml`;
 the bench Pi is offline from the registry: copy another suite's
 `managed_components` + `dependencies.lock` next to `host_test/`).
 

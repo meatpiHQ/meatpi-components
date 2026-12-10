@@ -355,6 +355,97 @@ static void test_gps_sources_order(void)
     TEST_ASSERT_EQUAL_STRING("", usb_acm_gps_src_word(USB_ACM_GPS_SRC_COUNT));
 }
 
+/* the walk over the order (2026-12-11): what each source answers, and who
+   was asked */
+typedef struct
+{
+    bool answers[USB_ACM_GPS_SRC_COUNT]; /* the source has something to say */
+    bool live[USB_ACM_GPS_SRC_COUNT];    /* and its fix is a live one       */
+    int asked[USB_ACM_GPS_SRC_COUNT];
+} walk_t;
+
+static bool walk_ask(usb_acm_gps_src_t src, usb_acm_gps_t *out, void *ctx)
+{
+    walk_t *w = ctx;
+
+    w->asked[src]++;
+
+    if (!w->answers[src])
+    {
+        return false;
+    }
+
+    out->valid = w->live[src];
+    out->latitude = 10.0 + (double)src; /* tells the sources apart */
+    return true;
+}
+
+static void test_gps_sources_walk(void)
+{
+    usb_acm_gps_src_t o[USB_ACM_GPS_SRC_COUNT];
+    usb_acm_gps_t g;
+    char err[80];
+    int n = 0;
+
+    /* a live USB fix stands before the car's: the car is not even asked */
+    walk_t w = { .answers = { true, false, true }, .live = { true, false, true } };
+
+    TEST_ASSERT_TRUE(usb_acm_gps_order_parse("usb,link,car", o, &n, err, sizeof(err)));
+    TEST_ASSERT_EQUAL(USB_ACM_GPS_SRC_USB,
+                      usb_acm_gps_order_first(o, n, walk_ask, &w, &g));
+    TEST_ASSERT_TRUE(g.valid);
+    TEST_ASSERT_EQUAL_DOUBLE(10.0, g.latitude);
+    TEST_ASSERT_EQUAL(1, w.asked[USB_ACM_GPS_SRC_USB]);
+    TEST_ASSERT_EQUAL(0, w.asked[USB_ACM_GPS_SRC_LINK]);
+    TEST_ASSERT_EQUAL(0, w.asked[USB_ACM_GPS_SRC_CAR]);
+
+    /* the same two fixes with the car first: the car's is served */
+    memset(w.asked, 0, sizeof(w.asked));
+    TEST_ASSERT_TRUE(usb_acm_gps_order_parse("car,usb,link", o, &n, err, sizeof(err)));
+    TEST_ASSERT_EQUAL(USB_ACM_GPS_SRC_CAR,
+                      usb_acm_gps_order_first(o, n, walk_ask, &w, &g));
+    TEST_ASSERT_EQUAL_DOUBLE(12.0, g.latitude);
+    TEST_ASSERT_EQUAL(0, w.asked[USB_ACM_GPS_SRC_USB]);
+
+    /* the car left out of the list is never asked, whatever it has */
+    w = (walk_t){ .answers = { true, false, true }, .live = { false, false, true } };
+    TEST_ASSERT_TRUE(usb_acm_gps_order_parse("usb,link", o, &n, err, sizeof(err)));
+    TEST_ASSERT_EQUAL(USB_ACM_GPS_SRC_COUNT,
+                      usb_acm_gps_order_first(o, n, walk_ask, &w, &g));
+    TEST_ASSERT_FALSE(g.valid);
+    TEST_ASSERT_EQUAL_DOUBLE(0.0, g.latitude); /* zeroed, not the last one asked */
+    TEST_ASSERT_EQUAL(0, w.asked[USB_ACM_GPS_SRC_CAR]);
+    TEST_ASSERT_EQUAL(1, w.asked[USB_ACM_GPS_SRC_USB]);
+    TEST_ASSERT_EQUAL(1, w.asked[USB_ACM_GPS_SRC_LINK]);
+
+    /* a source without a live fix, and one with nothing to say, are passed
+       over: the third of the default order is served */
+    TEST_ASSERT_TRUE(usb_acm_gps_order_parse(USB_ACM_GPS_SOURCES_DEFAULT, o, &n, err,
+                                             sizeof(err)));
+    TEST_ASSERT_EQUAL(USB_ACM_GPS_SRC_CAR,
+                      usb_acm_gps_order_first(o, n, walk_ask, &w, &g));
+    TEST_ASSERT_EQUAL_DOUBLE(12.0, g.latitude);
+
+    /* an empty list serves nothing and asks nobody */
+    memset(w.asked, 0, sizeof(w.asked));
+    g.valid = true;
+    TEST_ASSERT_EQUAL(USB_ACM_GPS_SRC_COUNT,
+                      usb_acm_gps_order_first(o, 0, walk_ask, &w, &g));
+    TEST_ASSERT_FALSE(g.valid);
+    TEST_ASSERT_EQUAL(0, w.asked[USB_ACM_GPS_SRC_USB] + w.asked[USB_ACM_GPS_SRC_LINK] +
+                         w.asked[USB_ACM_GPS_SRC_CAR]);
+
+    /* a number that names no source is skipped; no order, no getter: nothing */
+    o[0] = (usb_acm_gps_src_t)7;
+    o[1] = USB_ACM_GPS_SRC_CAR;
+    TEST_ASSERT_EQUAL(USB_ACM_GPS_SRC_CAR,
+                      usb_acm_gps_order_first(o, 2, walk_ask, &w, &g));
+    TEST_ASSERT_EQUAL(USB_ACM_GPS_SRC_COUNT,
+                      usb_acm_gps_order_first(NULL, 2, walk_ask, &w, &g));
+    TEST_ASSERT_EQUAL(USB_ACM_GPS_SRC_COUNT,
+                      usb_acm_gps_order_first(o, 2, NULL, &w, &g));
+}
+
 void app_main(void)
 {
     UNITY_BEGIN();
@@ -374,6 +465,7 @@ void app_main(void)
     RUN_TEST(test_nmea_bad_checksum_is_dropped);
     RUN_TEST(test_nmea_bytes_any_chunking);
     RUN_TEST(test_gps_sources_order);
+    RUN_TEST(test_gps_sources_walk);
 
     UNITY_END();
 }

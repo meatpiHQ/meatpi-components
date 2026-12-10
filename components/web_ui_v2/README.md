@@ -338,6 +338,26 @@ green afterwards). What changed, and what to keep doing:
   card gets a GPS row while a fix exists or a receiver is being read
   (`gpsRow()`). Quick Setup's USB step reads the receiver live and stages
   nothing. Probe: `tools/webui_preview/probe_usb_gps.mjs`.
+- **The GPS sources and the car's own GPS (2026-12-02, components pull
+  request 20; the source named 2026-12-11).** The card on USB > Settings is
+  "GPS" and holds a second row under the receiver's switch, "GPS sources,
+  in order" (`gpsSourcesRow()`, `usb_acm_cli.gps_sources`; only when the
+  build's schema has the key): one line a source with a tick (off = never
+  used) and Higher / Lower priority, numbered in the order in use. It
+  writes the list into the form's shared values object and stages it, so a
+  change waits for Submit Changes like every setting (it applies after the
+  restart). A valid `GET /api/gps` says whose fix it serves (`source`), and
+  the page says so too (`gpsSrcName()`): the Status page's GPS row reads
+  "Car's own GPS" for the car, without a satellite count (a car counts
+  none) and with the accuracy only when the car sent its dilution of
+  precision; the GPS receiver card on USB > Status shows the fix rows only
+  for the receiver's own fix, and "Another source is in use" with the
+  source's name and a link to the order when the car or the ESPNetLink
+  comes first (until 2026-12-11 the car's place stood there as the
+  receiver's, and the Status row read "0 satellites" and "ESPNetLink" or
+  "USB receiver" for a fix from the car); the dongle's LTE & GPS card has a
+  Source row. Probe: `probe_usb_gps.mjs` (the scenes `car` and `gps_car`,
+  the preset `gpsSources`); on the unit `.\test.ps1 cargps`.
 - Logger page rework (2026-09-06): the status reads the real card
   state (`/api/status` `sdcard_mounted` + `/api/fs/info`): one chip per
   state (Off / Recording / Paused / Waiting for storage / No SD card)

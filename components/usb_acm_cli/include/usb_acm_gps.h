@@ -97,6 +97,26 @@ const char *usb_acm_gps_src_word(usb_acm_gps_src_t src);
 bool usb_acm_gps_order_parse(const char *text, usb_acm_gps_src_t *order,
                              int *n, char *err, int err_len);
 
+/** How the walk asks one source: true and the source's answer in @p out
+ *  (its `valid` says whether the fix is live), false when the source has
+ *  nothing to say (no getter, or its getter failed). */
+typedef bool (*usb_acm_gps_ask_t)(usb_acm_gps_src_t src, usb_acm_gps_t *out,
+                                  void *ctx);
+
+/**
+ * The walk behind GET /api/gps (2026-12-11; pure, so the host suite runs
+ * it): ask the sources of @p order one after the other and take the first
+ * live fix. A source that stands behind it is not asked any more, and one
+ * left out of the list is never asked.
+ * @param order  the sources in order of preference
+ * @param n      how many
+ * @param out    the fix served; zeroed when no source had a live one
+ * @return the source served, USB_ACM_GPS_SRC_COUNT when none.
+ */
+usb_acm_gps_src_t usb_acm_gps_order_first(const usb_acm_gps_src_t *order, int n,
+                                          usb_acm_gps_ask_t ask, void *ctx,
+                                          usb_acm_gps_t *out);
+
 #ifdef __cplusplus
 }
 #endif

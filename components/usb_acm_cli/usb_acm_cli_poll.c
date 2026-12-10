@@ -60,13 +60,15 @@ static StaticSemaphore_t s_gps_lock_buf;
 static usb_acm_gps_sink_t s_gps_sink;
 /* the other sources and their order (gps_sources, 2026-12-02): main
    registers link and car; usb is this cache */
-static usb_acm_gps_source_t s_gps_src[USB_ACM_GPS_SRC_COUNT];
+EXT_RAM_BSS_ATTR static usb_acm_gps_source_t s_gps_src[USB_ACM_GPS_SRC_COUNT];
+/* internal: .data, the default order from the first instruction on (the
+   settings apply later in the boot); 16 bytes with its count */
 static usb_acm_gps_src_t s_order[USB_ACM_GPS_SRC_COUNT] =
 {
     USB_ACM_GPS_SRC_USB, USB_ACM_GPS_SRC_LINK, USB_ACM_GPS_SRC_CAR,
 };
 static int s_order_n = USB_ACM_GPS_SRC_COUNT;
-static portMUX_TYPE s_order_mux = portMUX_INITIALIZER_UNLOCKED; /* internal */
+static portMUX_TYPE s_order_mux = portMUX_INITIALIZER_UNLOCKED; /* internal: spinlock */
 
 /* PSRAM-stacked poll task: USB + a pure parse only, no flash */
 static TaskHandle_t s_gps_task;
@@ -163,6 +165,23 @@ static void own_fix(usb_acm_gps_t *out)
     }
 }
 
+/* one source asked by the walk: the connector's is this cache, the others
+   are the getters main registered */
+static bool ask_source(usb_acm_gps_src_t src, usb_acm_gps_t *out, void *ctx)
+{
+    (void)ctx;
+
+    if (src == USB_ACM_GPS_SRC_USB)
+    {
+        own_fix(out);
+        return true;
+    }
+
+    usb_acm_gps_source_t get = s_gps_src[src];
+
+    return get != NULL && get(out) == ESP_OK;
+}
+
 esp_err_t usb_acm_cli_gps_get_src(usb_acm_gps_t *out, usb_acm_gps_src_t *src)
 {
     usb_acm_gps_src_t order[USB_ACM_GPS_SRC_COUNT];
@@ -178,42 +197,15 @@ esp_err_t usb_acm_cli_gps_get_src(usb_acm_gps_t *out, usb_acm_gps_src_t *src)
     memcpy(order, s_order, sizeof(order));
     portEXIT_CRITICAL(&s_order_mux);
 
-    memset(out, 0, sizeof(*out));
+    /* the first source of the list with a live fix; one left out of the
+       list is never asked (the WiFi-modem topology has no console: link).
+       The walk is pure (usb_acm_gps_order.c) so the host suite runs it */
+    usb_acm_gps_src_t served = usb_acm_gps_order_first(order, n, ask_source,
+                                                       NULL, out);
 
     if (src != NULL)
     {
-        *src = USB_ACM_GPS_SRC_COUNT; /* none */
-    }
-
-    /* the first source of the list with a live fix; one left out of the
-       list is never asked (the WiFi-modem topology has no console: link) */
-    for (int i = 0; i < n; i++)
-    {
-        usb_acm_gps_t fix;
-        usb_acm_gps_source_t get = s_gps_src[order[i]];
-
-        memset(&fix, 0, sizeof(fix));
-
-        if (order[i] == USB_ACM_GPS_SRC_USB)
-        {
-            own_fix(&fix);
-        }
-        else if (get == NULL || get(&fix) != ESP_OK)
-        {
-            continue;
-        }
-
-        if (fix.valid)
-        {
-            *out = fix;
-
-            if (src != NULL)
-            {
-                *src = order[i];
-            }
-
-            break;
-        }
+        *src = served; /* USB_ACM_GPS_SRC_COUNT: none */
     }
 
     return ESP_OK;

@@ -24,7 +24,8 @@
  * @file usb_acm_gps_order.c
  * @brief PURE (2026-12-02): the `gps_sources` setting, the order in which
  *        GET /api/gps takes a fix from the USB connector, the ESPNetLink
- *        over the network and the car (usb_acm_gps.h). Host-tested.
+ *        over the network and the car (usb_acm_gps.h), and the walk
+ *        over that order (2026-12-11). Host-tested.
  */
 #include "usb_acm_gps.h"
 
@@ -128,4 +129,31 @@ bool usb_acm_gps_order_parse(const char *text, usb_acm_gps_src_t *order,
 
         p++; /* the comma */
     }
+}
+
+usb_acm_gps_src_t usb_acm_gps_order_first(const usb_acm_gps_src_t *order, int n,
+                                          usb_acm_gps_ask_t ask, void *ctx,
+                                          usb_acm_gps_t *out)
+{
+    memset(out, 0, sizeof(*out));
+
+    for (int i = 0; order != NULL && ask != NULL && i < n; i++)
+    {
+        usb_acm_gps_t fix;
+
+        if (order[i] < 0 || order[i] >= USB_ACM_GPS_SRC_COUNT)
+        {
+            continue;
+        }
+
+        memset(&fix, 0, sizeof(fix));
+
+        if (ask(order[i], &fix, ctx) && fix.valid)
+        {
+            *out = fix;
+            return order[i];
+        }
+    }
+
+    return USB_ACM_GPS_SRC_COUNT;
 }

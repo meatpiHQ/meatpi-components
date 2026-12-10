@@ -5929,9 +5929,18 @@ PAGES.advanced=async(view)=>{
 };
 
 /* the Status page's GPS row (issue #978, 2026-10-11): only while a fix exists or a USB
-   receiver is being read; null = no row (kv() drops it). The source is named. */
+   receiver is being read; null = no row (kv() drops it). The source is named: the one
+   /api/gps says it serves (`source`, 2026-12-02; the car's own GPS can be it since then),
+   and for an answer without that key what is on the connector. A car counts no
+   satellites, and has an accuracy only when it sends its dilution of precision. */
+function gpsSrcName(g,acm){
+  if(g&&g.source==="car")return "Car's own GPS";
+  if(g&&g.source==="link")return "ESPNetLink";
+  return acm&&acm.mode==="nmea"?"USB receiver":"ESPNetLink";
+}
 function gpsRow(g,acm){
-  if(g&&g.valid)return ["GPS",g.satellites+" satellites · ±"+(g.accuracy||0)+" m · "+(acm&&acm.mode==="nmea"?"USB receiver":"ESPNetLink")];
+  const car=!!g&&g.source==="car";
+  if(g&&g.valid)return ["GPS",[car?null:g.satellites+" satellites",car&&!g.accuracy?null:"±"+(g.accuracy||0)+" m",gpsSrcName(g,acm)].filter(Boolean).join(" · ")];
   if(acm&&acm.mode==="nmea"&&acm.gps!==false)return ["GPS","Receiver found, no fix yet"];
   return null;
 }
@@ -6128,7 +6137,7 @@ PAGES.usb=async(view,sub)=>{
         ["LTE stage",(d.stage||"-")+(d.ip?" · "+d.ip:"")+(d.age_s>30?" · read "+(d.age_s<120?d.age_s+" s":Math.round(d.age_s/60)+" min")+" ago":"")]]:[]),
       ...(e.apn||e.carrier_synced===false?[["APN",e.carrier_synced===false?chip((e.apn||"carrier settings")+": not on the dongle"+(e.carrier_note?" ("+e.carrier_note+")":""),"warn"):e.apn+" (on the dongle)"]]:[]),
       ["GPS (dongle)",d.valid?(d.gps_fix?chip("fix","ok"):chip("no fix","")):"-"],
-      ["GPS (cached fix)",g.valid?(g.satellites+" sats · "+(g.age_ms/1000).toFixed(1)+" s old"):"-"],
+      ["GPS (cached fix)",g.valid?((g.source==="car"?"car's own GPS":g.satellites+" sats")+" · "+(g.age_ms/1000).toFixed(1)+" s old"):"-"],
       ["Counters","cuts "+((e.usb||{}).cuts??0)+" · VBUS cycles "+((e.usb||{}).vbus_cycles??0)+" · errors "+((e.usb||{}).errors??0)+" · polls "+(e.polls??0)+" / failed "+(e.failures??0)]];
     nlKv.replaceChildren(...notes,kv(nlRows));
   }
@@ -6195,7 +6204,9 @@ PAGES.usb=async(view,sub)=>{
        gps_* params: this card just mirrors the firmware GPS cache. */
     gpsKv.replaceChildren(kv([
       ["Fix",chip(g.valid?"Fix":"No fix",g.valid?"ok":"")],
-      ["Satellites",g.valid?(g.satellites??"-"):"-"],
+      /* whose fix it is, when the answer says (2026-12-02): the car counts no satellites */
+      g.valid&&g.source?["Source",gpsSrcName(g,null)]:null,
+      ["Satellites",g.valid&&g.source!=="car"?(g.satellites??"-"):"-"],
       ["Location",g.valid?(g.latitude.toFixed(6)+", "+g.longitude.toFixed(6)):"-"],
       ["Speed",g.valid?(g.speed*3.6).toFixed(1)+" km/h":"-"],
       ["Heading",g.valid?(g.heading??0).toFixed(0)+"°":"-"],
@@ -6245,14 +6256,19 @@ PAGES.usb=async(view,sub)=>{
   function renderRx(u,acm,g){
     const dev=u.device||{};const name=(dev.product||"USB serial device")+(dev.vid?" ("+dev.vid+":"+dev.pid+")":"");
     const on=acm.gps!==false;
+    /* the fix /api/gps serves is this receiver's only when the answer says so (`source`,
+       2026-12-02): with the car or the ESPNetLink before the connector in the GPS
+       sources it is theirs, and their place is not shown as the receiver's */
+    const other=!!(on&&g&&g.valid&&g.source&&g.source!=="usb");
     const rows=[["Receiver",name]];
     if(!on)rows.push(["Reading",chip("Off","")]);
     else{rows.push(["Reading",acm.mode==="nmea"?"NMEA, "+(acm.nmea_sentences||0)+" sentences since it was plugged in":"waiting for the first sentence"]);
-      rows.push(["Fix",g&&g.valid?chip("Fix","ok"):chip("No fix yet","warn")]);}
-    if(g&&g.valid)rows.push(["Satellites",String(g.satellites??"-")],["Location",g.latitude.toFixed(6)+", "+g.longitude.toFixed(6)],["Speed",(g.speed*3.6).toFixed(1)+" km/h"],
+      rows.push(["Fix",other?chip("Another source is in use",""):g&&g.valid?chip("Fix","ok"):chip("No fix yet","warn")]);}
+    if(g&&g.valid&&!other)rows.push(["Satellites",String(g.satellites??"-")],["Location",g.latitude.toFixed(6)+", "+g.longitude.toFixed(6)],["Speed",(g.speed*3.6).toFixed(1)+" km/h"],
       ["Heading",(g.heading??0).toFixed(0)+"°"],["Altitude",(g.altitude??0).toFixed(0)+" m"],["Accuracy",g.accuracy?"±"+g.accuracy+" m":"-"],["Age",(g.age_ms/1000).toFixed(1)+" s"]);
     gpsKvRx.replaceChildren(kv(rows));
     gpsNoteRx.replaceChildren(!on?note("",["The receiver is ignored: USB GPS receiver is switched off under ",h("a",{href:"#/usb/settings"},"USB > Settings"),". Turn it on there; it applies with Submit Changes and a restart."])
+      :other?note("",["WiCAN's position comes from another source now: ",h("b",{},gpsSrcName(g,acm)),". It stands before the USB connector in the GPS sources order under ",h("a",{href:"#/usb/settings"},"USB > Settings"),"."])
       :!(g&&g.valid)?note("","Waiting for a fix. The receiver needs a view of the sky: a cold start takes up to a minute outdoors, longer behind glass. The position, speed, heading and altitude join the vehicle data the moment it has one.")
       :note("",["Published with the vehicle data as ",h("code",{},"gps_latitude"),", ",h("code",{},"gps_longitude"),", ",h("code",{},"gps_altitude"),", ",h("code",{},"gps_speed"),", ",h("code",{},"gps_heading")," and ",h("code",{},"gps_satellites"),": Home Assistant (its device tracker too), the MQTT and HTTP destinations, the dashboard and the logger get it with nothing to set up."]));
   }

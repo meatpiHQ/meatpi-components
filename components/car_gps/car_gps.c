@@ -44,9 +44,11 @@ static const char *TAG = "car_gps";
 static car_gps_state_t s_st EXT_RAM_BSS_ATTR;
 static car_gps_stats_t s_stats EXT_RAM_BSS_ATTR;
 static portMUX_TYPE s_mux = portMUX_INITIALIZER_UNLOCKED; /* internal: spinlock */
-static volatile bool s_running;
-static car_gps_sink_t s_sink;
-static bool s_had_fix; /* for the one I line when the car's fixes start */
+static volatile bool s_running EXT_RAM_BSS_ATTR;
+static car_gps_sink_t s_sink EXT_RAM_BSS_ATTR;
+/* for the one I line when the car's fixes start; under s_mux, so two of
+   AutoPID's tasks with a first fix each still make one line */
+static bool s_had_fix EXT_RAM_BSS_ATTR;
 
 static int64_t now_ms(void)
 {
@@ -97,6 +99,7 @@ void car_gps_value(const char *name, const char *unit, double value,
 
     int64_t now = now_ms();
     car_gps_fix_t fix;
+    bool first = false;
 
     portENTER_CRITICAL(&s_mux);
     bool is_fix = car_gps_core_value(&s_st, &s_stats, kind, value, now);
@@ -104,6 +107,8 @@ void car_gps_value(const char *name, const char *unit, double value,
     if (is_fix)
     {
         car_gps_core_fix(&s_st, now, &fix);
+        first = !s_had_fix;
+        s_had_fix = true;
     }
     portEXIT_CRITICAL(&s_mux);
 
@@ -112,9 +117,8 @@ void car_gps_value(const char *name, const char *unit, double value,
         return;
     }
 
-    if (!s_had_fix)
+    if (first)
     {
-        s_had_fix = true;
         ESP_LOGI(TAG, "a fix from the car (GPS_LAT and GPS_LON)");
     }
 

@@ -96,7 +96,7 @@ is a flag the module sets for an invalid field.
 | `car_gps_value(name, unit, value, changed)` | one AutoPID value; anything not named `GPS_*` is ignored at once. AutoPID's tasks: never blocks |
 | `car_gps_get(&fix)` | the fix now (cache read); `ESP_ERR_NOT_FOUND` without a live one |
 | `car_gps_set_sink(fn)` | one sink, called after each new position with the whole fix |
-| `car_gps_get_stats(&st)` | `values`, `positions`, `refused` since boot |
+| `car_gps_get_stats(&st)` | `values`, `positions`, `refused` since boot. Nothing in the firmware reads it yet (no route, no console command): it is there for a bench and for a status row to come |
 
 `car_gps_fix_t`: `valid`, `latitude`, `longitude`, `age_ms`, and with a
 `has_` flag each: `altitude_m`, `speed_kmph`, `heading_deg`, `dop`.
@@ -113,14 +113,15 @@ None. The tables are the switch: no `GPS_LAT` and `GPS_LON`, no fix.
 
 ## Memory footprint
 
-Measured 2026-12-02 (`idf.py size-components`, ESP-IDF 6.1, the WiCAN
-Pro image on 6.0.0-beta.17):
+Measured 2026-12-11 (the linker map of the WiCAN PRO image, ESP-IDF 6.1,
+the tree behind 6.0.0-beta.17; first measured 2026-12-02 with the flags
+and the sink pointer still in internal RAM):
 
 | What | Where | Size |
 |---|---|---|
-| fix state and counters | PSRAM `.bss` | 132 B (measured) |
-| spinlock, flags, sink pointer | internal `.data` + `.bss` | 8 + 6 B (measured) |
-| code and constants (the name table) | flash | 1,216 B + 200 B (measured) |
+| fix state, counters, the two flags, the sink pointer | PSRAM `.bss` | 138 B (measured) |
+| spinlock | internal `.data` | 8 B (measured) |
+| code and constants (the name table) | flash | 1,228 B + 200 B (measured) |
 | task stacks | none | 0 |
 | heap | none | 0 |
 
@@ -144,3 +145,12 @@ taking its own field out of range and only that one, a sweep of every
 sign and flag corner of both position fields against the former C
 decoder (identical to 1e-9 degrees, refused where it refused), and the
 save-time check with each expression's last byte.
+
+On the device: `.\test.ps1 cargps` in the firmware repository (prints
+`CAR GPS PASS`; `testing/cargps.md` there). The PC's PCAN plays a car that
+sends its position in one frame and its heading, speed, altitude and
+dilution of precision in a second one, two CAN filters of the table read
+them under the `GPS_*` names, and the stage judges `GET /api/gps`, the
+`gps_*` values, the order of the sources, what is no position (a latitude
+out of range, 0/0, the 60 s), the one I line and the log without the place,
+and the unit's own page.

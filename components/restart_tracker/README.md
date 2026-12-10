@@ -26,7 +26,7 @@ device instead of starting it again (the crash-loop brake).
 | `restart_tracker_init()` | Validate/adopt the PSRAM state, record this boot (consumes any pending intent). Call **early** in `main`. |
 | `restart_tracker_start()` / `_stop()` | Lifecycle uniformity (§3); passive component, both trivial. |
 | `restart_tracker_mark_planned_restart(reason, source, flags)` | Announce an intentional restart without performing it. |
-| `restart_tracker_restart(reason, source, flags)` | Mark + `esp_restart()`. `noreturn`. Use this, never raw `esp_restart()`. |
+| `restart_tracker_restart(reason, source, flags)` | Mark, have the log written (`log_manager_flush()`, 250 ms at the most), `esp_restart()`. `noreturn`. Use this, never raw `esp_restart()`. |
 | `restart_tracker_set_hold(fn)` / `restart_tracker_held()` | (2026-11-21) a reason not to restart right now, in words, or NULL: one function, set by the composition root (the OBD chip's firmware being written). `restart_tracker_restart()` waits while it names a reason, `RESTART_TRACKER_HOLD_MAX_S` (90 s) at most, then restarts all the same; a route that restarts on a click asks first and answers 409 |
 | `restart_tracker_get_state(out)` | Snapshot everything (history ring included). |
 | `restart_tracker_get_latest_record(out)` | This boot's record. |
@@ -293,6 +293,18 @@ the reset call.
 - **Firmware rule:** transports reboot via `restart_tracker_restart()` (the
   settings submit-then-reboot uses `CONFIG_APPLY`/`CONFIG_SERVER`), never raw
   `esp_restart()`: a raw restart shows up as planned=0/"software".
+- **The log before the restart (2026-12-10):** the lines logged right before
+  a restart, the function's own `restarting: <reason>/<source>` among them,
+  sit in the log task's queue, and `esp_restart()` takes the queue with it.
+  On the bench that line was missing in the log ring after every wake from
+  a sleep. The function now calls
+  `log_manager_flush(RESTART_TRACKER_LOG_FLUSH_MS)` behind that line: it
+  returns when the lines are written (a few ms), after 250 ms at the most.
+  A raw `esp_restart()` has no such step. What the shutdown handlers log
+  after it is not waited for (`log_manager` README, "The log before a
+  restart"). The restart is marked as planned before the wait, so a reset
+  inside it is recorded as the planned restart it was about to be, as one
+  inside the shutdown handlers always was.
 
 ## Settings (`"restart_tracker"`, version 1)
 
@@ -384,6 +396,10 @@ legacy `restart_tracker_http.c` was dropped; these routes replace it.
   RTC memory and the DUT's NVS: the streak counts every one, the verdict
   turns to park at the third, the report is stored four times and not once
   more, and the run clears it at the end.
+- **On the production firmware, the log before a planned restart**
+  (firmware repo, `.\test.ps1 logrestart`): `LOG RESTART PASS`, the ring of
+  the boot before holds `restarting: <reason>/<source>` after restarts by
+  request and after wakes from a sleep.
 - **On the production firmware** (firmware repo, `.\test.ps1 crashnote`):
   `CRASH NOTE PASS` (the note, one small write per new crash, none for the
   same crash, the report word for word after a power cycle) and

@@ -1,5 +1,6 @@
 """On-target tests for log_manager: capture, sink routing, runtime level,
-drop-oldest backpressure, PSRAM ring surviving a real esp_restart().
+the flush before a restart, drop-oldest backpressure, PSRAM ring surviving a
+real esp_restart().
 Builds against the MAIN firmware's partition table (standard rev 2.1).
 
 Run (hardware):
@@ -18,6 +19,10 @@ def test_log_manager(dut):
     # quiet again after the next wildcard (2026-11-14)
     dut.expect_exact("QUIET kept=1 raised=1 again=1")
     dut.expect("LEVELS used=\\d+ cap_ge_64=1")
+    # log_manager_flush() from a task above the log task: every line logged
+    # before the call is on the sinks when it returns, and it had lines to
+    # wait for (2026-12-10)
+    dut.expect_exact("FLUSH ok=1 all=1 ring=1 waited=1 idle=1")
     dut.expect_exact("DISABLE unchanged=1")
     dut.expect_exact("BACKPRESSURE dropped_gt0=1")
     dut.expect_exact("PHASE1 rebooting")

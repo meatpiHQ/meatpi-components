@@ -22,8 +22,9 @@
 
 /**
  * @file log_manager_private.h
- * @brief Pure ring-buffer core (log_manager_ring.c): no IDF deps, compiled
- *        directly by the host unit tests. The header/data live in PSRAM
+ * @brief Pure ring-buffer core (log_manager_ring.c), the line matcher and
+ *        the flush's question: no IDF deps, compiled directly by the host
+ *        unit tests. The header/data live in PSRAM
  *        `.noinit` on target; validity is guarded by magic/version/CRC so
  *        power-on garbage is detected (same pattern as restart_tracker).
  */
@@ -71,6 +72,26 @@ size_t lm_ring_read(const lm_ring_hdr_t *hdr, const uint8_t *buf, char *out,
  *  @p text somewhere after it? PURE (log_manager_mute.c). */
 bool lm_line_is(const char *line, size_t len, const char *tag,
                 const char *text);
+
+/**
+ * log_manager_flush(): has every line up to number @p target left the queue
+ * and been written? PURE.
+ *
+ * The lines are numbered as they are queued, modulo 2^32: @p seq_in is the
+ * newest one's number and the queue holds the newest @p queued of them. The
+ * log task may hold one more while it writes it to the sinks (@p busy, its
+ * number @p busy_seq): that one is the oldest line not written yet, and it
+ * can be older than the queue's count says, because a full queue drops its
+ * oldest lines while that one is being written. A dropped line counts as
+ * gone: nobody will write it.
+ */
+static inline bool lm_flushed(uint32_t target, uint32_t seq_in,
+                              uint32_t queued, bool busy, uint32_t busy_seq)
+{
+    uint32_t oldest = busy ? busy_seq : seq_in - queued + 1u;
+
+    return (int32_t)(oldest - target) > 0;
+}
 
 #ifdef __cplusplus
 }

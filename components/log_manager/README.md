@@ -49,6 +49,7 @@ PSRAM ring already covers the common case without touching flash at all.
 |---|---|
 | `log_manager_init()` | Hook + console + ring adopt. **First init in main** (§9.6); synchronous routing until start. |
 | `log_manager_start()` / `_stop()` | Spawn/stop the log task (queued routing). |
+| `log_manager_flush(timeout_ms)` | (2026-12-10) wait, for a bounded time, until every line logged before the call is written to the sinks. `restart_tracker_restart()` calls it before `esp_restart()` (The log before a restart). |
 | `log_manager_register_settings()` | Register the `"log_manager"` settings descriptor: call after `settings_manager_init()`. |
 | `log_manager_register(desc)` | Per-component `{TAG, default_level}` (§9.2). A descriptor below INFO quiets a wrapped stack's tag (Levels and quiet tags). |
 | `log_manager_set_level(name, level)` | Runtime, **ephemeral** level knob (§9.4). `"*"` sets every tag, then puts the quiet tags back. |
@@ -97,9 +98,51 @@ The matcher (`log_manager_mute.c`: is this formatted line the one named?)
 is pure and host-tested: with and without the colour prefix, the tag whole,
 the text behind the tag only, and what is no log line at all.
 
+## The log before a restart (2026-12-10)
+
+The hook only queues a line; the log task (priority 3) writes the queue to
+the sinks. A restart that comes at once takes the queue with it: the ring
+the next boot reads, and the console, end before the lines that say why.
+Found on the bench: after a wake from a sleep neither the sleep manager's
+`waking by reboot (...)` nor the tracker's `restarting:
+timer_wake/sleep_mode` was in the ring (a wake's `esp_restart()` is through
+in no time: WiFi is down already). A restart from the web UI kept its line
+only because WiFi's shutdown handler takes tens of milliseconds.
+
+`log_manager_flush(timeout_ms)` waits until every line logged before the
+call is written, and returns as soon as that is so:
+
+- The lines are numbered as they are queued. The flush takes the newest
+  number and asks every tick whether the oldest line not written yet is
+  behind it (`lm_flushed()`, pure, in `log_manager_private.h`). That oldest
+  line is the one the log task holds while it writes it, or else the
+  queue's tail. Lines logged after the call are not waited for, so a task
+  that logs without end cannot hold a restart.
+- A line the queue dropped for want of room counts as gone.
+- `ESP_OK` at once while routing is synchronous (before `start()`, after a
+  `stop()` whose task has ended); `ESP_ERR_TIMEOUT` when the log task did
+  not get that far in the time, or ended under the wait;
+  `ESP_ERR_INVALID_STATE` from an ISR, from a sink's `write` (the log task
+  would wait for itself) and while the scheduler is not running.
+- The console and the ring have the lines when the flush returns. A sink
+  that buffers on its own (`log_sinks`: the file, the sockets) has been
+  handed them; what it has not sent or written yet is that sink's matter.
+- Who calls it: `restart_tracker_restart()`, behind its `restarting:
+  <reason>/<source>` line, with `RESTART_TRACKER_LOG_FLUSH_MS` (250 ms).
+  Every planned restart goes through that function, so no other component
+  calls the flush. It is not an `esp_register_shutdown_handler()`: IDF has
+  five slots and this firmware has five registrants (esp_timer, WiFi,
+  can_manager, data_logger, usb_host_manager).
+- What it does not cover: a line that one of `esp_restart()`'s shutdown
+  handlers logs after the flush (WiFi going down) is written if the log
+  task gets to it and lost otherwise, and a crash waits for nothing (the
+  ring holds what was written until then).
+
 ## Levels and quiet tags
 
-Every component registers `{TAG, default_level}`. The table holds 96
+Every component registers `{TAG, default_level}` (`log_manager_levels.c`
+since 2026-12-10, moved out of `log_manager.c` as it was, for the 700-line
+limit). The table holds 96
 (`LM_MAX_LEVELS`; 32 until 2026-11-14, when it was full with 56 registrants
 in the tree and said nothing: a registrant past the end lost its level
 without a line). An overflow now logs E, and the occupancy is on the
@@ -166,18 +209,29 @@ defaults stay on `/api/settings/log_manager`.
 | Internal | spinlock, TCB, flags | **670 B** |
 | PSRAM `.bss` | the table of `log_manager_mute()`, 12 entries of 12 B (2026-12-06, computed; 8 entries and 96 B a day earlier) | 144 B |
 | Internal | its two counters (changed with atomic instructions, which do not work on an address in external RAM) | 8 B |
+| Internal | the flush's two line numbers and the flag of the line being written (2026-12-10, computed) | 9 B |
 | Producer cost | one 256 B line buffer on the caller's stack | per call |
 
 ## Tests
 
-- **Host (`host_test/`, 13 tests):** the pure ring core, garbage detection,
+- **Host (`host_test/`, 18 tests):** the pure ring core, garbage detection,
   reset, roundtrip, wrap-keeps-newest, oversized append, newest-window reads,
   header tamper, size mismatch, tuning-guard clobber harmless; since
-  2026-12-05 the matcher of `log_manager_mute()` (4 tests, `test_mute.c`).
+  2026-12-05 the matcher of `log_manager_mute()` (4 tests, `test_mute.c`);
+  since 2026-12-10 the flush's question (5 tests, `test_flush.c`): an empty
+  queue, the caller's line in the queue and in the log task's hand, lines
+  that came later, lines the queue dropped while one was being written, the
+  numbers' wrap.
 - **Bench (the composed firmware, in the firmware repo):** the legs C3 to
   C5, W1 and W4 of `.\test.ps1 https` provoke the lines `http_server_manager`
   named and check that the E count stays and `health.log_muted` rises.
+- **Bench, the log before a restart** (firmware repo,
+  `.\test.ps1 logrestart`): restarts by request and wakes from a sleep; the
+  ring of the boot before holds `restarting: <reason>/<source>` and the line
+  that says why in front of it. Red at every wake before the change.
 - **On-target (`test_apps/`):** ESP_LOGx → custom sink capture, runtime level
-  gate, sink disable, drop-oldest under a priority-5 burst, and ring survival
-  across a **real esp_restart()** (two-phase). Main partition table per
-  rev 2.1.
+  gate, the flush (a priority-5 task logs 21 lines and flushes: all 21 on the
+  capture sink and the last one in the ring when it returns; the sink is slow
+  for these lines, so a flush that does nothing fails), sink disable,
+  drop-oldest under a priority-5 burst, and ring survival across a **real
+  esp_restart()** (two-phase). Main partition table per rev 2.1.

@@ -235,8 +235,13 @@ const char *restart_tracker_held(void);
  *  route's `force`). */
 void restart_tracker_hold_bypass(void);
 
-/** The one sanctioned reboot: wait out a hold (above), mark planned, then
- *  esp_restart(). No return. */
+/** How long a restart waits for the log task at the most (2026-12-10): the
+ *  lines logged before it sit in the log manager's queue, and a restart
+ *  takes the queue with it. The wait ends when they are written (a few ms);
+ *  the bound is for a sink that hangs. */
+#define RESTART_TRACKER_LOG_FLUSH_MS 250
+/** The one sanctioned reboot: wait out a hold (above), mark planned, have
+ *  the log written (log_manager_flush()), then esp_restart(). No return. */
 void restart_tracker_restart(restart_tracker_planned_reason_t reason,
                              restart_tracker_source_t source,
                              uint32_t flags) __attribute__((noreturn));

@@ -106,8 +106,6 @@ typedef enum
                                         may be asked for under the floor     */
 #define SM_ALERT_ASKS_MAX     3      /* wakes spent on one built-in alert    */
 #define SM_ASLEEP_WORK_MAX_MS 500u   /* the rule engine's time between naps  */
-#define SM_LOG_MOMENT_MS      20u    /* the log task's time before a wake's
-                                        restart                              */
 
 typedef struct
 {

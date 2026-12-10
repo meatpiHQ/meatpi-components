@@ -26,7 +26,7 @@
  *        sinks. Producer path is wait-free (drop-oldest, §9.5); sink writes
  *        run in the log task only. Console + PSRAM crash ring are built in;
  *        everything else (TCP/UDP/WebSocket/file) registers via
- *        log_manager_add_sink().
+ *        log_manager_add_sink(). The level table is log_manager_levels.c.
  */
 #include "log_manager.h"
 
@@ -49,11 +49,6 @@ static const char *TAG = "log_manager";
 #define LM_RING_SIZE   CONFIG_LOG_MANAGER_RING_SIZE
 #define LM_MAX_SINKS   12 /* §12 bounded registry: cross-component since
                              log_sinks (4 registrants); size for growth */
-/* §12 bounded registry: every component registers its TAG here, and a few
-   register a second, quieter one for a stack they wrap. 32 was full by
-   2026-11 (56 registrants in the tree) and said nothing: the registrants
-   past it lost their level without a line. PSRAM, 36 B a slot. */
-#define LM_MAX_LEVELS  96
 /* §12 bounded registry: lines a component named as a peer's doing
    (log_manager_mute). One user in 2026-12 with nine lines. */
 #define LM_MAX_MUTES   12
@@ -72,12 +67,6 @@ typedef struct
 
 typedef struct
 {
-    char            name[32];
-    esp_log_level_t level;
-} lm_level_slot_t;
-
-typedef struct
-{
     const char  *tag;
     const char  *text;
     TaskHandle_t task; /* NULL = any */
@@ -86,10 +75,8 @@ typedef struct
 /* message queue + registries: PSRAM .bss (§2) */
 static lm_msg_t s_queue[LM_QUEUE_DEPTH] EXT_RAM_BSS_ATTR;
 static lm_sink_slot_t s_sinks[LM_MAX_SINKS] EXT_RAM_BSS_ATTR;
-static lm_level_slot_t s_levels[LM_MAX_LEVELS] EXT_RAM_BSS_ATTR;
 static lm_mute_slot_t s_mutes[LM_MAX_MUTES] EXT_RAM_BSS_ATTR;
 static size_t s_sink_count;
-static size_t s_level_count;
 /* read by the hook on every task: a slot is filled before it is counted
    (internal: both are changed with atomic instructions) */
 static volatile uint32_t s_mute_count;
@@ -107,6 +94,13 @@ static EXT_RAM_NOINIT_ATTR struct
 static portMUX_TYPE s_lock = portMUX_INITIALIZER_UNLOCKED; /* internal: spinlock */
 static uint32_t s_q_head; /* next write slot   */
 static uint32_t s_q_count;
+/* log_manager_flush(): the lines are numbered as they are queued. The log
+   task holds one line while it writes it to the sinks (s_busy, its number
+   in s_busy_seq): that line is in neither the queue nor a sink yet. */
+static uint32_t s_seq_in;  /* lines queued so far (the newest's number);
+                              internal: 9 B beside the queue's two counters */
+static uint32_t s_busy_seq;
+static bool s_busy;
 static uint32_t s_dropped;
 static uint32_t s_dropped_reported;
 
@@ -185,6 +179,7 @@ static void enqueue(const char *line, size_t len)
     slot->len = (uint16_t)len;
     s_q_head = (s_q_head + 1) % LM_QUEUE_DEPTH;
     s_q_count++;
+    s_seq_in++;
     portEXIT_CRITICAL(&s_lock);
 
     if (s_task != NULL)
@@ -205,6 +200,8 @@ static bool dequeue(lm_msg_t *out)
                         LM_QUEUE_DEPTH;
 
         *out = s_queue[tail];
+        s_busy_seq = s_seq_in - s_q_count + 1u;
+        s_busy = true; /* until log_task() has written it */
         s_q_count--;
         got = true;
     }
@@ -226,6 +223,9 @@ static void log_task(void *arg)
         while (dequeue(&msg))
         {
             route_to_sinks(msg.text, msg.len);
+            portENTER_CRITICAL(&s_lock);
+            s_busy = false;
+            portEXIT_CRITICAL(&s_lock);
         }
 
         uint32_t dropped = s_dropped;
@@ -485,82 +485,50 @@ esp_err_t log_manager_stop(void)
     return ESP_OK;
 }
 
-/* ---- levels ----------------------------------------------------------------------- */
+/* ---- flush ------------------------------------------------------------------------- */
 
-esp_err_t log_manager_register(const log_descriptor_t *desc)
+esp_err_t log_manager_flush(uint32_t timeout_ms)
 {
-    if (desc == NULL || desc->name == NULL)
+    /* no log task (before start(), after a stop() that has ended it): no
+       queue in front of the sinks, every line is written by its caller */
+    if (!s_running && s_task == NULL)
     {
-        return ESP_ERR_INVALID_ARG;
+        return ESP_OK;
     }
 
-    if (s_level_count >= LM_MAX_LEVELS)
+    if (xPortInIsrContext() || xTaskGetCurrentTaskHandle() == s_task ||
+        xTaskGetSchedulerState() != taskSCHEDULER_RUNNING)
     {
-        /* §12: loud, and latched by the boot_errors net */
-        ESP_LOGE(TAG, "level table full (%d): '%s' not registered",
-                 LM_MAX_LEVELS, desc->name);
-        return ESP_ERR_NO_MEM;
+        return ESP_ERR_INVALID_STATE; /* nobody to wait for here */
     }
 
-    lm_level_slot_t *slot = &s_levels[s_level_count++];
+    portENTER_CRITICAL(&s_lock);
+    uint32_t target = s_seq_in;
+    portEXIT_CRITICAL(&s_lock);
 
-    strncpy(slot->name, desc->name, sizeof(slot->name) - 1);
-    slot->name[sizeof(slot->name) - 1] = '\0';
-    slot->level = desc->default_level;
-    esp_log_level_set(slot->name, desc->default_level);
-    return ESP_OK;
-}
+    TickType_t start = xTaskGetTickCount();
 
-/**
- * Put the quiet tags back after a level was set for "*".
- *
- * IDF empties its per-tag list on a wildcard set, so every level a
- * descriptor applied is gone after it: after the one the settings apply
- * at boot (settings_manager_start() comes after every _init()) and after
- * one an operator sends at runtime. For a descriptor at INFO that changes
- * nothing. A descriptor BELOW INFO is a deliberate quieting of a tag that
- * logs per operation (a vendored stack, an IDF client): it holds until
- * someone raises that tag by name, and a wildcard quieter than it wins.
- */
-static void lm_keep_quiet_tags(esp_log_level_t wildcard_level)
-{
-    for (size_t i = 0; i < s_level_count; i++)
+    for (;;)
     {
-        if (s_levels[i].level < ESP_LOG_INFO &&
-            s_levels[i].level < wildcard_level)
+        portENTER_CRITICAL(&s_lock);
+        bool done = lm_flushed(target, s_seq_in, s_q_count, s_busy,
+                               s_busy_seq);
+        portEXIT_CRITICAL(&s_lock);
+
+        if (done)
         {
-            esp_log_level_set(s_levels[i].name, s_levels[i].level);
+            return ESP_OK;
         }
-    }
-}
 
-esp_err_t log_manager_set_level(const char *name, esp_log_level_t level)
-{
-    if (name == NULL)
-    {
-        return ESP_ERR_INVALID_ARG;
-    }
+        /* the task ended under the wait (a stop): what it left in the
+           queue stays there */
+        if ((!s_running && s_task == NULL) ||
+            (xTaskGetTickCount() - start) >= pdMS_TO_TICKS(timeout_ms))
+        {
+            return ESP_ERR_TIMEOUT;
+        }
 
-    esp_log_level_set(name, level); /* ephemeral: not persisted (§9.4) */
-
-    if (strcmp(name, "*") == 0)
-    {
-        lm_keep_quiet_tags(level);
-    }
-
-    return ESP_OK;
-}
-
-void log_manager_levels_capacity(size_t *used, size_t *cap)
-{
-    if (used != NULL)
-    {
-        *used = s_level_count;
-    }
-
-    if (cap != NULL)
-    {
-        *cap = LM_MAX_LEVELS;
+        vTaskDelay(1); /* the log task is lower than most callers: let it run */
     }
 }
 

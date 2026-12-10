@@ -80,12 +80,11 @@ uint32_t sm_now_ms(void)
  * in the log task's queue, and a restart takes the queue with it: on
  * 2026-12-10 the line that names who asked for a short wake was on the
  * console and missing in the log ring the next boot reads, and the line of
- * this function was in neither. The log task gets SM_LOG_MOMENT_MS to write
- * them first (asleep nothing else wants the time). */
+ * this function was in neither. restart_tracker_restart() has the log
+ * written before it restarts (log_manager_flush()). */
 void sm_wake_reboot(const char *why, int reason)
 {
     ESP_LOGI(TAG, "waking by reboot (%s)", why);
-    vTaskDelay(pdMS_TO_TICKS(SM_LOG_MOMENT_MS));
     event_manager_before_restart();
     restart_tracker_restart((restart_tracker_planned_reason_t)reason,
                             RESTART_TRACKER_SOURCE_SLEEP_MODE, 0);

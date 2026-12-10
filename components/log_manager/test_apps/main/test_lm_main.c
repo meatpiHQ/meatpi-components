@@ -1,9 +1,10 @@
 /**
  * @file test_lm_main.c
  * @brief On-target test app for log_manager: vprintf capture end-to-end,
- *        custom sink routing, runtime level control, drop-oldest
- *        backpressure, and PSRAM ring persistence across a real
- *        esp_restart() (two-phase, like the restart_tracker app).
+ *        custom sink routing, runtime level control, the flush before a
+ *        restart, drop-oldest backpressure, and PSRAM ring persistence
+ *        across a real esp_restart() (two-phase, like the restart_tracker
+ *        app).
  */
 #include <stdio.h>
 #include <string.h>
@@ -20,15 +21,27 @@
 static const char *TAG = "lm_test";
 
 #define PHASE_MARK "RINGPHASE1-UNIQUE-7B3F"
+#define FLUSH_WORD "flushline"              /* in every line of the flush test */
+#define FLUSH_MARK "FLUSHED-LAST-LINE-5D1C" /* in its last one                 */
 
 /* capture sink: counts lines and remembers whether a probe string passed */
 static volatile int s_sink_lines;
+static volatile int s_sink_flush_lines;
 static volatile bool s_sink_saw_probe;
 
 static esp_err_t capture_write(const char *line, size_t len)
 {
     (void)len;
     s_sink_lines++;
+
+    if (strstr(line, FLUSH_WORD) != NULL)
+    {
+        /* a slow sink for these lines: the task that logs them is far ahead
+           of the log task, whatever the console's speed, so the flush has
+           lines to wait for */
+        vTaskDelay(pdMS_TO_TICKS(5));
+        s_sink_flush_lines++;
+    }
 
     if (strstr(line, "PROBE-42") != NULL)
     {
@@ -54,6 +67,48 @@ static void burst_task(void *arg)
     }
 
     s_burst_done = true;
+    vTaskDelete(NULL);
+}
+
+/* The flush, from a task ABOVE the log task's priority, as a restart's
+ * caller is: 21 lines, then log_manager_flush(). When it returns they are
+ * all on the capture sink and the last one is in the ring, with no wait of
+ * the caller's own. `before` is how many were there when the last one had
+ * been logged: the lines the flush had to wait for are the rest, and there
+ * must be some (the capture sink takes 5 ms a line), or a flush that does
+ * nothing would pass. */
+#define FLUSH_LINES 21
+
+static volatile bool s_flush_done;
+static volatile bool s_flush_ok;
+static volatile bool s_flush_in_ring;
+static volatile int s_flush_before;
+static volatile int s_flush_after;
+
+static void flush_task(void *arg)
+{
+    static char text[4096];
+    size_t n = 0;
+
+    (void)arg;
+
+    for (int i = 0; i < FLUSH_LINES - 1; i++)
+    {
+        ESP_LOGI(TAG, FLUSH_WORD " %d", i);
+    }
+
+    ESP_LOGI(TAG, FLUSH_WORD " %s", FLUSH_MARK);
+    s_flush_before = s_sink_flush_lines;
+    s_flush_ok = (log_manager_flush(2000) == ESP_OK);
+    s_flush_after = s_sink_flush_lines;
+
+    if (log_manager_ring_read(text, sizeof(text) - 1, &n) == ESP_OK)
+    {
+        text[n] = '\0';
+        s_flush_in_ring = (strstr(text, FLUSH_MARK) != NULL);
+    }
+
+    s_flush_done = true;
     vTaskDelete(NULL);
 }
 
@@ -138,6 +193,37 @@ void app_main(void)
         log_manager_levels_capacity(&lv_used, &lv_cap);
         printf("LEVELS used=%u cap_ge_64=%d\n", (unsigned)lv_used,
                lv_cap >= 64);
+
+        /* flush: what was logged before the call is written when it
+           returns (restart_tracker_restart()'s last step); with nothing
+           queued it returns at once, also with no time to wait */
+        xTaskCreate(flush_task, "flush", 4096, NULL, 5, NULL);
+
+        while (!s_flush_done)
+        {
+            vTaskDelay(pdMS_TO_TICKS(50));
+        }
+
+        vTaskDelay(pdMS_TO_TICKS(200)); /* this task's own lines: written */
+
+        bool flush_all = (s_flush_after == FLUSH_LINES);
+        bool flush_waited = (s_flush_before < FLUSH_LINES);
+        bool flush_idle = (log_manager_flush(0) == ESP_OK);
+
+        printf("FLUSH ok=%d all=%d ring=%d waited=%d idle=%d\n", s_flush_ok,
+               flush_all, s_flush_in_ring, flush_waited, flush_idle);
+        printf("FLUSHINFO there_before=%d of %d\n", s_flush_before,
+               FLUSH_LINES);
+
+        /* the stage that runs this app looks for the last line and for a
+           crash and compares no marker, so this check withholds the last
+           line: no restart, no phase 2 */
+        if (!s_flush_ok || !flush_all || !s_flush_in_ring || !flush_waited ||
+            !flush_idle)
+        {
+            printf("TEST FAILED: the flush before a restart (FLUSH)\n");
+            return;
+        }
 
         /* sink disable stops routing to it */
         int off_base = s_sink_lines;

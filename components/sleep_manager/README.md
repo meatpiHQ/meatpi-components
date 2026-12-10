@@ -282,10 +282,11 @@ telling anybody anything takes a wake. Everything here ships off.
   says nothing here: its caller counts it (event_manager's `kept_dropped`).
   The line of a granted request (`a short wake to send, ..., asked by
   <rule>`) is written right before the wake's restart, and a restart takes
-  the log task's queue with it: every wake's restart waits
-  `SM_LOG_MOMENT_MS` (20 ms) first, so that the line is in the log ring the
-  next boot reads (bench, 2026-12-10: without the wait it was on the
-  console and missing in the ring, at both wakes of a run).
+  the log task's queue with it (bench, 2026-12-10: the line was on the
+  console and missing in the log ring the next boot reads, at both wakes of
+  a run). `restart_tracker_restart()` has the log written before it
+  restarts (`log_manager_flush()`), for every planned restart, so the
+  manager does nothing of its own for it.
 - Bench: `.\test.ps1 sleepalert` (the warning awake and asleep, the floor,
   a delivery that fails, the switch off) and `.\test.ps1 sleeprules` (rules
   with `asleep`).

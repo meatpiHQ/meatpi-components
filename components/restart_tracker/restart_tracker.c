@@ -360,6 +360,12 @@ void restart_tracker_restart(restart_tracker_planned_reason_t reason,
     ESP_LOGI(TAG, "restarting: %s/%s",
              restart_tracker_planned_reason_to_str(reason),
              restart_tracker_source_to_str(source));
+    /* That line and the ones before it are in the log task's queue, and
+       esp_restart() takes the queue with it: a wake from a sleep left
+       neither this line nor the one that says why in the ring the next
+       boot reads (2026-12-10). What esp_restart()'s shutdown handlers log
+       after this is not waited for. */
+    (void)log_manager_flush(RESTART_TRACKER_LOG_FLUSH_MS);
     esp_restart();
 }
 

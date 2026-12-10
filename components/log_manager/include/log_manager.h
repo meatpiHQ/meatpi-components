@@ -92,6 +92,24 @@ esp_err_t log_manager_start(void);
 /** Stop the task (drains first); fall back to synchronous console+ring. */
 esp_err_t log_manager_stop(void);
 
+/**
+ * Wait until every line logged before this call is written to the sinks
+ * (the console, the ring that survives a restart, the others), for
+ * @p timeout_ms at most (2026-12-10).
+ *
+ * For the moment before a planned restart: a restart takes the queue with
+ * it, and the last lines are the ones that say why. restart_tracker_restart()
+ * calls it; a component that restarts through the tracker has nothing to do.
+ *
+ * ESP_OK when they are written (at once while routing is synchronous: before
+ * start(), after a stop() whose task has ended); ESP_ERR_TIMEOUT when the log
+ * task did not get that far in time; ESP_ERR_INVALID_STATE where nobody can wait (an ISR, a sink's
+ * write, the scheduler not running). A line the queue dropped for want of
+ * room counts as gone. A sink that buffers on its own (a file, a socket) has
+ * the lines by then; what it has not sent yet is that sink's matter.
+ */
+esp_err_t log_manager_flush(uint32_t timeout_ms);
+
 /** Register this component's settings descriptor ("log_manager"): call
  *  after settings_manager_init(), before settings_manager_start(). */
 esp_err_t log_manager_register_settings(void);

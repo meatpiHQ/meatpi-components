@@ -80,8 +80,11 @@ const char *usb_acm_cli_mode(void);
 uint32_t usb_acm_cli_nmea_sentences(void);
 
 /**
- * The last GPS fix (a receiver's NMEA, or the dongle's periodic `gps -p -j`
- * poll; cache read: never issues USB, never blocks). @p out->valid is false
+ * The GPS fix GET /api/gps serves: the first live one of the sources in
+ * the order of the `gps_sources` setting (2026-12-02; default "usb,link,car":
+ * a receiver's NMEA or the dongle's periodic `gps -p -j` poll on the USB
+ * connector, then the registered link and car getters). Cache reads: never
+ * issues USB, never blocks. @p out->valid is false
  * when no device is attached or there is no live fix; @p out->age_ms is the
  * age of a valid fix. ESP_ERR_INVALID_ARG on NULL.
  */
@@ -105,6 +108,20 @@ void usb_acm_cli_set_gps_sink(usb_acm_gps_sink_t sink);
  */
 typedef esp_err_t (*usb_acm_gps_source_t)(usb_acm_gps_t *out);
 void usb_acm_cli_set_gps_fallback(usb_acm_gps_source_t source);
+
+/**
+ * Register the getter of @p src (2026-12-02): USB_ACM_GPS_SRC_LINK (what
+ * usb_acm_cli_set_gps_fallback() sets) or USB_ACM_GPS_SRC_CAR; the USB
+ * connector's is this component's own cache. usb_acm_cli_gps_get() asks
+ * them in the order of the `gps_sources` setting and serves the first live
+ * fix; a source left out of that list is never asked. NULL unregisters.
+ */
+void usb_acm_cli_set_gps_source(usb_acm_gps_src_t src,
+                                usb_acm_gps_source_t source);
+
+/** usb_acm_cli_gps_get() and the source it served (@p src, may be NULL;
+ *  USB_ACM_GPS_SRC_COUNT when none had a live fix). */
+esp_err_t usb_acm_cli_gps_get_src(usb_acm_gps_t *out, usb_acm_gps_src_t *src);
 
 /**
  * Send @p line (a trailing CR is appended if missing) to the ACM console

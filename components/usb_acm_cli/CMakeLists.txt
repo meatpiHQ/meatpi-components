@@ -2,6 +2,7 @@ idf_component_register(
     SRCS "usb_acm_cli.c"
          "usb_acm_cli_poll.c"
          "usb_acm_gps.c"
+         "usb_acm_gps_order.c"
          "usb_acm_nmea.c"
          "usb_acm_cli_settings.c"
          "usb_acm_cli_migrate.c"

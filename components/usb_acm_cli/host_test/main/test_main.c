@@ -298,6 +298,63 @@ static void test_migrate_current_and_bad_input(void)
     cJSON_Delete(doc);
 }
 
+/* gps_sources (2026-12-02): the order GET /api/gps takes a fix in */
+static void test_gps_sources_order(void)
+{
+    usb_acm_gps_src_t o[USB_ACM_GPS_SRC_COUNT];
+    int n = -1;
+    char err[80];
+
+    /* the default: today's order */
+    TEST_ASSERT_TRUE(usb_acm_gps_order_parse(USB_ACM_GPS_SOURCES_DEFAULT, o, &n,
+                                             err, sizeof(err)));
+    TEST_ASSERT_EQUAL(3, n);
+    TEST_ASSERT_EQUAL(USB_ACM_GPS_SRC_USB, o[0]);
+    TEST_ASSERT_EQUAL(USB_ACM_GPS_SRC_LINK, o[1]);
+    TEST_ASSERT_EQUAL(USB_ACM_GPS_SRC_CAR, o[2]);
+
+    /* the car first; spaces around the words */
+    TEST_ASSERT_TRUE(usb_acm_gps_order_parse(" car , usb,link ", o, &n, err,
+                                             sizeof(err)));
+    TEST_ASSERT_EQUAL(3, n);
+    TEST_ASSERT_EQUAL(USB_ACM_GPS_SRC_CAR, o[0]);
+    TEST_ASSERT_EQUAL(USB_ACM_GPS_SRC_LINK, o[2]);
+
+    /* a source left out is blocked; one alone; none at all */
+    TEST_ASSERT_TRUE(usb_acm_gps_order_parse("usb,link", o, &n, err, sizeof(err)));
+    TEST_ASSERT_EQUAL(2, n);
+    TEST_ASSERT_TRUE(usb_acm_gps_order_parse("car", o, &n, err, sizeof(err)));
+    TEST_ASSERT_EQUAL(1, n);
+    TEST_ASSERT_EQUAL(USB_ACM_GPS_SRC_CAR, o[0]);
+    TEST_ASSERT_TRUE(usb_acm_gps_order_parse("", o, &n, err, sizeof(err)));
+    TEST_ASSERT_EQUAL(0, n);
+    TEST_ASSERT_TRUE(usb_acm_gps_order_parse("  ", o, &n, err, sizeof(err)));
+    TEST_ASSERT_EQUAL(0, n);
+    TEST_ASSERT_TRUE(usb_acm_gps_order_parse(NULL, o, &n, err, sizeof(err)));
+    TEST_ASSERT_EQUAL(0, n);
+
+    /* refused, each with its sentence, and nothing taken */
+    TEST_ASSERT_FALSE(usb_acm_gps_order_parse("usb,gnss", o, &n, err, sizeof(err)));
+    TEST_ASSERT_EQUAL_STRING("gps_sources: unknown source \"gnss\" (usb, link, car)",
+                             err);
+    TEST_ASSERT_EQUAL(0, n);
+    TEST_ASSERT_FALSE(usb_acm_gps_order_parse("car,usb,car", o, &n, err,
+                                              sizeof(err)));
+    TEST_ASSERT_EQUAL_STRING("gps_sources: a source twice \"car\" (usb, link, car)",
+                             err);
+    TEST_ASSERT_FALSE(usb_acm_gps_order_parse("usb,,car", o, &n, err, sizeof(err)));
+    TEST_ASSERT_EQUAL_STRING("gps_sources: an empty item \"\" (usb, link, car)",
+                             err);
+    TEST_ASSERT_FALSE(usb_acm_gps_order_parse("usb,", o, &n, err, sizeof(err)));
+    TEST_ASSERT_FALSE(usb_acm_gps_order_parse("USB", o, &n, err, sizeof(err)));
+    TEST_ASSERT_FALSE(usb_acm_gps_order_parse("usb car", o, &n, err, sizeof(err)));
+    TEST_ASSERT_FALSE(usb_acm_gps_order_parse("bogus", o, &n, NULL, 0));
+
+    /* the words */
+    TEST_ASSERT_EQUAL_STRING("link", usb_acm_gps_src_word(USB_ACM_GPS_SRC_LINK));
+    TEST_ASSERT_EQUAL_STRING("", usb_acm_gps_src_word(USB_ACM_GPS_SRC_COUNT));
+}
+
 void app_main(void)
 {
     UNITY_BEGIN();
@@ -316,6 +373,7 @@ void app_main(void)
     RUN_TEST(test_nmea_lost_fix_and_other_sentences);
     RUN_TEST(test_nmea_bad_checksum_is_dropped);
     RUN_TEST(test_nmea_bytes_any_chunking);
+    RUN_TEST(test_gps_sources_order);
 
     UNITY_END();
 }

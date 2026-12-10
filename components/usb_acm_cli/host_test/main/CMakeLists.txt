@@ -9,6 +9,7 @@ set(comp_dir "${CMAKE_CURRENT_LIST_DIR}/../..")
 idf_component_register(
     SRCS "test_main.c"
          "${comp_dir}/usb_acm_gps.c"
+         "${comp_dir}/usb_acm_gps_order.c"
          "${comp_dir}/usb_acm_nmea.c"
          "${comp_dir}/usb_acm_cli_migrate.c"
     INCLUDE_DIRS "${comp_dir}/include" "${comp_dir}"

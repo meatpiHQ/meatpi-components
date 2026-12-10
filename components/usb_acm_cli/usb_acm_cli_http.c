@@ -87,11 +87,15 @@ static esp_err_t gps_handler(httpd_req_t *req)
         return ESP_FAIL;
     }
 
-    (void)usb_acm_cli_gps_get(&g);
+    usb_acm_gps_src_t src;
+
+    (void)usb_acm_cli_gps_get_src(&g, &src);
     cJSON_AddBoolToObject(o, "valid", g.valid);
 
     if (g.valid)
     {
+        /* which of the gps_sources it is (2026-12-02) */
+        cJSON_AddStringToObject(o, "source", usb_acm_gps_src_word(src));
         cJSON_AddNumberToObject(o, "latitude", g.latitude);
         cJSON_AddNumberToObject(o, "longitude", g.longitude);
         cJSON_AddNumberToObject(o, "accuracy", g.accuracy_m);

@@ -6,6 +6,8 @@ idf_component_register(
          "sleep_manager_nap.c"
          "sleep_manager_update.c"
          "sleep_manager_request.c"
+         "sleep_manager_alert.c"
+         "sleep_manager_wake.c"
          "sleep_manager_events.c"
          "sleep_manager_http.c"
          "sleep_manager_cli.c"
@@ -20,5 +22,5 @@ idf_component_register(
     PRIV_REQUIRES battery_monitor obd_chip ota_manager dev_status_manager
                   restart_tracker event_manager http_server_manager
                   settings_manager log_manager cmdline_manager
-                  esp_driver_gpio esp_hw_support
+                  esp_driver_gpio esp_hw_support esp_timer nvs_flash
 )

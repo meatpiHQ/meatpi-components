@@ -313,6 +313,20 @@ esp_err_t ha_webhooks_stop(void)
     return ESP_OK;
 }
 
+bool ha_webhooks_active(void)
+{
+    bool active = false;
+
+    if (s_configured)
+    {
+        lock();
+        active = s_cfg.enabled && s_cfg.url[0] != '\0';
+        unlock();
+    }
+
+    return active;
+}
+
 esp_err_t ha_webhooks_flush(uint32_t timeout_ms)
 {
     bool to_tell = false;

@@ -577,6 +577,11 @@ bool mqtt_manager_connected(void)
     return s_connected;
 }
 
+bool mqtt_manager_enabled(void)
+{
+    return mm_settings_is_configured() && mm_settings_config()->enabled;
+}
+
 const char *mqtt_manager_topic_prefix(void)
 {
     return s_prefix;

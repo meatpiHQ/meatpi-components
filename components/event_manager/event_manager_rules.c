@@ -24,7 +24,7 @@
  * @file event_manager_rules.c
  * @brief PURE rule parsing (host-tested): parse/shape-validate the rules
  *        array (name/on/match/when incl. live-value conditions/do/with/
- *        undo/cooldown_ms) and the undo-vs-action check the settings
+ *        undo/asleep/wake_car/cooldown_ms) and the undo-vs-action check the settings
  *        validator runs with the live registry. Evaluation lives in
  *        event_manager_eval.c. No IDF types beyond cJSON.
  */
@@ -157,6 +157,12 @@ esp_err_t em_rules_parse(const cJSON *rules, em_rule_t *out, int max,
         r->enabled = !cJSON_IsFalse(en);
         r->undo = cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(item,
                                                               "undo"));
+        /* while the unit sleeps (2026-12-10): absent = no, so a rule from
+           before the keys existed stays an awake-only rule */
+        r->asleep = cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(item,
+                                                                "asleep"));
+        r->wake_car = cJSON_IsTrue(
+            cJSON_GetObjectItemCaseSensitive(item, "wake_car"));
 
         if (!copy_bounded(r->on, sizeof(r->on),
                           cJSON_GetObjectItemCaseSensitive(item, "on"),

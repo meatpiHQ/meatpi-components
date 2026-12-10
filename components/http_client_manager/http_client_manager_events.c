@@ -31,6 +31,7 @@
  */
 #include <string.h>
 
+#include "dev_status_manager.h"
 #include "event_manager.h"
 
 #include "http_client_manager.h"
@@ -72,6 +73,15 @@ static esp_err_t act_post(const cJSON *with, const em_event_t *ev)
     return err;
 }
 
+/* For a rule that runs while the unit sleeps (2026-12-10): its post is kept
+   and sent after a wake, once an uplink is there (the station or a wired /
+   USB link). */
+static em_out_t post_output(void)
+{
+    return (dev_status_manager_get() & DEV_STATUS_NETWORK_CONNECTED_MASK) != 0
+               ? EM_OUT_READY : EM_OUT_WAIT;
+}
+
 void hcm_events_register(void)
 {
     static const em_action_t POST =
@@ -85,6 +95,8 @@ void hcm_events_register(void)
             "\"required\":[\"url\",\"body\"]}",
         .run = act_post,
         .blocking = true, /* HTTP+TLS round-trip: off the dispatcher */
+        .asleep = EM_ASLEEP_NET,
+        .output = post_output,
     };
 
     (void)event_manager_register_action(&POST);

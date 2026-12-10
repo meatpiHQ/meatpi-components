@@ -26,6 +26,7 @@ static sm_policy_t s_p;
 
 void sm_flash_hold_tests(void);
 void sm_request_tests(void); /* test_requests.c: keep awake, sleep on request */
+void sm_alert_tests(void);   /* test_alert.c: the battery alerts, the short wake */
 
 void setUp(void)
 {
@@ -191,29 +192,6 @@ static void test_wake_hold_follows_setting(void)
                           sm_policy_eval(&s_p, &s_cfg, 14.1f, 200050));
     TEST_ASSERT_EQUAL_INT(SM_ACT_WAKE_REBOOT,
                           sm_policy_eval(&s_p, &s_cfg, 14.1f, 200100));
-}
-
-/* v3 -> v4: a document without wake_delay_ms gets the default; one that
-   has it, or a current document, is left alone */
-static void test_migrated_wake_delay_ms(void)
-{
-    TEST_ASSERT_EQUAL_INT(500, sm_migrated_wake_delay_ms(3, false));
-    TEST_ASSERT_EQUAL_INT(500, sm_migrated_wake_delay_ms(1, false));
-    TEST_ASSERT_EQUAL_INT(0, sm_migrated_wake_delay_ms(3, true));
-    TEST_ASSERT_EQUAL_INT(0, sm_migrated_wake_delay_ms(4, false));
-}
-
-/* v2 -> v3: every historical document gets the band it had (sleep + 100),
-   kept inside the new field's range */
-static void test_migrated_wake_mv(void)
-{
-    TEST_ASSERT_EQUAL_INT(13200, sm_migrated_wake_mv(13100, 12100, 15000));
-    TEST_ASSERT_EQUAL_INT(12100, sm_migrated_wake_mv(12000, 12100, 15000));
-    TEST_ASSERT_EQUAL_INT(14100, sm_migrated_wake_mv(14000, 12100, 15000));
-    /* a v1 document is clamped to the v2 ranges first; the rule still
-       stays inside the field's range if it were not */
-    TEST_ASSERT_EQUAL_INT(12100, sm_migrated_wake_mv(11000, 12100, 15000));
-    TEST_ASSERT_EQUAL_INT(15000, sm_migrated_wake_mv(15500, 12100, 15000));
 }
 
 /* the critical floor: 5 min under 11.90 V trips once, then re-arms. The
@@ -675,9 +653,7 @@ void app_main(void)
     RUN_TEST(test_periodic_wake_gated_by_critical);
     RUN_TEST(test_clock_wrap_safe);
     RUN_TEST(test_resolve_thresholds);
-    RUN_TEST(test_migrated_wake_mv);
     RUN_TEST(test_wake_hold_follows_setting);
-    RUN_TEST(test_migrated_wake_delay_ms);
     RUN_TEST(test_critical_floor_trips_after_delay);
     RUN_TEST(test_critical_floor_resets_on_recovery);
     RUN_TEST(test_pending_none_when_healthy_or_asleep);
@@ -696,5 +672,7 @@ void app_main(void)
     sm_chip_watch_tests(); /* test_chip_watch.c */
     sm_flash_hold_tests(); /* test_flash_hold.c */
     sm_request_tests();    /* test_requests.c: a client's requests */
+    sm_alert_tests();      /* test_alert.c: the settings' migrations, the
+                              battery alerts, the short wake */
     UNITY_END();
 }

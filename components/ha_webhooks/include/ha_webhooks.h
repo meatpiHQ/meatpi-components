@@ -89,6 +89,24 @@ esp_err_t ha_webhooks_stop(void);
  *  own task. */
 esp_err_t ha_webhooks_flush(uint32_t timeout_ms);
 
+/** One push soon, whatever the post interval says, and nothing waited for
+ *  (2026-12-10): the poster's next lap that could push anyway (a network, a
+ *  webhook, a selected network) pushes. For a battery alert in a wake that
+ *  lasts seconds, where the interval (60 s by default) would outlast the
+ *  wake. Returns a ticket for ha_webhooks_pushed(). Any task. */
+uint32_t ha_webhooks_push_soon(void);
+
+/** True once Home Assistant has taken a push whose body was built after
+ *  the ask that gave @p ticket: it holds the status of that moment or a
+ *  later one. A push that was on its way at the ask does not count. Any
+ *  task, no blocking. */
+bool ha_webhooks_pushed(uint32_t ticket);
+
+/** Home Assistant is there to be told: a webhook is set and the pushes are
+ *  on. The composition asks before the unit wakes itself to report a
+ *  battery alert (2026-12-10). Any task, no blocking. */
+bool ha_webhooks_active(void);
+
 /** Register the `/api/webhook` routes (HTTP compositions only, §9.1). */
 esp_err_t ha_webhooks_register_http(void);
 

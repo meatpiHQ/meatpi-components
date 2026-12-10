@@ -22,6 +22,11 @@ heap (excess callers briefly block). Any task may call any API.
   is `HTTP_CLIENT_MANAGER_TLS_STACK_MIN` in the header: a caller checks
   its task against it at build time with a `_Static_assert` (the
   `http.post` action does, against the event manager's worker stack).
+  Since 2026-12-10 that action is of the class `net` for a rule that runs
+  while the unit sleeps (event_manager's README): the post is kept and sent
+  after a short wake once an uplink is there (`output()` reads
+  `dev_status_manager`'s network bits, the reason for the new
+  `PRIV_REQUIRES dev_status_manager`).
   **Measured 2026-11-16** on that worker (IDF 6.1, the stack's high-water
   mark, of which 1.1 KB are the worker's own frames): a plain `http://`
   post 2.7 KB, an `https://` post 4.3 KB with an RSA chain and 4.5 KB

@@ -32,6 +32,7 @@
 
 #include "esp_attr.h"
 #include "esp_log.h"
+#include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 
@@ -313,6 +314,44 @@ cJSON *em_core_actions_json(void)
         cJSON_AddItemToObject(o, "params_schema",
                               schema ? schema : cJSON_CreateObject());
         cJSON_AddBoolToObject(o, "undoable", s_actions[i].undoable);
+
+        /* what the action needs while the unit sleeps (2026-12-10): the
+           rule editor offers "Run while WiCAN sleeps" for all but `no`,
+           and "May wake the car" for `car` */
+        static const char *const ASLEEP[] = { "no", "local", "net", "car" };
+        unsigned cls = (unsigned)s_actions[i].asleep;
+
+        cJSON_AddStringToObject(o, "asleep", ASLEEP[cls < 4 ? cls : 0]);
+        cJSON_AddItemToArray(arr, o);
+    }
+
+    return arr;
+}
+
+/* per-rule runtime: the engine half owns the state */
+cJSON *em_core_rules_json(void)
+{
+    cJSON *arr = cJSON_CreateArray();
+    const em_rule_t *rules = em_settings_rules();
+    int64_t now = esp_timer_get_time();
+
+    for (int r = 0; r < em_rule_count() && arr != NULL; r++)
+    {
+        const em_rule_state_t *st = em_rule_state(r);
+        cJSON *o = cJSON_CreateObject();
+
+        cJSON_AddStringToObject(o, "name", rules[r].name);
+        cJSON_AddBoolToObject(o, "enabled", rules[r].enabled);
+        cJSON_AddBoolToObject(o, "undo", rules[r].undo);
+        cJSON_AddBoolToObject(o, "asleep", rules[r].asleep);
+        cJSON_AddBoolToObject(o, "wake_car", rules[r].wake_car);
+        cJSON_AddBoolToObject(o, "active", st->active);
+        cJSON_AddNumberToObject(o, "fired", st->fired);
+        cJSON_AddNumberToObject(o, "last_fired_age_s",
+                                st->last_fired_us
+                                    ? (double)((now - st->last_fired_us)
+                                               / 1000000)
+                                    : -1);
         cJSON_AddItemToArray(arr, o);
     }
 
@@ -353,6 +392,16 @@ cJSON *em_core_log_json(void)
     cJSON_AddNumberToObject(stats, "action_errors", st.action_errors);
     cJSON_AddNumberToObject(stats, "suppressed", st.suppressed);
     cJSON_AddNumberToObject(stats, "blocking_dropped", st.blocking_dropped);
+
+    /* while the unit sleeps (2026-12-10) */
+    static const char *const MODE[] = { "awake", "asleep", "short_wake" };
+
+    cJSON_AddStringToObject(stats, "mode", MODE[st.mode < 3 ? st.mode : 0]);
+    cJSON_AddNumberToObject(stats, "asleep_rules", st.asleep_rules);
+    cJSON_AddNumberToObject(stats, "kept_now", st.kept_now);
+    cJSON_AddNumberToObject(stats, "kept", st.kept);
+    cJSON_AddNumberToObject(stats, "kept_sent", st.kept_sent);
+    cJSON_AddNumberToObject(stats, "kept_dropped", st.kept_dropped);
 
     cJSON *events = cJSON_AddArrayToObject(o, "events");
 

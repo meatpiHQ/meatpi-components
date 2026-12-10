@@ -151,7 +151,92 @@ typedef struct
                                              sequence has begun, why: "delay",
                                              "critical", "request", "guard"
                                              (the boot-loop guard) or "test" */
+    /* the short wake and the battery alerts (2026-12-10) */
+    bool                  short_wake;   /**< awake only to send something: no
+                                             countdown, back to sleep once
+                                             that is out */
+    uint32_t              short_wake_s; /**< ... within this many seconds */
+    uint16_t              alert_wakes;  /**< short wakes since the unit last
+                                             fell asleep in the ordinary way */
+    bool                  battery_low;  /**< the low-battery warning was given
+                                             and the battery has not recovered */
+    float                 battery_low_v;/**< its level (0: the warning is off) */
+    float                 low_last_v;   /**< the reading at the last warning
+                                             since power was applied (0: none) */
+    int64_t               low_last_time;/**< when that was, epoch s (0: none,
+                                             or no clock yet) */
+    bool                  protect;      /**< the battery protection acted (the
+                                             floor) and the battery has not
+                                             been back at the wake voltage */
+    float                 protect_v;    /**< the reading at that moment (0: never) */
+    int64_t               protect_time; /**< when, epoch s (0: never, or the
+                                             clock was not set) */
+    uint32_t              protect_count;/**< how often since the first start */
 } sleep_manager_status_t;
+
+/* ---- the short wake and the battery alerts (2026-12-10) -------------------- */
+
+/** What a wake that is asked for is for. */
+#define SLEEP_MANAGER_WAKE_NET 0x01u    /**< the network: something is to be sent */
+#define SLEEP_MANAGER_WAKE_CAR 0x02u    /**< the car: a request goes to the bus   */
+
+/**
+ * Ask the sleeping unit for a short wake: a restart (planned reason
+ * `alert_wake`) after which it stays up only until what was to be sent is
+ * out, 45 s at most, and goes back into the sleep it left. The first wake
+ * of a sleep comes at once, the next ones `wake_gap_min` apart.
+ * @return ESP_OK a wake will come; ESP_ERR_NOT_ALLOWED the battery forbids
+ *         it (at or under the floor, or under `car_wake_mv` for a wake that
+ *         was for the car alone); ESP_ERR_INVALID_STATE the unit is not
+ *         asleep; ESP_ERR_INVALID_ARG no or unknown flags. Any task.
+ */
+esp_err_t sleep_manager_wake_request(uint32_t flags, const char *by);
+
+/** True from the boot of a short wake until the unit sleeps again or the
+ *  wake becomes a normal one (the battery is back, a client asked to stay
+ *  awake). AutoPID's poller stays off the bus while it is. Any task. */
+bool sleep_manager_short_wake(void);
+
+typedef enum
+{
+    SLEEP_MANAGER_ALERT_LOW = 0,    /**< under the user's level (`batt_alert_mv`) */
+    SLEEP_MANAGER_ALERT_PROTECT,    /**< the battery protection acted (the floor) */
+} sleep_manager_alert_kind_t;
+
+typedef struct
+{
+    sleep_manager_alert_kind_t kind;
+    float   volts;      /**< the reading when it happened */
+    float   level;      /**< the level it fell under */
+    int64_t time;       /**< when, epoch s. The unit had no clock then:
+                             the first time it had one afterwards (0: it
+                             still has none) */
+    bool    recovered;  /**< the battery has recovered since: the alert is
+                             handed out late (nothing could take it at the
+                             time) and no longer stands */
+    uint32_t seq;       /**< another number for every new alert of a kind
+                             (within one boot): the hook's own bookkeeping */
+} sleep_manager_alert_t;
+
+/** The built-in alerts' way out, the composition's (it knows what is set
+ *  up). Both run in the sleep task and must not block. */
+typedef struct
+{
+    /** Something is set up that would take an alert (a broker, Home
+     *  Assistant): only then does the unit wake to send one. */
+    bool (*has_destination)(void);
+    /** Hand one alert out. Awake only, once a second until it returns true
+     *  = every destination that is set up has it. An alert nothing took is
+     *  kept, across sleeps and after the battery has recovered. @p progress
+     *  is one byte of the hook's own, kept with the alert across restarts
+     *  and zero at a new alert: a hook with two destinations notes there
+     *  which one has the alert, so that a later try does not hand it to
+     *  that one again. */
+    bool (*send)(const sleep_manager_alert_t *alert, uint8_t *progress);
+} sleep_manager_wake_hooks_t;
+
+/** Boot context, before sleep_manager_start(). The struct is copied. */
+esp_err_t sleep_manager_set_wake_hooks(const sleep_manager_wake_hooks_t *hooks);
 
 /** Ordered shutdown glue the composition root provides (stop radios,
  *  loggers, tunnels... in main's dependency order). Runs in the sleep

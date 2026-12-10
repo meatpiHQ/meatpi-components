@@ -107,7 +107,10 @@ static void drop_prev_caches(void)
  *  is what will put it to sleep or is doing so (`none`, `delay`, `critical`,
  *  `request`, `guard`, `test`); `sleep_in_s` the seconds to that entry (0
  *  with none); `keep_awake_s` what is left of a client's keep-awake lease;
- *  `wake_after_s` the wake time of a sleep that was asked for (0: none). */
+ *  `wake_after_s` the wake time of a sleep that was asked for (0: none);
+ *  `short_wake`, `battery_low`, `battery_low_last_v`,
+ *  `battery_low_last_time`, `battery_protect`, `battery_protect_v` and
+ *  `battery_protect_time`: the battery alerts (2026-12-10). */
 static void status_sleep_keys(cJSON *s, const sleep_manager_status_t *sleep)
 {
     bool entering = sleep->entering != NULL && sleep->entering[0] != '\0';
@@ -135,6 +138,25 @@ static void status_sleep_keys(cJSON *s, const sleep_manager_status_t *sleep)
     cJSON_AddNumberToObject(s, "sleep_in_s", (double)sleep->sleep_in_s);
     cJSON_AddNumberToObject(s, "keep_awake_s", (double)sleep->keep_awake_s);
     cJSON_AddNumberToObject(s, "wake_after_s", (double)sleep->wake_after_s);
+    /* 2026-12-10: the unit is awake only to send (it sleeps again within
+       seconds), the low-battery warning stands, the reading and the time
+       of the last warning (a warning that is told late, with the battery
+       back, shows as a time that is new), the battery protection acted and
+       the battery has not been back since, with the reading and the time
+       of that (epoch s, 0: never or the clock was not set) */
+    cJSON_AddBoolToObject(s, "short_wake", sleep->short_wake);
+    cJSON_AddBoolToObject(s, "battery_low", sleep->battery_low);
+    cJSON_AddNumberToObject(s, "battery_low_last_v",
+                            (double)((int)(sleep->low_last_v * 100.0f + 0.5f))
+                                / 100.0);
+    cJSON_AddNumberToObject(s, "battery_low_last_time",
+                            (double)sleep->low_last_time);
+    cJSON_AddBoolToObject(s, "battery_protect", sleep->protect);
+    cJSON_AddNumberToObject(s, "battery_protect_v",
+                            (double)((int)(sleep->protect_v * 100.0f + 0.5f))
+                                / 100.0);
+    cJSON_AddNumberToObject(s, "battery_protect_time",
+                            (double)sleep->protect_time);
 }
 
 /** The four keys of the device catalog's diagnostic sensors (2026-11-15).
@@ -521,6 +543,8 @@ char *hw_payload_build(bool full_mode)
         return NULL;
     }
 
+    hw_push_built(); /* what was asked for until now is in this body */
+
     /* the configured `full` mode keeps no caches; `changed` diffs against
        the previous build */
     bool full = full_mode;
@@ -551,8 +575,11 @@ char *hw_payload_build(bool full_mode)
        (2026-12-01: two pushes may go out while the device goes to sleep, a
        regular one and the last one the sleep entry asks for; the second
        must say `sleeping` too, or Home Assistant reads a push without it
-       as a device that is awake again). Diff mode drops unchanged keys, so
-       overlay them from the fresh build. */
+       as a device that is awake again), and `short_wake` (2026-12-10: it
+       decides whether `awake` means that the car is back, and a push that
+       said so and was lost must not leave the receiver with the old
+       word). Diff mode drops unchanged keys, so overlay them from the
+       fresh build. */
     cJSON *sent = cJSON_GetObjectItemCaseSensitive(root, "status");
 
     if (sent == NULL)
@@ -564,7 +591,7 @@ char *hw_payload_build(bool full_mode)
     {
         static const char *IDENTITY_KEYS[] =
         { "device_id", "fw_version", "hw_version", "fw_update_available",
-          "webhook_rev", "sleep_state" };
+          "webhook_rev", "sleep_state", "short_wake" };
 
         for (size_t i = 0;
              i < sizeof(IDENTITY_KEYS) / sizeof(IDENTITY_KEYS[0]); i++)

@@ -49,6 +49,13 @@ extern "C" {
 #define EM_KEY_LEN  16
 #define EM_VALUE_LEN 40      /* a live-value template in `when`         */
 
+/* while the unit sleeps (2026-12-10) */
+#define EM_ASLEEP_GAP_MS  60000u /* a rule fires once a minute at most     */
+#define EM_DEFER_MAX      8      /* actions kept for a wake                */
+#define EM_DEFER_WITH     768    /* a kept action's rendered `with`        */
+#define EM_DEFER_ASKS_MAX 3      /* wakes one kept action may ask for      */
+#define EM_DEFER_TRIES_MAX 6     /* runs of one kept action that may fail  */
+
 typedef enum
 {
     EM_OP_EQ = 0,
@@ -96,6 +103,12 @@ typedef struct
        true and reversed (run with "undo":true) when they stop holding,
        on the next trigger event, or on the 1 s live re-check */
     bool         undo;
+    /* "Run while WiCAN sleeps" (2026-12-10): without it the rule is not
+       looked at while the unit sleeps or is awake only to send */
+    bool         asleep;
+    /* "May wake the car": a rule whose action reaches the car needs it on
+       top of `asleep` */
+    bool         wake_car;
 } em_rule_t;
 
 /** Per-rule runtime state (RAM only; `changed` is per-boot by design). */
@@ -210,6 +223,13 @@ em_step_t em_rule_decide(const em_rule_t *r, em_rule_state_t *st,
                          bool *suppressed);
 void em_rule_applied(const em_rule_t *r, em_rule_state_t *st);
 
+/** em_rule_decide() with a floor under the rule's cooldown: asleep a rule
+ *  fires once per @p min_cooldown_ms at most, whatever its own says. */
+em_step_t em_rule_decide_min(const em_rule_t *r, em_rule_state_t *st,
+                             const em_event_t *ev, const char *selector,
+                             int64_t now_us, em_tpl_resolver_t resolver,
+                             bool *suppressed, uint32_t min_cooldown_ms);
+
 /** The dispatcher's periodic pass over ACTIVE while-rules with live
  *  conditions: true (and st->active cleared) when the undo is due, the
  *  caller runs the action with undo against st->last_ev. */
@@ -222,7 +242,166 @@ esp_err_t em_rules_validate_undo(const em_rule_t *rules, int count,
                                  bool (*undoable)(const char *action),
                                  char *err, size_t err_len);
 
+/* ---- pure: while the unit sleeps (event_manager_defer.c, host-tested) ------ */
+
+/** `asleep` and `wake_car` against the action's class; the settings
+ *  validator supplies the registry lookup (an em_asleep_t, -1 = unknown
+ *  action, checked elsewhere). Error names the rule. */
+esp_err_t em_rules_validate_asleep(const em_rule_t *rules, int count,
+                                   int (*class_of)(const char *action),
+                                   char *err, size_t err_len);
+
+/** What the mode means for a rule that fired. */
+typedef enum
+{
+    EM_GATE_SKIP = 0,   /* not while the unit sleeps                       */
+    EM_GATE_RUN,        /* run it now                                      */
+    EM_GATE_KEEP,       /* keep it for a wake                              */
+    EM_GATE_DROP,       /* nothing to do with it (output off, no car)      */
+} em_gate_t;
+
+em_gate_t em_asleep_gate(event_manager_mode_t mode, bool car,
+                         const em_rule_t *r, em_asleep_t cls, em_out_t out);
+
+/** One kept action. No pointer is stored: the trigger's keys are text, the
+ *  record is read by a later boot, possibly of another firmware. */
+typedef struct
+{
+    char    key[EM_KEY_LEN];
+    uint8_t type;                   /* em_val_type_t                       */
+    union
+    {
+        double  f64;
+        int64_t i64;
+        bool    b;
+        char    str[EM_STR_MAX];
+    } v;
+} em_defer_kv_t;
+
+typedef struct
+{
+    uint8_t       used;
+    uint8_t       cls;              /* em_asleep_t                         */
+    uint8_t       asks;             /* wakes spent on it, undelivered      */
+    uint8_t       n;                /* trigger fields                      */
+    uint16_t      seq;              /* age: the lowest is the oldest       */
+    uint8_t       parked;           /* asks no more: waits for any wake    */
+    uint8_t       tries;            /* runs that did not deliver it        */
+    char          rule[EM_NAME_LEN];
+    char          action[EM_NAME_LEN];
+    char          source[16];
+    char          name[16];
+    em_defer_kv_t kv[EM_KV_MAX];
+    char          with[EM_DEFER_WITH];
+} em_defer_entry_t;
+
+#define EM_DEFER_MAGIC   0x454D4B31u /* "EMK1" */
+#define EM_DEFER_VERSION 2
+
+/** The store, as it lies in PSRAM .noinit (standard §2: the guard first,
+ *  magic + version + size + CRC, the owner syncs after every change). */
+typedef struct
+{
+    uint8_t          mspi_tuning_guard[64];
+    uint32_t         magic;
+    uint16_t         version;
+    uint16_t         size;          /* sizeof(em_defer_store_t)            */
+    uint16_t         next_seq;
+    uint16_t         reserved;
+    uint32_t         crc;           /* over e[]                            */
+    em_defer_entry_t e[EM_DEFER_MAX];
+} em_defer_store_t;
+
+bool em_defer_valid(const em_defer_store_t *s);
+void em_defer_reset(em_defer_store_t *s);       /* empty + sealed          */
+void em_defer_seal(em_defer_store_t *s);        /* after a change          */
+int  em_defer_count(const em_defer_store_t *s);
+
+/** Keep one action: a rule has one entry, its newest firing. That one
+ *  inherits the wakes the last one has cost (three wakes at most for what a
+ *  rule has undelivered, however often it fires meanwhile) and may ask
+ *  again where the last one was parked. A full store gives up its oldest
+ *  entry (@p evicted set). Returns the slot, or -1 when @p with does not
+ *  fit. Sealed. */
+int em_defer_put(em_defer_store_t *s, const char *rule, const char *action,
+                 em_asleep_t cls, const char *with, const em_event_t *trigger,
+                 bool *evicted);
+
+/** The trigger of a kept action; the keys point into @p e. */
+void em_defer_event(const em_defer_entry_t *e, em_event_t *out);
+
+void em_defer_take(em_defer_store_t *s, int slot);  /* delivered or given up */
+
+/** A wake is over. A short wake: what is left has cost one ask. A normal
+ *  one: what is left is parked (it waits for any later wake), and a firing
+ *  of its rule in the sleep that begins has its three wakes again. Sealed. */
+void em_defer_wake_end(em_defer_store_t *s, bool short_wake);
+
+/** Entries that may still ask for a wake, by what they need (each may be
+ *  NULL): the network, the car. True = one at least. */
+bool em_defer_wants_wake(const em_defer_store_t *s, bool *net, bool *car);
+
+/** May this entry ask for a wake? */
+bool em_defer_asks(const em_defer_store_t *s, int slot);
+
+/** This entry asks no more: it waits for any later wake. Sealed. */
+void em_defer_park(em_defer_store_t *s, int slot);
+
+/** The battery guard refused a wake for the car (@p car) or for the
+ *  network: the entries that asked for the car are given up (their count is
+ *  returned), those for the network are parked. Sealed. */
+int em_defer_refuse(em_defer_store_t *s, bool car);
+
+/** One more run of this entry begins. False = it has had its
+ *  EM_DEFER_TRIES_MAX: give it up. Sealed. */
+bool em_defer_try(em_defer_store_t *s, int slot);
+
+/** A kept action on its way carries a ticket: the slot and the entry's own
+ *  number, so that its end never touches another firing that took the slot
+ *  meanwhile. -1 = not a kept action. */
+#define EM_KEPT_NONE (-1)
+int  em_kept_ticket(const em_defer_store_t *s, int slot);
+bool em_kept_is(const em_defer_store_t *s, int ticket, int *slot);
+
 #ifndef EM_HOST_TEST
+/* ---- asleep half (event_manager_asleep.c): the mode, the store of kept
+        actions and their delivery after a wake ------------------------------- */
+
+void em_asleep_boot(void);                      /* the store: valid or empty */
+event_manager_mode_t em_asleep_mode(bool *car);
+void em_asleep_count_rules(int n);              /* settings apply            */
+
+/** Keep a rendered action for a wake and ask for one. Takes @p with. */
+void em_asleep_keep(const em_rule_t *rule, const em_action_t *action,
+                    cJSON *with, const em_event_t *ev);
+
+/** Dispatcher, every pass: one attempt per kept action and boot. */
+void em_asleep_pump(void);
+
+/** The attempt on a kept action is over (dispatcher or a worker). */
+void em_asleep_done(int ticket, bool ok);
+
+void em_asleep_dispatching(bool on);            /* for asleep_busy()        */
+void em_asleep_stats(event_manager_stats_t *out);
+
+/** A rule with `asleep` and an event, while the unit sleeps or is awake
+ *  only to send: decide, then run, keep or leave. True = ran or kept. */
+bool em_asleep_fire(const em_rule_t *rule, int r, em_rule_state_t *st,
+                    const em_event_t *ev, const char *selector, int64_t now_us,
+                    event_manager_mode_t mode, bool car, bool *suppressed);
+
+/* the engine half's, for the asleep half (dispatcher only) */
+cJSON *em_render_action(const em_rule_t *rule, const em_event_t *ev, bool undo);
+
+/** Run (inline) or queue (blocking) a rendered action. Takes @p with.
+ *  @p kept: the ticket of the kept action it is, EM_KEPT_NONE for a rule's
+ *  own firing. */
+bool em_exec_action(const em_action_t *action, cJSON *with,
+                    const em_event_t *ev, int rule, int kept);
+int em_events_waiting(void);
+const em_rule_state_t *em_rule_state(int r);  /* NULL past the table */
+int em_jobs_active(void);       /* blocking actions queued or running */
+
 /* ---- registry half (event_manager_registry.c): registries, the log
         ring, the JSON builders. The engine half (event_manager.c) owns
         the queue/dispatcher/rules/settings/timers. ----------------------- */

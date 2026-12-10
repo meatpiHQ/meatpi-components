@@ -367,6 +367,26 @@ and about 1.6 a second asleep.
 
 Proof: the firmware's stage `logsleep` (Testing).
 
+**The one exception is the user's own choice (Ali, the same day).** A rule
+with "Run while WiCAN sleeps" (`asleep`, event_manager's README, "While the
+unit sleeps") whose action is `logger.write` logs asleep: the rule engine
+adds `"asleep": true` to the action's `with`, and the action then writes
+past the closed intake (`dl_write_asleep()`, the same push with the gate
+open). No other producer has that door, and a rule's own `with` cannot
+open it (the engine takes a key of that name out of every rule's `with`).
+The row goes into the parameter
+ring with the time of that moment and waits there: the card is down, the
+writer is stopped. The ring lies in PSRAM that outlives the wake's
+restart, and the boot after the wake writes it. `logger.write` is of the
+class `local`: no wake is asked on its account. What that costs is the
+ring: 2048 rows, the oldest dropped when it is full and counted ("A full
+queue"), so a rule that logs every 5 s through a night keeps the last 2.8
+hours, and one that logs every 5 minutes a week. The rule engine's floor
+of one firing a minute asleep makes that 34 hours at the least for one
+rule (the rules share the ring). A power cut while asleep loses the rows
+that waited. Proof: the firmware's stage
+`sleeprules`.
+
 ## A full queue (2026-12-10, issue #1128)
 
 The param ring holds 2048 records (`DL_RING_LEN`) and drops its oldest when

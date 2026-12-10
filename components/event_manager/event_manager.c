@@ -94,6 +94,7 @@ typedef struct
     cJSON             *with;       /* owned by the job                    */
     em_event_t         trigger;
     int                rule;       /* index, for the per-rule counters    */
+    int                kept;       /* a kept action's ticket, -1 = none   */
 } em_job_t;
 
 static QueueHandle_t s_jobq;
@@ -101,6 +102,7 @@ static StaticQueue_t s_jobq_buf;                   /* internal object    */
 static uint8_t s_jobq_store[EM_JOB_QUEUE * sizeof(em_job_t)]
     EXT_RAM_BSS_ATTR;
 
+static volatile int s_jobs;  /* queued or running, under s_stats_mux */
 static TaskHandle_t s_worker[EM_WORKERS];
 static StaticTask_t s_worker_tcb[EM_WORKERS];      /* internal objects   */
 static StackType_t  s_worker_stack[EM_WORKERS][EM_WORKER_STACK]
@@ -118,6 +120,18 @@ static inline void stat_bump(uint32_t *counter)
     portENTER_CRITICAL(&s_stats_mux);
     (*counter)++;
     portEXIT_CRITICAL(&s_stats_mux);
+}
+
+static void jobs_add(int n)
+{
+    portENTER_CRITICAL(&s_stats_mux);
+    s_jobs += n;
+    portEXIT_CRITICAL(&s_stats_mux);
+}
+
+int em_jobs_active(void)
+{
+    return s_jobs;
 }
 
 /** Per-rule counters (the list's "fired 3x, 2 min ago"): dispatcher
@@ -174,50 +188,6 @@ esp_err_t event_manager_publish(const em_event_t *ev)
     return ESP_OK;
 }
 
-/* ---- rule-table introspection (hot-source pre-filters) ------------------------------ */
-
-int event_manager_rule_match_values(const char *selector, const char *key,
-                                    char (*out)[64], int max)
-{
-    const em_rule_t *rules = em_settings_rules();
-    int n = 0;
-
-    for (int r = 0; r < em_rule_count() && n < max; r++)
-    {
-        if (!rules[r].enabled ||
-            strcmp(rules[r].on, selector) != 0)
-        {
-            continue;
-        }
-
-        for (uint8_t m = 0; m < rules[r].n_match; m++)
-        {
-            if (strcmp(rules[r].match[m].key, key) == 0 &&
-                !rules[r].match[m].is_num)
-            {
-                bool dup = false;
-
-                for (int i = 0; i < n; i++)
-                {
-                    if (strcmp(out[i], rules[r].match[m].str) == 0)
-                    {
-                        dup = true;
-                        break;
-                    }
-                }
-
-                if (!dup && n < max)
-                {
-                    snprintf(out[n], 64, "%s", rules[r].match[m].str);
-                    n++;
-                }
-            }
-        }
-    }
-
-    return n;
-}
-
 /* ---- dispatch ---------------------------------------------------------------------------- */
 
 /** Render ${..} templates in every string leaf of @p node (in place). */
@@ -256,6 +226,8 @@ static bool enqueue_job(em_job_t *job)
         return false;
     }
 
+    jobs_add(1);
+
     if (xQueueSend(s_jobq, job, 0) == pdTRUE)
     {
         return true;
@@ -266,10 +238,22 @@ static bool enqueue_job(em_job_t *job)
     if (xQueueReceive(s_jobq, &victim, 0) == pdTRUE)
     {
         cJSON_Delete(victim.with);
+        jobs_add(-1);
         s_stats.blocking_dropped++; /* dispatcher-only counter */
+
+        if (victim.kept >= 0)
+        {
+            em_asleep_done(victim.kept, false);
+        }
     }
 
-    return xQueueSend(s_jobq, job, 0) == pdTRUE;
+    if (xQueueSend(s_jobq, job, 0) == pdTRUE)
+    {
+        return true;
+    }
+
+    jobs_add(-1);
+    return false;
 }
 
 static void worker_task(void *arg)
@@ -288,6 +272,12 @@ static void worker_task(void *arg)
         esp_err_t err = job.action->run(job.with, &job.trigger);
 
         cJSON_Delete(job.with);
+        jobs_add(-1);
+
+        if (job.kept >= 0)
+        {
+            em_asleep_done(job.kept, err == ESP_OK);
+        }
 
         if (err == ESP_OK)
         {
@@ -303,9 +293,94 @@ static void worker_task(void *arg)
     }
 }
 
+/** The rule's `with` with its templates rendered; @p undo adds "undo":true
+ *  so an undoable action reverses itself. NULL = no memory (counted).
+ *  Dispatcher only. */
+cJSON *em_render_action(const em_rule_t *rule, const em_event_t *ev, bool undo)
+{
+    static char s_render[2048] EXT_RAM_BSS_ATTR; /* dispatcher only */
+    cJSON *with = (rule->with_json[0] != '\0')
+                      ? cJSON_Parse(rule->with_json)
+                      : cJSON_CreateObject();
+
+    if (with == NULL)
+    {
+        s_stats.action_errors++;
+        return NULL;
+    }
+
+    render_with(with, ev, s_render, sizeof(s_render));
+
+    /* "asleep" is the engine's word, added for a rule that runs while the
+       unit sleeps (event_manager_asleep.c): never the rule's own, however
+       often a hand-written `with` carries the key */
+    while (cJSON_GetObjectItemCaseSensitive(with, "asleep") != NULL)
+    {
+        cJSON_DeleteItemFromObjectCaseSensitive(with, "asleep");
+    }
+
+    if (undo)
+    {
+        cJSON_AddBoolToObject(with, "undo", true);
+        ESP_LOGI(TAG, "%s: conditions no longer hold, undoing %s",
+                 rule->name, rule->action);
+    }
+
+    return with;
+}
+
+/* True = ran OK or was queued (the ring marks it fired). Dispatcher only. */
+bool em_exec_action(const em_action_t *action, cJSON *with,
+                    const em_event_t *ev, int r, int kept)
+{
+    if (action->blocking)
+    {
+        /* offload to the worker pool: ownership of `with` moves to
+           the job; do NOT delete it here. Marks the ring as
+           dispatched; the worker records the real fired/error stat. */
+        em_job_t job = { .action = action, .with = with,
+                         .trigger = *ev, .rule = r, .kept = kept };
+
+        if (enqueue_job(&job))
+        {
+            return true;
+        }
+
+        cJSON_Delete(with); /* couldn't queue at all */
+        s_stats.blocking_dropped++;
+
+        if (kept >= 0)
+        {
+            em_asleep_done(kept, false);
+        }
+
+        return false;
+    }
+
+    esp_err_t err = action->run(with, ev);
+
+    cJSON_Delete(with);
+
+    if (kept >= 0)
+    {
+        em_asleep_done(kept, err == ESP_OK);
+    }
+
+    if (err == ESP_OK)
+    {
+        stat_bump(&s_stats.fired);
+        rule_fired(r);
+        return true;
+    }
+
+    ESP_LOGW(TAG, "%s: action %s failed (%s)", em_rule_name(r), action->name,
+             esp_err_to_name(err));
+    stat_bump(&s_stats.action_errors);
+    return false;
+}
+
 /** Render the rule's `with` and run (inline) or queue (blocking) its
- *  action; @p undo adds "undo":true so an undoable action reverses
- *  itself. True = ran OK or was queued (the ring marks it fired). */
+ *  action. True = ran OK or was queued. */
 static bool run_action(const em_rule_t *rule, int r, const em_event_t *ev,
                        bool undo)
 {
@@ -319,59 +394,9 @@ static bool run_action(const em_rule_t *rule, int r, const em_event_t *ev,
         return false;
     }
 
-    static char s_render[2048] EXT_RAM_BSS_ATTR; /* dispatcher only */
-    cJSON *with = (rule->with_json[0] != '\0')
-                      ? cJSON_Parse(rule->with_json)
-                      : cJSON_CreateObject();
+    cJSON *with = em_render_action(rule, ev, undo);
 
-    if (with == NULL)
-    {
-        s_stats.action_errors++;
-        return false;
-    }
-
-    render_with(with, ev, s_render, sizeof(s_render));
-
-    if (undo)
-    {
-        cJSON_AddBoolToObject(with, "undo", true);
-        ESP_LOGI(TAG, "%s: conditions no longer hold, undoing %s",
-                 rule->name, rule->action);
-    }
-
-    if (action->blocking)
-    {
-        /* offload to the worker pool: ownership of `with` moves to
-           the job; do NOT delete it here. Marks the ring as
-           dispatched; the worker records the real fired/error stat. */
-        em_job_t job = { .action = action, .with = with,
-                         .trigger = *ev, .rule = r };
-
-        if (enqueue_job(&job))
-        {
-            return true;
-        }
-
-        cJSON_Delete(with); /* couldn't queue at all */
-        s_stats.blocking_dropped++;
-        return false;
-    }
-
-    esp_err_t err = action->run(with, ev);
-
-    cJSON_Delete(with);
-
-    if (err == ESP_OK)
-    {
-        stat_bump(&s_stats.fired);
-        rule_fired(r);
-        return true;
-    }
-
-    ESP_LOGW(TAG, "%s: action %s failed (%s)", rule->name, rule->action,
-             esp_err_to_name(err));
-    stat_bump(&s_stats.action_errors);
-    return false;
+    return with != NULL && em_exec_action(action, with, ev, r, EM_KEPT_NONE);
 }
 
 static void dispatch_one(const em_event_t *ev)
@@ -383,12 +408,29 @@ static void dispatch_one(const em_event_t *ev)
 
     const em_rule_t *rules = em_settings_rules();
     int64_t now = esp_timer_get_time();
+    bool car = false;
+    event_manager_mode_t mode = em_asleep_mode(&car);
 
     for (int r = 0; r < em_rule_count(); r++)
     {
         const em_rule_t *rule = &rules[r];
         em_rule_state_t *st = &s_rule_state[r];
         bool suppressed = false;
+
+        if (mode != EVENT_MANAGER_AWAKE)
+        {
+            /* asleep, or awake only to send: rules with `asleep` alone,
+               and what the mode makes of them (event_manager_asleep.c) */
+            if (rule->asleep &&
+                em_asleep_fire(rule, r, st, ev, selector, now, mode, car,
+                               &suppressed))
+            {
+                fired |= (uint16_t)(1u << r);
+            }
+
+            s_stats.suppressed += suppressed ? 1u : 0u;
+            continue;
+        }
 
         /* the decision is pure (em_rule_decide, host-tested with whole
            scenarios); this loop only runs actions and keeps the stats */
@@ -428,7 +470,10 @@ static void recheck_active(void)
 {
     const em_rule_t *rules = em_settings_rules();
 
-    for (int r = 0; r < em_rule_count(); r++)
+    /* not while the unit sleeps or is awake only to send: a rule without
+       `asleep` is not looked at then, and one with it has no undo */
+    for (int r = 0; r < em_rule_count() &&
+                    em_asleep_mode(NULL) == EVENT_MANAGER_AWAKE; r++)
     {
         em_rule_state_t *st = &s_rule_state[r];
 
@@ -439,31 +484,9 @@ static void recheck_active(void)
     }
 }
 
-cJSON *em_core_rules_json(void)
+const em_rule_state_t *em_rule_state(int r)
 {
-    cJSON *arr = cJSON_CreateArray();
-    const em_rule_t *rules = em_settings_rules();
-    int64_t now = esp_timer_get_time();
-
-    for (int r = 0; r < em_rule_count() && arr != NULL; r++)
-    {
-        const em_rule_state_t *st = &s_rule_state[r];
-        cJSON *o = cJSON_CreateObject();
-
-        cJSON_AddStringToObject(o, "name", rules[r].name);
-        cJSON_AddBoolToObject(o, "enabled", rules[r].enabled);
-        cJSON_AddBoolToObject(o, "undo", rules[r].undo);
-        cJSON_AddBoolToObject(o, "active", st->active);
-        cJSON_AddNumberToObject(o, "fired", st->fired);
-        cJSON_AddNumberToObject(o, "last_fired_age_s",
-                                st->last_fired_us
-                                    ? (double)((now - st->last_fired_us)
-                                               / 1000000)
-                                    : -1);
-        cJSON_AddItemToArray(arr, o);
-    }
-
-    return arr;
+    return (r >= 0 && r < EM_RULES_MAX) ? &s_rule_state[r] : NULL;
 }
 
 static void dispatcher_task(void *arg)
@@ -478,8 +501,12 @@ static void dispatcher_task(void *arg)
 
         if (xQueueReceive(s_q, &ev, pdMS_TO_TICKS(500)) == pdTRUE)
         {
+            em_asleep_dispatching(true);
             dispatch_one(&ev);
+            em_asleep_dispatching(false);
         }
+
+        em_asleep_pump(); /* what was kept for a wake, once it can go out */
 
         int64_t now = esp_timer_get_time();
 
@@ -553,6 +580,7 @@ esp_err_t event_manager_init(void)
         .params_schema = "{\"type\":\"object\",\"properties\":{"
                          "\"message\":{\"type\":\"string\"}}}",
         .run = act_log_note,
+        .asleep = EM_ASLEEP_LOCAL, /* the console: nothing that is off */
     };
 
     (void)event_manager_declare_source(&TICK);
@@ -574,6 +602,7 @@ esp_err_t event_manager_start(void)
         return ESP_OK;
     }
 
+    em_asleep_boot(); /* what an earlier boot kept for a wake */
     s_task = xTaskCreateStatic(dispatcher_task, "em_dispatch",
                                sizeof(s_stack) / sizeof(s_stack[0]),
                                NULL, 4, s_stack, &s_tcb);
@@ -656,5 +685,11 @@ esp_err_t event_manager_stats(event_manager_stats_t *out)
     out->rules = em_rule_count();
     out->timers = em_settings_timer_count();
     out->running = s_started && em_settings_enabled() && !s_stopped;
+    em_asleep_stats(out);
     return ESP_OK;
+}
+
+int em_events_waiting(void)
+{
+    return (s_q != NULL) ? (int)uxQueueMessagesWaiting(s_q) : 0;
 }

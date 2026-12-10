@@ -70,6 +70,15 @@ A rule runs a script with the `script.run {name}` action (or the sugar
 when the trigger carries it (`import global` + `global.contains('evt_param')`
 to test; a bare undeclared name is a compile error in Berry). Scripts
 publish `script.done {value}` through `emit()` for rules to chain on.
+Since 2026-12-10 `script.run` is of the class `car` for a rule that runs
+while the unit sleeps (event_manager's README, "While the unit sleeps"): a
+script can reach the car (`obd()`, `uds()`, `can_send()`), so such a rule
+needs "May wake the car" (`wake_car`) as well, whatever the script does,
+and the run is kept for the short wake that the battery allows for the
+car. A script never runs between two naps. After that wake the kept run
+waits until the OBD chip is up (the action's `output()` says
+`EM_OUT_WAIT` while `obd_chip_ready()` is false), so a script's first
+`obd()` does not meet a chip that is still starting.
 Event-triggered runs block the dispatcher for their duration: keep them
 short.
 

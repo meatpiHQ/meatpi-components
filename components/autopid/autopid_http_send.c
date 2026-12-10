@@ -41,6 +41,7 @@
 #include "esp_log.h"
 
 #include "event_manager.h"
+#include "obd_chip.h"
 #include "obd_gate.h"
 
 #include "autopid.h"
@@ -131,6 +132,13 @@ static esp_err_t act_send(const cJSON *with, const em_event_t *ev)
     return serr;
 }
 
+/* For a rule that may wake the car (2026-12-10): its frame is kept across
+   the wake and sent once the OBD chip has come up. */
+static em_out_t send_output(void)
+{
+    return obd_chip_ready() ? EM_OUT_READY : EM_OUT_WAIT;
+}
+
 void ap_send_events_register(void)
 {
     static const em_action_t SEND =
@@ -154,6 +162,8 @@ void ap_send_events_register(void)
             "\"required\":[\"bus\"]}",
         .run = act_send,
         .blocking = true, /* a chip round-trip: off the dispatcher */
+        .asleep = EM_ASLEEP_CAR,
+        .output = send_output,
     };
 
     (void)event_manager_register_action(&SEND);

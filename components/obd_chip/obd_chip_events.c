@@ -78,6 +78,13 @@ static esp_err_t act_request(const cJSON *with, const em_event_t *ev)
     return ESP_OK;
 }
 
+/* For a rule that may wake the car (2026-12-10): its request is kept across
+   the wake and sent once the chip has come up. */
+static em_out_t request_output(void)
+{
+    return obd_chip_ready() ? EM_OUT_READY : EM_OUT_WAIT;
+}
+
 void oc_events_register(void)
 {
     static const em_key_decl_t KEYS[] =
@@ -101,6 +108,8 @@ void oc_events_register(void)
             "\"maxLength\":23}},\"required\":[\"cmd\"]}",
         .run = act_request,
         .blocking = true, /* OBD chip round-trip: off the dispatcher */
+        .asleep = EM_ASLEEP_CAR,
+        .output = request_output,
     };
 
     (void)event_manager_declare_source(&RESPONSE);

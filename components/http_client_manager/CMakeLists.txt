@@ -12,5 +12,5 @@ idf_component_register(
     # client instances on the caller's task (thread-safe by isolation) +
     # a concurrency limiter; TLS via cert_manager sets like mqtt.
     PRIV_REQUIRES event_manager esp_http_client esp-tls mbedtls cert_manager
-                  filesystem log_manager
+                  filesystem log_manager dev_status_manager
 )

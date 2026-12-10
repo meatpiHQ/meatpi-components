@@ -1485,6 +1485,17 @@ that hold keeps off the bus. It does not stop the route or a script's own
 AutoPID's voltage pause does not stop a send: waking a parked car is what
 some of these frames are for.
 
+**While the unit sleeps (2026-12-10).** The rule action `can.send` is of
+the class `car` (event_manager's README, "While the unit sleeps"): a rule
+with `asleep` needs `wake_car` as well, its frame is kept across the short
+wake's restart and sent once the OBD chip has come up (`output()` =
+`obd_chip_ready()`), in a wake the battery allowed for the car. In a short
+wake the poller itself stays off the bus (`autopid_enabled()` and the
+poller's pass both ask `sleep_manager_short_wake()`): no row is polled and
+no filter window opened, so a wake that was for a message does not wake
+the car. It polls again from the pass at which the wake becomes a normal
+one.
+
 ### Limits
 
 - A frame through the chip takes about 0.1 s (the chip's wait behind it),

@@ -283,17 +283,26 @@ bool em_rule_live_holds(const em_rule_t *r, const em_rule_state_t *st,
     return true;
 }
 
-bool em_rule_cooldown_ok(const em_rule_t *r, em_rule_state_t *st,
-                         int64_t now_us)
+/* the cooldown with a floor under it (0 = the rule's own alone) */
+static bool cooldown_ok(const em_rule_t *r, em_rule_state_t *st,
+                        int64_t now_us, uint32_t min_ms)
 {
-    if (r->cooldown_ms > 0 && st->last_fire_us != 0 &&
-        now_us - st->last_fire_us < (int64_t)r->cooldown_ms * 1000)
+    uint32_t ms = (r->cooldown_ms > min_ms) ? r->cooldown_ms : min_ms;
+
+    if (ms > 0 && st->last_fire_us != 0 &&
+        now_us - st->last_fire_us < (int64_t)ms * 1000)
     {
         return false;
     }
 
     st->last_fire_us = now_us;
     return true;
+}
+
+bool em_rule_cooldown_ok(const em_rule_t *r, em_rule_state_t *st,
+                         int64_t now_us)
+{
+    return cooldown_ok(r, st, now_us, 0);
 }
 
 /* ---- the while-rule transition + the between-events re-check (pure) ----- */
@@ -341,6 +350,15 @@ em_step_t em_rule_decide(const em_rule_t *r, em_rule_state_t *st,
                          int64_t now_us, em_tpl_resolver_t resolver,
                          bool *suppressed)
 {
+    return em_rule_decide_min(r, st, ev, selector, now_us, resolver,
+                              suppressed, 0);
+}
+
+em_step_t em_rule_decide_min(const em_rule_t *r, em_rule_state_t *st,
+                             const em_event_t *ev, const char *selector,
+                             int64_t now_us, em_tpl_resolver_t resolver,
+                             bool *suppressed, uint32_t min_cooldown_ms)
+{
     if (!r->enabled || strcmp(r->on, selector) != 0 || !em_rule_match(r, ev))
     {
         return EM_STEP_NONE;
@@ -351,7 +369,7 @@ em_step_t em_rule_decide(const em_rule_t *r, em_rule_state_t *st,
     bool holds = em_rule_when_ex(r, ev, st, resolver);
     em_step_t step = em_rule_step(r, st, holds, ev);
 
-    if (step == EM_STEP_RUN && !em_rule_cooldown_ok(r, st, now_us))
+    if (step == EM_STEP_RUN && !cooldown_ok(r, st, now_us, min_cooldown_ms))
     {
         if (suppressed != NULL)
         {

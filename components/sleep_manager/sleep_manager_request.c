@@ -85,6 +85,11 @@ uint32_t sm_request_wake_after_s(void)
     return s_req.wake_after_s;
 }
 
+void sm_request_resumed(uint32_t wake_after_s)
+{
+    s_req.wake_after_s = wake_after_s;
+}
+
 bool sm_request_due(sm_policy_t *p, const sm_cfg_t *cfg, float volts,
                     uint32_t now_ms)
 {
@@ -186,6 +191,7 @@ esp_err_t sleep_manager_keep_awake(uint32_t seconds, const char *by, bool poll)
         sm_keep_set(p, now, seconds * 1000u, poll);
         sm_by_copy(s_req.keep_by, sizeof(s_req.keep_by), by);
         s_polls = poll;
+        (void)sm_wake_client(); /* a short wake becomes a normal one */
     }
 
     sm_task_release();

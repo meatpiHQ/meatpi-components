@@ -85,6 +85,10 @@ typedef enum
        (`POST /api/sleep/now` with `wake_after_s`, 2026-12-01). Appended, as
        above: the value is 13. */
     RESTART_TRACKER_PLANNED_REASON_TIMER_WAKE,
+    /* sleep_manager's short wake: the unit woke to send something (a battery
+       alert, a rule that runs while it sleeps) and goes back to sleep once
+       that is out (2026-12-10). Appended, as above: the value is 14. */
+    RESTART_TRACKER_PLANNED_REASON_ALERT_WAKE,
 } restart_tracker_planned_reason_t;
 
 typedef enum

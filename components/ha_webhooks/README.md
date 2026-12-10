@@ -58,7 +58,28 @@ identical on every product built from the V6 core.
   about sleep, always all five: `sleep_state` (`awake` | `sleeping`),
   `sleep_cause` (`none`, `delay`, `critical`, `request`, `guard`,
   `test`), `sleep_in_s`, `keep_awake_s` and `wake_after_s`, read from
-  `sleep_manager_status()`; and **`ha_webhooks_flush(timeout_ms)`** asks
+  `sleep_manager_status()`. Since 2026-12-10 five more from the same call,
+  always all five (sleep_manager's README, "The short wake and the battery
+  alerts"): `short_wake` (the unit is up only to send and sleeps again
+  within seconds: an integration does not treat this push as "the car is
+  back"; in every push, like `sleep_state`, so that a lost push cannot
+  leave Home Assistant with the old word), `battery_low` (the low-battery warning stands), `battery_protect`
+  (the battery protection acted and the battery has not been back at the
+  wake voltage), `battery_protect_v` and `battery_protect_time` (the reading
+  and the epoch time of the last time it acted, 0 = never). Two more ride
+  with them: `battery_low_last_v` and `battery_low_last_time` (the reading
+  and the epoch time of the last low-battery warning, 0 = never; they stay
+  after the battery is back, so a warning that reaches Home Assistant late,
+  with `battery_low` false again, is still seen there). Three calls for
+  the firmware's alert hook came with them: `ha_webhooks_active()`
+  (pushes are enabled and a URL is set), `ha_webhooks_push_soon()` (the
+  poster's next pass pushes whatever the interval says, without waiting
+  for it; the default interval of 60 s is longer than a short wake; it
+  returns a ticket) and `ha_webhooks_pushed(ticket)` (true once Home
+  Assistant took a push whose body was built AFTER that request: a push
+  that was in flight when the caller asked, with the old values in it,
+  does not count). Three atomic counters in `ha_webhooks_flush.c` (asked,
+  built, taken), any task. And **`ha_webhooks_flush(timeout_ms)`** asks
   the poster for one push now, whatever the interval says, and waits for
   it (two semaphores, no task notification: the poster waits on other
   things in the middle of a push; `ha_webhooks_flush.c`). The firmware's
@@ -78,7 +99,11 @@ identical on every product built from the V6 core.
   registration forces a full **resync** so a new HA sees the complete
   state (since 2026-10-11 that full push also primes the diff caches,
   so the next push is a real diff; it used to go out whole once more,
-  the sta_ip bench caught it). The diff compares a section's members
+  the sta_ip bench caught it). A push that Home Assistant did not take is
+  followed by a whole one (2026-12-10): the diff caches are updated when a
+  body is built, so until that day a value that changed in a push nobody
+  took was not sent again before it changed once more. The diff compares a
+  section's members
   with `settings_manager_json_equal()`, never with `cJSON_Compare()`
   (2026-12-03): the `config` section is the Automate config file as it
   is stored, a client's text with any key it likes, and the library's

@@ -80,7 +80,13 @@ static int status_json(char *body, size_t len)
                     "\"activity_s\":%lu,\"activity_why\":\"%s\","
                     "\"keep_awake_s\":%lu,\"keep_awake_by\":\"%s\","
                     "\"keep_awake_poll\":%s,"
-                    "\"wake_after_s\":%lu,\"request_by\":\"%s\"}",
+                    "\"wake_after_s\":%lu,\"request_by\":\"%s\","
+                    "\"short_wake\":%s,\"short_wake_s\":%lu,"
+                    "\"alert_wakes\":%u,\"battery_low\":%s,"
+                    "\"battery_low_v\":%.2f,\"battery_low_last\":{"
+                    "\"volts\":%.2f,\"time\":%lld},"
+                    "\"protect\":{\"active\":%s,"
+                    "\"volts\":%.2f,\"time\":%lld,\"count\":%lu}}",
                     st.enabled ? "true" : "false", state_str(st.state),
                     st.voltage, st.sleep_v, st.wake_v,
                     (unsigned long)st.naps,
@@ -91,12 +97,19 @@ static int status_json(char *body, size_t len)
                     st.activity_why != NULL ? st.activity_why : "",
                     (unsigned long)st.keep_awake_s, st.keep_awake_by,
                     st.keep_awake_poll ? "true" : "false",
-                    (unsigned long)st.wake_after_s, st.request_by);
+                    (unsigned long)st.wake_after_s, st.request_by,
+                    st.short_wake ? "true" : "false",
+                    (unsigned long)st.short_wake_s, (unsigned)st.alert_wakes,
+                    st.battery_low ? "true" : "false", st.battery_low_v,
+                    st.low_last_v, (long long)st.low_last_time,
+                    st.protect ? "true" : "false", st.protect_v,
+                    (long long)st.protect_time,
+                    (unsigned long)st.protect_count);
 }
 
 static esp_err_t sleep_handler(httpd_req_t *req)
 {
-    char body[640];
+    char body[960];
 
     status_json(body, sizeof(body));
     httpd_resp_set_type(req, "application/json");

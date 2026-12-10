@@ -70,6 +70,19 @@ static const settings_field_t FIELDS[] =
     SETTINGS_INT("sleep_delay_min", 1, 30, 5),
     SETTINGS_BOOL("periodic_wakeup", false),
     SETTINGS_INT("wakeup_interval_min", 5, 1440, 30),
+    /* v5 (2026-12-10, Ali): "Warn me when the battery is low". Off as every
+       sleep feature ships: switched on, the unit says once per fall that the
+       battery is under batt_alert_mv, and while it sleeps it wakes for a
+       moment to say so (and to say that the battery protection acted).
+       The level starts above the floor (11.90 V): at or under the floor
+       nothing wakes the unit but that one notice. */
+    SETTINGS_BOOL("batt_alert", false),
+    SETTINGS_INT("batt_alert_mv", 12000, 13000, 12100),
+    /* v5: between two short wakes of one sleep (the warning above, a rule
+       that runs while the unit sleeps). The first comes at once. */
+    SETTINGS_INT("wake_gap_min", 5, 1440, 30),
+    /* v5: a rule that may wake the car does not under this voltage */
+    SETTINGS_INT("car_wake_mv", 12000, 14000, 12200),
     SETTINGS_BOOL("cli", true),
 };
 
@@ -124,6 +137,17 @@ static esp_err_t on_apply(const cJSON *settings)
                                             "wakeup_interval_min");
     s_cfg.interval_ms = 60000u *
         (uint32_t)(cJSON_IsNumber(item) ? item->valueint : 30);
+    s_cfg.alert = cJSON_IsTrue(
+        cJSON_GetObjectItemCaseSensitive(settings, "batt_alert"));
+    item = cJSON_GetObjectItemCaseSensitive(settings, "batt_alert_mv");
+    s_cfg.alert_v = (float)(cJSON_IsNumber(item) ? item->valueint : 12100)
+                    / 1000.0f;
+    item = cJSON_GetObjectItemCaseSensitive(settings, "wake_gap_min");
+    s_cfg.gap_ms = 60000u *
+        (uint32_t)(cJSON_IsNumber(item) ? item->valueint : 30);
+    item = cJSON_GetObjectItemCaseSensitive(settings, "car_wake_mv");
+    s_cfg.car_v = (float)(cJSON_IsNumber(item) ? item->valueint : 12200)
+                  / 1000.0f;
 
     if (!cJSON_IsFalse(cJSON_GetObjectItemCaseSensitive(settings, "cli")))
     {
@@ -191,6 +215,31 @@ static esp_err_t sleep_settings_migrate(uint32_t from_version, cJSON *settings)
         }
     }
 
+    /* v4 -> v5 (2026-12-10): the low-battery warning (off), its level, the
+       gap between two short wakes and the voltage under which no rule wakes
+       the car. A document without them gets the defaults (the pure table). */
+    const char *key = NULL;
+    int value = 0;
+    bool is_bool = false;
+
+    for (int i = 0; settings != NULL &&
+                    sm_migrated_v5(from_version, i, &key, &value, &is_bool); i++)
+    {
+        if (cJSON_GetObjectItemCaseSensitive(settings, key) != NULL)
+        {
+            continue;
+        }
+
+        if (is_bool)
+        {
+            cJSON_AddBoolToObject(settings, key, value != 0);
+        }
+        else
+        {
+            cJSON_AddNumberToObject(settings, key, value);
+        }
+    }
+
     return ESP_OK;
 }
 
@@ -199,7 +248,10 @@ esp_err_t sleep_settings_register(void)
     static const settings_descriptor_t DESC =
     {
         .name = "sleep_manager",
-        .version = 4, /* v2: sane ranges (2026-09-06); v3: wake_mv; v4: wake_delay_ms (2026-10-01) */
+        /* v2: sane ranges (2026-09-06); v3: wake_mv; v4: wake_delay_ms
+           (2026-10-01); v5: the battery warning and the short wake's two
+           numbers (2026-12-10) */
+        .version = 5,
         .fields = FIELDS,
         .field_count = sizeof(FIELDS) / sizeof(FIELDS[0]),
         .on_apply = on_apply,

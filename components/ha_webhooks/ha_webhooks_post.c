@@ -464,8 +464,7 @@ static void poster_task(void *arg)
             hw_flush_answer();
         }
 
-        /* a second, or less when a push is asked for */
-        flush = hw_flush_asked(1000);
+        flush = hw_flush_asked(1000); /* a second, or less when asked */
 
         /* the sleep entry has begun: only the push it asks for goes out (one
            caught by the radios going down ends in IDF's own E lines) */
@@ -533,7 +532,7 @@ static void poster_task(void *arg)
         /* a push that was on its way when the sleep entry asked may have
            used the wait up: nothing is started that the radios would cut */
         if (flush ? hw_flush_left_ms() < HW_FLUSH_MIN_MS
-                  : (now - last_attempt) < c.interval_s)
+                  : (!hw_soon_take() && (now - last_attempt) < c.interval_s))
         {
             continue;
         }
@@ -585,6 +584,7 @@ static void poster_task(void *arg)
 
         free(gz);
         free(body);
+        hw_push_over(ok);
 
         /* update stats (cache only: no flash) */
         hw_stats_t st;

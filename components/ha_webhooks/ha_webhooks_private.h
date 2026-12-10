@@ -307,6 +307,14 @@ uint32_t hw_flush_left_ms(void);
 
 /** The caller: ask and wait @p timeout_ms. ESP_OK or ESP_ERR_TIMEOUT. */
 esp_err_t hw_flush_request(uint32_t timeout_ms);
+/** A push was asked for with ha_webhooks_push_soon(); reading it takes it
+ *  (the poster, at the lap that pushes). */
+bool hw_soon_take(void);
+/** A body is being built: it answers every ask up to now. */
+void hw_push_built(void);
+/** The push of the last body is over: taken (@p ok), or not, and then the
+ *  next body is a full one. */
+void hw_push_over(bool ok);
 
 /** Force the NEXT post to be a full snapshot (drop the diff caches) and
  *  end a rejected pause: a newly-registered HA needs the whole picture,

@@ -282,15 +282,17 @@ void data_logger_capacity(size_t *used, size_t *cap)
     *cap = DL_MAX_PARAMS;
 }
 
+/* @p asleep: a row the user asked for while the unit sleeps (a rule with
+   "Run while WiCAN sleeps", 2026-12-10) passes the closed intake */
 static esp_err_t param_push(dl_param_t param, int64_t epoch_ms, double value,
-                            uint8_t flags)
+                            uint8_t flags, bool asleep)
 {
     if (!dl_core_param_used(param))
     {
         return ESP_ERR_INVALID_ARG;
     }
 
-    if (!dl_settings_config()->enabled || s_closed)
+    if (!dl_settings_config()->enabled || (s_closed && !asleep))
     {
         return ESP_ERR_INVALID_STATE;
     }
@@ -311,17 +313,27 @@ esp_err_t data_logger_write_at(dl_param_t param, int64_t epoch_ms,
                                double value)
 {
     /* an explicit stamp is the producer's word: never re-based */
-    return param_push(param, epoch_ms, value, DL_REC_ABS);
+    return param_push(param, epoch_ms, value, DL_REC_ABS, false);
 }
 
-esp_err_t data_logger_write(dl_param_t param, double value)
+static esp_err_t write_now(dl_param_t param, double value, bool asleep)
 {
     struct timeval tv;
 
     gettimeofday(&tv, NULL);
     return param_push(param,
                       (int64_t)tv.tv_sec * 1000 + tv.tv_usec / 1000,
-                      value, 0);
+                      value, 0, asleep);
+}
+
+esp_err_t data_logger_write(dl_param_t param, double value)
+{
+    return write_now(param, value, false);
+}
+
+esp_err_t dl_write_asleep(dl_param_t param, double value)
+{
+    return write_now(param, value, true);
 }
 
 /* the value sinks' common part: the `autopid_log` gate (off: nothing,

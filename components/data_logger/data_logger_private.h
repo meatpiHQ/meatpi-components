@@ -472,6 +472,9 @@ void        dl_writer_stop(void);                 /* synchronous: files flushed,
 /** Is the intake closed for a sleep (data_logger_stop_for_sleep())? A producer
  *  with somebody to answer asks before it reports a refused row as an error. */
 bool        dl_intake_closed(void);
+/** A row past the closed intake: the user's own choice, a rule that runs
+ *  while the unit sleeps (2026-12-10). It waits in the ring for the next boot. */
+esp_err_t   dl_write_asleep(dl_param_t param, double value);
 void        dl_writer_set_gate(bool on);          /* the runtime gate; wakes the writer */
 bool        dl_writer_gated(void);
 bool        dl_writer_stream_active(int st);

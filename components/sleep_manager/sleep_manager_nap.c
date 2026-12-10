@@ -37,11 +37,13 @@
 #include "esp_log.h"
 #include "esp_newlib.h"
 #include "esp_sleep.h"
+#include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 
 #include "battery_monitor.h"
 #include "dev_status_manager.h"
+#include "event_manager.h"
 #include "obd_chip.h"
 #include "restart_tracker.h"
 
@@ -55,6 +57,38 @@ esp_err_t sleep_manager_set_prepare_cb(sleep_manager_prepare_cb_t cb)
 {
     s_prepare_cb = cb;
     return ESP_OK;
+}
+
+/* Wall-clock ms for policy deadlines. NOT esp_log_timestamp(): manual
+ * esp_light_sleep_start does NOT step the FreeRTOS tick (only the
+ * esp_pm auto-sleep path does), so tick time crawls ~40x slow inside
+ * the nap loop: a tick-based 1 s wake-stable window took ~80 s of
+ * real time (2026-07-21 wake bug). esp_timer IS slept-time
+ * compensated. */
+uint32_t sm_now_ms(void)
+{
+    return (uint32_t)(esp_timer_get_time() / 1000);
+}
+
+/* Every wake is a restart. The planned reason is what the next boot reports
+ * (restart history, the web UI's "Last wake-up"): a voltage recovery, the
+ * periodic check-in, a request's wake time and a short wake must be told
+ * apart (meatpi 2026-09-07). The rule engine may be keeping an action for
+ * this very wake: the restart waits for that change of its store to end.
+ *
+ * The lines of this pass (who asked for a short wake, why the unit wakes) sit
+ * in the log task's queue, and a restart takes the queue with it: on
+ * 2026-12-10 the line that names who asked for a short wake was on the
+ * console and missing in the log ring the next boot reads, and the line of
+ * this function was in neither. The log task gets SM_LOG_MOMENT_MS to write
+ * them first (asleep nothing else wants the time). */
+void sm_wake_reboot(const char *why, int reason)
+{
+    ESP_LOGI(TAG, "waking by reboot (%s)", why);
+    vTaskDelay(pdMS_TO_TICKS(SM_LOG_MOMENT_MS));
+    event_manager_before_restart();
+    restart_tracker_restart((restart_tracker_planned_reason_t)reason,
+                            RESTART_TRACKER_SOURCE_SLEEP_MODE, 0);
 }
 
 /* The sleep entry latches the USB rail's enable low with a pad hold

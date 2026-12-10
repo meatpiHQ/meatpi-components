@@ -149,6 +149,12 @@ delivered as their `*_to_str` names, never raw numbers.
 - `planned_reason` values include `partition_migrate` (2026-10-10): the boot
   before it rewrote the partition table in flash with this build's (a unit
   updated by OTA from the factory firmware), `source` `boot`.
+- `planned_reason` values of a wake from sleep (`source` `sleep_mode`):
+  `power_wake` (the battery is back at the wake voltage), `periodic_wake`
+  (the periodic check-in), `timer_wake` (the wake time of a sleep request)
+  and `alert_wake` (2026-12-10: a short wake to send a battery alert or what
+  a rule that runs while the unit sleeps had to send; the unit goes back to
+  sleep once that is out).
 - `planned_reason` values include `park_retry` (2026-10-05): a parked device
   started again, by `source` `park` (its timer) or `button`.
 - `planned_reason` values include `ota_rollback` (2026-10-18): the boot path

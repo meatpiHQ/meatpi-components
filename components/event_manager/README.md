@@ -34,10 +34,29 @@ SOURCES ──publish──▶ queue ──dispatcher──▶ match/when/cooldo
   blocking lane, in bytes. The owner of a blocking action with a stack
   budget of its own checks it against this at build time
   (`_Static_assert` in `http_client_manager_events.c`).
+- While the unit sleeps (2026-12-10, the section of that name below):
+  `em_action_t.asleep` (what the action needs then: `EM_ASLEEP_NO`, the
+  default, `_LOCAL`, `_NET`, `_CAR`) and `em_action_t.output()` (where its
+  output stands: `EM_OUT_READY`, `_WAIT`, `_OFF`; NULL = always ready);
+  `event_manager_set_mode(mode, car)` (the sleep manager says awake, asleep
+  or short wake, and whether the wake was granted for the car),
+  `event_manager_set_wake_hook(fn)` (how a kept action asks for a wake),
+  `event_manager_asleep_busy()` (asleep, the dispatcher has work: the sleep
+  task waits a moment before the next nap),
+  `event_manager_deferred_pending()` (a kept action still waits for its
+  attempt: a short wake stays up for it; true before the engine has
+  started as well, when the store that came through the restart holds
+  entries, so the sleep manager's first look after a wake is not too
+  early) and `event_manager_before_restart()` (the sleep manager calls it
+  right before a wake's restart: it takes the store's lock, for 200 ms at
+  most, and keeps it, so the restart never falls into a change of the
+  store).
 
 ## Dependencies
 
-`PRIV_REQUIRES settings_manager log_manager esp_timer http_server_manager`;
+`PRIV_REQUIRES settings_manager log_manager esp_timer esp_mm
+http_server_manager` (`esp_mm` since 2026-12-10: the store of kept actions
+is synced out to PSRAM after every change);
 `REQUIRES espressif__cjson` (the public header exposes cJSON). Init after
 log_manager and settings_manager, before any component that declares or
 publishes (declares are static writes, so order among publishers is free);
@@ -65,6 +84,11 @@ depends on it.
   in task em_worker`). Dispatcher: 3,004 B used after the same run.
 - Internal RAM: queue/task control blocks only (~1 KB). Heap: the rendered
   `with` cJSON per fired action (transient).
+- PSRAM `.noinit` (2026-12-10): the store of actions kept for a wake,
+  8 entries of about 1.3 KB (a rendered `with` of up to 767 characters and
+  the trigger's fields) behind the standard's envelope (the 64-byte guard,
+  magic, version, size, CRC): 10.5 KB (0x2910 in the map). Its lock is one
+  static mutex (internal, about 80 bytes).
 
 ## Rules (settings `event_manager`, reboot-to-apply)
 
@@ -106,7 +130,100 @@ builtins (`ts`/`source`/`name`) and pull values (`${autopid.data}`,
 `${autopid.<param>}`); `cooldown_ms` rate-limits. `changed` is
 per-boot. Validation is strict at PUT time (registries populated);
 timers publish `timer.tick {timer}` on esp_timer (64-bit µs: no
-32-bit tick types anywhere here).
+32-bit tick types anywhere here). `"asleep": true` and `"wake_car": true`
+(2026-12-10): the next section. Both are optional and false when left out,
+so a stored document reads as before and the settings version stays 1 (as
+with `undo` and the live-value conditions of 2026-09-17).
+
+## While the unit sleeps (Ali, 2026-12-10)
+
+Until that day every rule fired while the unit slept, whenever an event
+reached the dispatcher between two naps, and its action ran into outputs
+that were off (the reports: GitHub issues #1126 to #1128; a rule that logged
+the sleep state filled the logger's queue all night). Ali's decision: a rule
+runs asleep only when its user says so, per rule, off by default, with a
+warning at the switch, and a rule that reaches the car needs a second switch.
+
+- **Two keys of a rule.** `asleep`: the rule also runs while the unit
+  sleeps. `wake_car`: its action may wake the car. A rule without `asleep`
+  does not fire at all while the unit sleeps or is up for a short wake (its
+  `changed` and cooldown state are not touched either, and the 1 s re-check
+  of live conditions does not run then: a while-rule is neither armed nor
+  undone by a sleeping unit).
+- **Every action says what it needs asleep** (`em_action_t.asleep`; the
+  route `GET /api/events/actions` gives it as `asleep`: `no`, `local`,
+  `net`, `car`, and the rule editor offers its switches from that):
+
+  | Class | Actions | Asleep |
+  |---|---|---|
+  | `no` (the default) | `autopid.group`, `led.indicate`, `led.clear` and every action that does not say otherwise | never runs; a rule with `asleep` on such an action is refused at PUT time |
+  | `local` | `log.note`, `logger.write` | runs between two naps, nothing is woken (the logger takes such a row past its closed intake: data_logger's README, "Sleep") |
+  | `net` | `mqtt.publish`, `http.post` | cannot run: the action is KEPT and the unit is asked for a short wake to send it |
+  | `car` | `obd.request`, `uds.request`, `can.send`, `script.run` | as `net`, and the wake is for the car; refused at PUT time without `wake_car` (and `wake_car` on any other class, or without `asleep`) |
+
+- **Kept for a wake.** The action's rendered `with` (the values of the
+  moment it fired) and its trigger go into a store of 8 entries in PSRAM
+  `.noinit` (a wake is a restart). One entry a rule: a rule that fires again
+  before its wake replaces its own entry, the newest wins. A ninth rule
+  evicts the oldest entry. A `with` over 767 characters is not kept, and
+  neither is an action whose output is not set up at all (`output()` =
+  `EM_OUT_OFF`: `mqtt.publish` with MQTT switched off): one W line per rule
+  and boot says which and why, and no wake is asked on its account. The
+  store is checked at boot (magic, version, size, CRC): a record of this
+  layout that fails its check is dropped with one W line, another build's
+  record silently.
+- **The wake** is the sleep manager's short wake (its README): the first of
+  a sleep at once, the next ones `wake_gap_min` apart, nothing at or under
+  the battery protection's level, nothing for the car under `car_wake_mv`.
+  The car and the network are asked for apart (one ask each, the car's
+  first): a wake refused for the car gives up the actions for the car
+  alone, one refused for the network leaves its actions in the store for
+  any later wake.
+- **After the wake** (mode `short_wake`) the dispatcher runs each kept
+  action once its output is ready (`EM_OUT_WAIT`: the broker is not
+  connected yet, the OBD chip has not come up: asked again every pass),
+  one attempt per boot; the short
+  wake stays up while `event_manager_deferred_pending()` says so, within its
+  45 s. An action for the car runs only in a short wake that was granted
+  for the car, and is given up in any other wake (the car is awake by
+  itself then, or the battery forbade it). What a short wake did not
+  deliver asks for the next wake, `EM_DEFER_ASKS_MAX` (3) wakes at most a
+  RULE: a firing that replaces the rule's entry inherits the wakes already
+  asked, so a rule that fires again in every wake does not get a wake every
+  `wake_gap_min` all night. After that, and after a normal wake that could
+  not deliver it, the entry waits for any later wake, where it is tried
+  once a minute, `EM_DEFER_TRIES_MAX` (6) runs at most in all (the try is
+  counted before the run, so a run that resets the unit counts too); then
+  it is given up with one W line.
+- **What a kept action still belongs to.** Before a kept action runs, its
+  rule is looked up again: a rule that is gone, disabled, without `asleep`
+  or with another action by now gives the entry up (the user changed their
+  mind while it waited). The result of a run is matched to its entry by a
+  ticket (the entry's sequence number and slot), so an answer that comes
+  back after the slot was given to another rule takes nothing away, and the
+  trigger's fields a run reads are a copy of its own.
+- **In a short wake** only rules with `asleep` fire as well (the unit is up
+  to send, not to run its day): a `net` action whose output is ready runs
+  directly, a `car` action in a wake granted for the car too, which is how
+  a second rule on `obd.response` reports what the first one read.
+- **Once a minute.** Asleep a rule fires at most once per
+  `EM_ASLEEP_GAP_MS` (60 s) whatever its cooldown says: an event source
+  that chatters cannot keep the unit from napping. The minute is counted
+  per boot (a rule's state is RAM) and a short wake is a restart: the
+  first firing after one may follow the last one before it sooner.
+- **The action is told**: the engine adds `"asleep": true` to the rendered
+  `with` of an action that runs or is kept on account of a sleeping unit
+  (the rule's own `with` cannot set it).
+- Counters on `GET /api/events/log` (`stats`): `mode` (`awake`, `asleep`,
+  `short_wake`), `asleep_rules`, `kept_now`, `kept`, `kept_sent`,
+  `kept_dropped`; `GET /api/events/rules` carries `asleep` and `wake_car`
+  per rule. Logging: one I line at the entry when a rule may run asleep or
+  an action waits, one I line per kept action that is run after a wake; the
+  rest is D.
+- The decisions are pure (`event_manager_defer.c`: the validation, the gate
+  `em_asleep_gate()`, the store) and host-tested (`test_asleep.c`); the
+  target half is `event_manager_asleep.c`. Bench: the firmware's stage
+  `sleeprules`.
 
 ## v1 sources / actions / values
 
@@ -117,6 +234,7 @@ timers publish `timer.tick {timer}` on esp_timer (64-bit µs: no
 | autopid | `autopid.param {param,value,unit,group}` (ON CHANGE + `min_event_interval_ms`), `autopid.pid_failed {pid,streak}`, `autopid.scan_done {found}` | action `autopid.group {group,enabled[,period_ms]}` (§5b context switching: EPHEMERAL, reboot restores config defaults; **undoable**: `undo:true` = `autopid_group_restore()`); action `can.send {bus, id, data, ext?, wake?, bus_kbps?}` or `{bus, frames[]}` (2026-11-21, issue #1072: a raw frame on a bus of the OBD connector, `obd` / `ms` / `sw` / `ch` through the OBD chip, `can` = WiCAN's own controller; blocking → worker pool; not sent while a diagnostic tool holds the bus; the autopid README, "can.send"); values `${autopid.data}` (legacy JSON snapshot) + `${autopid.<param>}` |
 | wifi_manager | `wifi.sta {connected, ssid}` on every STA link-up (got IP) and real drop (2026-09-17; failed attempts stay quiet) | values `${wifi.ssid}` ("" when down), `${wifi.connected}` (`true`/`false`) |
 | battery_monitor | `battery.threshold {edge, volts}` (12.0 V down / 12.5 V up, 5 s hold; initial state delivered at boot) | value `${battery.voltage}` |
+| sleep_manager | `sleep.entering {volts, cause, wake_after_s}`, `sleep.state {state, volts}`; since 2026-12-10 `battery.low {volts, level}` (the low-battery warning of Power Saving, once per fall) and `battery.protect {volts}` (the battery protection acted), both also while the unit sleeps | - |
 | imu_manager | `imu.motion {state}` (active\|stationary), `imu.bump {axes}` | - |
 | dev_status_manager | `status.bit {bit, set}` on EVERY bit change (sta_connected, ble_connected, mqtt_connected, motion, time_synced, …): context rules for free | - |
 | rtc_manager | - | values `${time.iso}` (ISO8601 UTC) + `${time.epoch}` |
@@ -178,6 +296,9 @@ vocabulary (zero hardcoded dropdowns; actions carry `undoable`).
 | `event_manager_eval.c` | PURE evaluation: match, when over trigger fields + live values, the while-rule step + live re-check, cooldown (host-tested) |
 | `event_manager_template.c` | PURE `${key}` substitution (host-tested) |
 | `event_manager_http.c` | the five routes |
+| `event_manager_defer.c` | PURE, 2026-12-10: `asleep` / `wake_car` against the action's class, the gate (run, keep, skip, drop), the store of kept actions (host-tested) |
+| `event_manager_asleep.c` | the mode, the store in PSRAM `.noinit`, keeping an action and running it after a wake |
+| `event_manager_settings.c` | the settings descriptor, validation at PUT time, the rule table |
 
 ## Tests
 
@@ -192,7 +313,24 @@ vocabulary (zero hardcoded dropdowns; actions carry `undoable`).
   match trap, cooldown gating the arming but never the undo, two while-rules
   arming/undoing independently, a disabled rule, a timer with a live epoch
   deadline, `changed` + cooldown, mixed key/live/string conditions, and the
-  action template reading live values: 28 tests.
+  action template reading live values: 28 tests. Since 2026-12-10 twelve
+  more on rules while the unit sleeps (`test_asleep.c`): the two keys
+  default off, `asleep` and `wake_car` against the action's class, the
+  floor of 60 s under a rule's cooldown, the gate in every mode (run, keep,
+  skip, drop), the store's envelope (a cold start, another size, a broken
+  CRC), a kept action with its trigger's fields, one entry a rule, a full
+  store giving up the oldest, the three wakes a rule may ask for (also one
+  that fires again at every wake), a refusal by class (the car's actions
+  given up, the network's parked), the six tries and the tickets: 40 tests.
+- Bench (`.\test.ps1 sleeprules`, `tools/testbench/sleep/sleep_rules_bench.py`,
+  `SLEEP RULES PASS`, 2026-12-10): rules with `asleep` on a unit that
+  sleeps: a row logged and a console line with nothing woken, a publish
+  kept and sent by a short wake (the first at once, the next after the gap,
+  the newest firing), the battery protection's rule as the one wake under
+  the floor, a request to the OBD chip with `wake_car` and its answer
+  reported by a second rule, no wake for the car on a low battery, and the
+  four PUTs the validation refuses. See the firmware repo's
+  `testing/sleeprules.md`.
 - Bench (`tools/testbench/rules_bench.py`, composed firmware): the registry
   surfaces, a `wifi.sta` while-rule firing at boot and overriding a group's
   rate, a timer rule with a live `${time.epoch}` condition undone by the 1 s

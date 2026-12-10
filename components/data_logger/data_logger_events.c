@@ -95,11 +95,14 @@ static esp_err_t act_write(const cJSON *with, const em_event_t *ev)
         return ESP_ERR_INVALID_ARG;
     }
 
-    if (dl_intake_closed())
+    /* "asleep": the rule engine's word that the unit sleeps and that this
+       rule was switched on for it (2026-12-10) */
+    bool asleep = cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(with,
+                                                              "asleep"));
+
+    if (dl_intake_closed() && !asleep)
     {
-        /* the unit sleeps: no row, and nothing went wrong. A rule still
-           fires between two naps, and an error here is one W line of the
-           rule engine per firing, all night */
+        /* the unit sleeps: no row, and nothing went wrong */
         return ESP_OK;
     }
 
@@ -113,7 +116,9 @@ static esp_err_t act_write(const cJSON *with, const em_event_t *ev)
         return err; /* registry full or bad names */
     }
 
-    return data_logger_write(param, v);
+    /* asleep the row waits in the ring (PSRAM that outlives the wake's
+       restart) and the next boot writes it, with the time it has here */
+    return asleep ? dl_write_asleep(param, v) : data_logger_write(param, v);
 }
 
 void dl_events_register(void)
@@ -165,6 +170,7 @@ void dl_events_register(void)
             "\"description\":\"numeric or a ${key} template\"}},"
             "\"required\":[\"name\",\"value\"]}",
         .run = act_write,
+        .asleep = EM_ASLEEP_LOCAL, /* a row into the ring: no card, no flash */
     };
 
     (void)event_manager_declare_source(&ROTATED);

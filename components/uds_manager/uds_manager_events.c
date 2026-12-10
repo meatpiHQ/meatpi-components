@@ -40,6 +40,7 @@
 #include "esp_timer.h"
 
 #include "event_manager.h"
+#include "obd_chip.h"
 
 #include "uds_manager.h"
 #include "uds_proto.h"
@@ -115,6 +116,13 @@ static esp_err_t act_request(const cJSON *with, const em_event_t *ev)
     return err;
 }
 
+/* For a rule that may wake the car (2026-12-10): its request is kept across
+   the wake and sent once the OBD chip has come up. */
+static em_out_t request_output(void)
+{
+    return obd_chip_ready() ? EM_OUT_READY : EM_OUT_WAIT;
+}
+
 void uds_events_register(void)
 {
     static const em_key_decl_t KEYS[] =
@@ -146,6 +154,8 @@ void uds_events_register(void)
             "\"required\":[\"tx\",\"rx\",\"req\"]}",
         .run = act_request,
         .blocking = true, /* UDS/ISO-TP round-trip: off the dispatcher */
+        .asleep = EM_ASLEEP_CAR,
+        .output = request_output,
     };
 
     (void)event_manager_declare_source(&SRC);

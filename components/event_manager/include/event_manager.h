@@ -119,6 +119,28 @@ typedef struct
 
 /* ---- action / pull-value registration --------------------------------------- */
 
+/** What an action needs while the unit sleeps (2026-12-10): every output is
+ *  off then (the radios, the OBD chip, the CAN transceiver, the card), so a
+ *  rule runs asleep only when its user switched that on (`asleep`) and its
+ *  action says here what it takes. */
+typedef enum
+{
+    EM_ASLEEP_NO = 0,   /* of no use asleep (the default): never runs then   */
+    EM_ASLEEP_LOCAL,    /* touches nothing that is off: runs between naps    */
+    EM_ASLEEP_NET,      /* needs the network: kept, the unit wakes to send   */
+    EM_ASLEEP_CAR,      /* reaches the car: kept, the wake is for the car
+                           and the rule needs `wake_car` as well             */
+} em_asleep_t;
+
+/** Where an action's output stands (em_action_t.output). */
+typedef enum
+{
+    EM_OUT_READY = 0,   /* the action can run now                            */
+    EM_OUT_WAIT,        /* not yet (no link after a wake): asked again       */
+    EM_OUT_OFF,         /* not set up at all: nothing is kept for it, and
+                           no wake is asked on its account                   */
+} em_out_t;
+
 typedef struct
 {
     const char *name;               /* "mqtt.publish", "obd.request"       */
@@ -135,6 +157,14 @@ typedef struct
        configured group state, led.indicate clears). Default false =
        settings validation rejects `undo` on the action. 2026-09-17 */
     bool        undoable;
+    /* what the action needs while the unit sleeps; EM_ASLEEP_NO (the
+       default) = settings validation rejects `asleep` on a rule that
+       uses it. 2026-12-10 */
+    em_asleep_t asleep;
+    /* optional, NET and CAR actions: where the output stands. Asked
+       before an action that was kept across a wake is run, and (OFF only)
+       before one is kept. NULL = always ready. Any task, no blocking. */
+    em_out_t  (*output)(void);
 } em_action_t;
 
 /* ---- lifecycle ---------------------------------------------------------------- */
@@ -149,6 +179,45 @@ esp_err_t event_manager_init(void);
  *  ESP_ERR_INVALID_STATE when unconfigured (§4.3 step 5). */
 esp_err_t event_manager_start(void);
 esp_err_t event_manager_stop(void);
+
+/* ---- while the unit sleeps (2026-12-10) ----------------------------------------- */
+
+typedef enum
+{
+    EVENT_MANAGER_AWAKE = 0,    /* every rule runs (boot default)            */
+    EVENT_MANAGER_ASLEEP,       /* the outputs are off: only rules with
+                                   `asleep`; NET and CAR actions are kept    */
+    EVENT_MANAGER_SHORT_WAKE,   /* awake only to send: only rules with
+                                   `asleep`, and what was kept is delivered  */
+} event_manager_mode_t;
+
+/** The sleep manager says where the unit stands. @p car: this short wake
+ *  was granted for the car too (kept CAR actions may run). Entering ASLEEP
+ *  closes the wake before it: what a short wake did not deliver asks for the
+ *  next one (three wakes at most per entry), what a normal wake could not
+ *  deliver waits for any later wake. Any task. */
+void event_manager_set_mode(event_manager_mode_t mode, bool car);
+
+/** How a kept action asks for a wake: ESP_OK = a wake will come,
+ *  ESP_ERR_NOT_ALLOWED = refused (the battery guard), anything else = not
+ *  now. Called from the dispatcher, and from the task that sets the mode. */
+typedef esp_err_t (*event_manager_wake_fn_t)(bool car, const char *rule);
+void event_manager_set_wake_hook(event_manager_wake_fn_t fn);
+
+/** Asleep, between two naps: an event waits or a rule is being worked on,
+ *  so the sleep task gives the dispatcher a moment before the next nap.
+ *  Always false when no enabled rule has `asleep`. Any task. */
+bool event_manager_asleep_busy(void);
+
+/** A kept action still waits for its one attempt of this boot (a short wake
+ *  stays up for it, within its limit). Also true before the engine has
+ *  started while an earlier boot's kept actions wait. Any task. */
+bool event_manager_deferred_pending(void);
+
+/** Right before a planned restart out of the sleep (every wake is one): a
+ *  change of the kept actions that is under way ends first (200 ms at
+ *  most), and none begins after it. The task that restarts the unit. */
+void event_manager_before_restart(void);
 
 /* ---- the four registries ------------------------------------------------------- */
 
@@ -201,6 +270,14 @@ typedef struct
     uint32_t blocking_dropped;  /* worker-pool job queue full (oldest)     */
     uint16_t sources, actions, values, rules, timers;
     bool     running;
+    /* while the unit sleeps (2026-12-10) */
+    uint8_t  mode;              /* event_manager_mode_t                    */
+    uint8_t  asleep_rules;      /* enabled rules with `asleep`             */
+    uint8_t  kept_now;          /* actions waiting for a wake              */
+    uint32_t kept;              /* actions kept for a wake, this boot      */
+    uint32_t kept_sent;         /* kept actions that ran OK after a wake   */
+    uint32_t kept_dropped;      /* kept actions given up (refused wake, a
+                                   full store, an output that is off)      */
 } event_manager_stats_t;
 
 esp_err_t event_manager_stats(event_manager_stats_t *out);

@@ -145,6 +145,10 @@ then carries `status` (+ `config`) only - a status-only push is valid
               "sleep_mode": "off", "ecu_pids_num": 12,
               "sleep_state": "awake", "sleep_cause": "none", "sleep_in_s": 0,
               "keep_awake_s": 0, "wake_after_s": 0,
+              "short_wake": false, "battery_low": false,
+              "battery_protect": false, "battery_protect_v": 0,
+              "battery_protect_time": 0, "battery_low_last_v": 0,
+              "battery_low_last_time": 0,
               "can_protocol": "ISO 15765-4 CAN, 11-bit, 500 kbit/s",
               "loop_status": "Running",
               "vpn_status": "connected", "vpn_ip": "10.6.0.2" },
@@ -240,6 +244,52 @@ then carries `status` (+ `config`) only - a status-only push is valid
 
   The first push after a wake is a whole one (a wake is a restart), so it
   carries `sleep_state: awake` again.
+- **`short_wake`, `battery_low`, `battery_protect`, `battery_protect_v`,
+  `battery_protect_time`, `battery_low_last_v`, `battery_low_last_time`**
+  (added 2026-12-10, Ali: the user is told when the battery is low and when
+  the battery protection acts; the firmware's `HTTP_API.md`, "The battery
+  alerts"). Always the same seven keys.
+  `short_wake` is **in every push**, like `sleep_state` and for the same
+  reason (a push that said the wake became a normal one may be lost, and
+  the next one must say it again). The other six ride the first push of a
+  start whole, like any status key, and after that when they change:
+  - `short_wake`: true while the device is up only to send something (a
+    battery alert, or what a rule that runs while it sleeps had to send).
+    It goes back to sleep within seconds, 45 at most, and says so with the
+    usual last push (`sleep_state: sleeping`). A receiver does not read
+    such a start as "the car is back": the polled values are not
+    refreshed in it (AutoPID stays off the bus). It turns false when the
+    wake becomes a normal one (the battery is back, somebody asked the
+    device to stay awake).
+  - `battery_low`: the low-battery warning stands: the battery was under
+    the user's level (Power Saving, "Warn me when the battery is low") for
+    a minute and has not been 0.3 V above it since. False with the
+    warning switched off.
+  - `battery_protect`: the battery protection acted (under 11.90 V for
+    5 minutes: the device went to sleep whatever its settings say) and
+    the battery has not been back at the wake voltage since.
+  - `battery_protect_v`, `battery_protect_time`: the reading and the time
+    (epoch seconds) of the last time the protection acted; both stay
+    after the battery is back, as the record of it. 0 = never (the time
+    alone 0: the clock was not set).
+  - `battery_low_last_v`, `battery_low_last_time`: the same for the last
+    low-battery warning. A warning that could not be sent while the
+    battery was low (no network in the wake) arrives after the battery is
+    back, with `battery_low` false: a receiver that wants to tell its user
+    reads the time, which is new then, not the flag. 0 = never (the time
+    alone 0: the clock was not set yet; it is filled in once it is). A
+    receiver keeps the last time it knows when a push says 0.
+
+  With the warning switched on a sleeping device wakes once to send this
+  push (and the MQTT message of the same alert) and sleeps again. The
+  device asks its poster for that push at once (`ha_webhooks_push_soon()`)
+  and does not wait for the interval. It counts the alert as told to Home
+  Assistant once a push built after that request was taken
+  (`ha_webhooks_pushed()`); until then the alert stays owed and is sent by
+  a later wake.
+- **A push that was not taken** (no answer, an error status) is followed
+  by a whole one, in `changed` mode too (2026-12-10): what changed in the
+  lost push is in the next one.
 - **`gps`** (contract §5.4, added 2026-09-09): present while there is a
   LIVE fix, `{latitude, longitude, accuracy (m), altitude (m), speed
   (m/s), heading (°), satellites}`, the same shape as `GET /api/gps`

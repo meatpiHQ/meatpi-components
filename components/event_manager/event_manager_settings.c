@@ -117,11 +117,62 @@ int em_settings_timer_count(void)
     return s_n_timers;
 }
 
+/* ---- rule-table introspection (hot-source pre-filters) ------------------------------ */
+
+int event_manager_rule_match_values(const char *selector, const char *key,
+                                    char (*out)[64], int max)
+{
+    const em_rule_t *rules = em_settings_rules();
+    int n = 0;
+
+    for (int r = 0; r < em_rule_count() && n < max; r++)
+    {
+        if (!rules[r].enabled ||
+            strcmp(rules[r].on, selector) != 0)
+        {
+            continue;
+        }
+
+        for (uint8_t m = 0; m < rules[r].n_match; m++)
+        {
+            if (strcmp(rules[r].match[m].key, key) == 0 &&
+                !rules[r].match[m].is_num)
+            {
+                bool dup = false;
+
+                for (int i = 0; i < n; i++)
+                {
+                    if (strcmp(out[i], rules[r].match[m].str) == 0)
+                    {
+                        dup = true;
+                        break;
+                    }
+                }
+
+                if (!dup && n < max)
+                {
+                    snprintf(out[n], 64, "%s", rules[r].match[m].str);
+                    n++;
+                }
+            }
+        }
+    }
+
+    return n;
+}
+
 static bool action_undoable(const char *name)
 {
     const em_action_t *a = em_find_action(name);
 
     return a != NULL && a->undoable;
+}
+
+static int action_class(const char *name)
+{
+    const em_action_t *a = em_find_action(name);
+
+    return (a != NULL) ? (int)a->asleep : -1;
 }
 
 static esp_err_t on_validate(const cJSON *settings, char *err,
@@ -171,6 +222,16 @@ static esp_err_t on_validate(const cJSON *settings, char *err,
         {
             return rc;
         }
+
+        /* `asleep` and `wake_car` against what the action needs while the
+           unit sleeps (2026-12-10), the same way */
+        rc = em_rules_validate_asleep(probe, count, action_class, err,
+                                      err_len);
+
+        if (rc != ESP_OK)
+        {
+            return rc;
+        }
     }
 
     return ESP_OK;
@@ -193,6 +254,15 @@ static esp_err_t on_apply(const cJSON *settings)
         ESP_LOGE(TAG, "rules rejected at apply: %s", err);
         s_n_rules = 0;
     }
+
+    int asleep = 0;
+
+    for (int i = 0; i < s_n_rules; i++)
+    {
+        asleep += (s_rules[i].enabled && s_rules[i].asleep) ? 1 : 0;
+    }
+
+    em_asleep_count_rules(asleep);
 
     /* timers: store config; the engine arms them in start() (per-rule
        runtime state lives there too and is zero at boot: on_apply always

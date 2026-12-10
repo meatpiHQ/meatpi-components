@@ -33,6 +33,17 @@
 
 #include "sleep_manager_private.h"
 
+const char *sm_state_name(sleep_manager_state_t st)
+{
+    switch (st)
+    {
+        case SLEEP_MANAGER_LOW_VOLTAGE:  return "low_voltage";
+        case SLEEP_MANAGER_SLEEPING:     return "sleeping";
+        case SLEEP_MANAGER_WAKE_PENDING: return "wake_pending";
+        default:                         return "normal";
+    }
+}
+
 void sm_events_register(void)
 {
     static const em_key_decl_t ENTER_KEYS[] =
@@ -65,8 +76,62 @@ void sm_events_register(void)
         .keys = STATE_KEYS, .n_keys = 2,
     };
 
+    /* 2026-12-10. The source is "battery": these are what the user's rules
+       are about, and the sleep manager is who reads the battery while the
+       unit sleeps (battery_monitor's sampler stands still then). */
+    static const em_key_decl_t LOW_KEYS[] =
+    {
+        { "volts", EM_VAL_F64 },
+        { "level", EM_VAL_F64 },
+    };
+    static const em_source_decl_t LOW =
+    {
+        .source = "battery", .name = "low",
+        .description = "the battery was under the level of the low-battery "
+                       "warning for a minute (Power Saving, the warning "
+                       "switched on); once per fall, awake or asleep",
+        .keys = LOW_KEYS, .n_keys = 2,
+    };
+    static const em_key_decl_t PROTECT_KEYS[] =
+    {
+        { "volts", EM_VAL_F64 },
+    };
+    static const em_source_decl_t PROTECT =
+    {
+        .source = "battery", .name = "protect",
+        .description = "the battery protection acted: under 11.90 V for "
+                       "5 minutes; once per discharge, awake (the unit then "
+                       "sleeps) or asleep",
+        .keys = PROTECT_KEYS, .n_keys = 1,
+    };
+
     (void)event_manager_declare_source(&ENTERING);
     (void)event_manager_declare_source(&STATE);
+    (void)event_manager_declare_source(&LOW);
+    (void)event_manager_declare_source(&PROTECT);
+}
+
+void sm_events_battery_low(float volts, float level)
+{
+    em_event_t ev = { 0 };
+
+    snprintf(ev.source, sizeof(ev.source), "battery");
+    snprintf(ev.name, sizeof(ev.name), "low");
+    ev.kv[0] = em_kv_f64("volts", (double)volts);
+    ev.kv[1] = em_kv_f64("level", (double)level);
+    ev.n = 2;
+    (void)event_manager_publish(&ev);
+}
+
+void sm_events_battery_protect(float volts)
+{
+    em_event_t ev = { 0 };
+
+    snprintf(ev.source, sizeof(ev.source), "battery");
+    snprintf(ev.name, sizeof(ev.name), "protect");
+    ev.kv[0] = em_kv_f64("volts", (double)volts);
+    ev.n = 1;
+    (void)event_manager_publish(&ev);
 }
 
 void sm_events_entering(float volts, const char *cause, uint32_t wake_after_s)

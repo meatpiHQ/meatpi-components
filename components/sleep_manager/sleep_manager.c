@@ -88,28 +88,6 @@ static const char *s_activity_why = "";
 
 /* ---- sleep entry / nap loop ---------------------------------------------- */
 
-/* Wall-clock ms for policy deadlines. NOT esp_log_timestamp(): manual
- * esp_light_sleep_start does NOT step the FreeRTOS tick (only the
- * esp_pm auto-sleep path does), so tick time crawls ~40x slow inside
- * the nap loop: a tick-based 1 s wake-stable window took ~80 s of
- * real time (2026-07-21 wake bug). esp_timer IS slept-time
- * compensated. */
-static uint32_t sm_now_ms(void)
-{
-    return (uint32_t)(esp_timer_get_time() / 1000);
-}
-
-static const char *state_name(sleep_manager_state_t st)
-{
-    switch (st)
-    {
-        case SLEEP_MANAGER_LOW_VOLTAGE:  return "low_voltage";
-        case SLEEP_MANAGER_SLEEPING:     return "sleeping";
-        case SLEEP_MANAGER_WAKE_PENDING: return "wake_pending";
-        default:                         return "normal";
-    }
-}
-
 /* The entry sequence itself is sm_entry_sequence() (sleep_manager_nap.c).
  * @p cause is what the status says from here on (`entering`: the last push
  * to Home Assistant reads it, 2026-12-01) and what `sleep.entering` carries. */
@@ -118,6 +96,7 @@ static void enter_sleep_sequence(float volts, const char *cause)
     s_status.entering = cause;
     sm_request_entering(); /* a lease that kept the car polled is over */
     sm_entry_sequence(volts, cause, sm_request_wake_after_s());
+    sm_wake_entered(sm_now_ms()); /* rules and alerts: asleep from here */
 }
 
 /* `sleep.state` = sleeping for an entry the ladder did not take (a request,
@@ -135,7 +114,7 @@ static void state_sleeping(float volts)
     }
 
     s_status.state = SLEEP_MANAGER_SLEEPING;
-    sm_events_state(state_name(SLEEP_MANAGER_SLEEPING), volts);
+    sm_events_state(sm_state_name(SLEEP_MANAGER_SLEEPING), volts);
 }
 
 /* one 2 s light-sleep nap + OBD-still-asleep verification (the nap, the
@@ -143,16 +122,6 @@ static void state_sleeping(float volts)
 static void nap_and_verify(void)
 {
     sm_nap(&s_status.naps, &s_status.chip_resleeps);
-}
-
-/* The planned reason is what the next boot reports (restart history, the web
- * UI's "Last wake-up"): a voltage recovery and the periodic check-in must be
- * told apart (meatpi 2026-09-07). */
-static void wake_reboot(const char *why,
-                        restart_tracker_planned_reason_t reason)
-{
-    ESP_LOGI(TAG, "waking by reboot (%s)", why);
-    restart_tracker_restart(reason, RESTART_TRACKER_SOURCE_SLEEP_MODE, 0);
 }
 
 /* boot-loop guard: repeated unexpected resets on a sagging battery
@@ -204,12 +173,20 @@ static void state_task(void *arg)
     const sm_cfg_t *cfg = sleep_settings_config();
 
     (void)arg;
-
-    /* meatpi bench rule: a bootloop must leave a flash window */
-    vTaskDelay(pdMS_TO_TICKS(SM_BOOT_GRACE_MS));
     sm_policy_init(&s_policy);
     sm_critical_init(&s_crit);
     sm_activity_init(&s_activity);
+
+    /* A short wake (2026-12-10) sends and goes back into the sleep it left:
+     * `resume` is that sleep's cause. Any other boot: the grace (meatpi
+     * bench rule: a bootloop must leave a flash window). */
+    const char *resume = sm_wake_short_run();
+
+    if (resume == NULL)
+    {
+        vTaskDelay(pdMS_TO_TICKS(SM_BOOT_GRACE_MS));
+    }
+
     ESP_LOGI(TAG, "armed (sleep %.2f V, wake %.2f V, wake after %lu ms, "
              "delay %lu min, periodic %s/%lu min)", cfg->sleep_v, cfg->wake_v,
              (unsigned long)cfg->wake_hold_ms,
@@ -249,6 +226,10 @@ static void state_task(void *arg)
             }
         }
 
+        /* the battery alerts, and asleep a wake that was asked for */
+        sm_wake_pass(&s_policy, s_status.entering, have_v,
+                     have_v ? volts : 0.0f, in_sleep_states, now);
+
         /* bench hook: forced entry, timed wake, voltage ignored */
         if (s_test_wake_s != 0)
         {
@@ -262,7 +243,7 @@ static void state_task(void *arg)
                 nap_and_verify();
             }
 
-            wake_reboot("test timer", /* stands in for a voltage wake */
+            sm_wake_reboot("test timer", /* stands in for a voltage wake */
                         RESTART_TRACKER_PLANNED_REASON_POWER_WAKE);
         }
 
@@ -271,21 +252,39 @@ static void state_task(void *arg)
          * setting, a crash-looping device on a sagging battery parks
          * itself no matter what. On trip the SLEEPING policy takes
          * over (voltage-recovery wake + periodic check-ins apply). */
-        if (have_v && !guard_tripped && bootloop_guard_trips(volts))
+        const char *forced = resume; /* a short wake is over: back asleep */
+
+        if (forced == NULL && have_v && !guard_tripped &&
+            bootloop_guard_trips(volts))
         {
             guard_tripped = true;
             ESP_LOGE(TAG, "boot-loop guard: %d+ unexpected resets "
                      "below %.2f V, sleeping to protect the battery",
                      3, SM_ERROR_V);
+            forced = "guard";
+        }
+
+        if (forced != NULL)
+        {
+            float v = have_v ? volts : s_status.voltage;
+
             xSemaphoreTake(s_lock, portMAX_DELAY);
             s_policy.state = SLEEP_MANAGER_SLEEPING;
             s_policy.t_periodic = now + cfg->interval_ms;
             sm_keep_end(&s_policy); /* a lease ends with any entry */
+
+            if (resume != NULL)
+            {
+                /* its own times, and what is left to its wake time */
+                sm_request_resumed(sm_wake_resume_policy(&s_policy, now));
+                resume = NULL;
+            }
+
             s_hold_active = false;
             s_activity.active = false;
             xSemaphoreGive(s_lock);
-            state_sleeping(volts);
-            enter_sleep_sequence(volts, "guard");
+            state_sleeping(v);
+            enter_sleep_sequence(v, forced);
             s_run = true; /* wake machinery runs even if sleep disabled */
         }
 
@@ -356,6 +355,7 @@ static void state_task(void *arg)
             ESP_LOGW(TAG, "critical battery: %.2f V under %.2f V for %u s; "
                      "sleeping regardless of the setting", volts,
                      SM_CRITICAL_V, SM_CRITICAL_DELAY_MS / 1000u);
+            sm_wake_protect_awake(volts); /* the note, and who is told */
             state_sleeping(volts);
             enter_sleep_sequence(volts, "critical");
             s_run = true; /* wake machinery runs even if sleep disabled */
@@ -390,9 +390,9 @@ static void state_task(void *arg)
         if (s_status.state != s_policy.state)
         {
             s_status.state = s_policy.state;
-            sm_events_state(state_name(s_policy.state), volts);
+            sm_events_state(sm_state_name(s_policy.state), volts);
             ESP_LOGI(TAG, "state: %s (%.2f V)",
-                     state_name(s_policy.state), volts);
+                     sm_state_name(s_policy.state), volts);
         }
 
         switch (act)
@@ -402,17 +402,17 @@ static void state_task(void *arg)
                 break;
 
             case SM_ACT_TIMED_WAKE:
-                wake_reboot("the wake time of the request",
+                sm_wake_reboot("the wake time of the request",
                             RESTART_TRACKER_PLANNED_REASON_TIMER_WAKE);
                 break;
 
             case SM_ACT_WAKE_REBOOT:
-                wake_reboot("voltage recovered",
+                sm_wake_reboot("voltage recovered",
                             RESTART_TRACKER_PLANNED_REASON_POWER_WAKE);
                 break;
 
             case SM_ACT_PERIODIC_WAKE:
-                wake_reboot("periodic check-in",
+                sm_wake_reboot("periodic check-in",
                             RESTART_TRACKER_PLANNED_REASON_PERIODIC_WAKE);
                 break;
 
@@ -450,6 +450,7 @@ esp_err_t sleep_manager_init(void)
 
     log_manager_register(&LOG_DESC);
     sm_events_register();
+    sm_wake_boot(); /* a short wake is known before anything starts */
     return sleep_settings_register();
 }
 
@@ -524,6 +525,7 @@ esp_err_t sleep_manager_status(sleep_manager_status_t *out)
     out->keep_awake_by[0] = '\0';
     out->wake_after_s = 0;
     out->request_by[0] = '\0';
+    sm_wake_status(out);
 
     if (out->entering == NULL)
     {
@@ -625,6 +627,11 @@ esp_err_t sleep_manager_hold(uint32_t minutes)
     if (s_task == NULL || s_lock == NULL)
     {
         return ESP_ERR_INVALID_STATE;
+    }
+
+    if (sm_wake_client())
+    {
+        return ESP_OK; /* a short wake stays up: the ladder counts from here */
     }
 
     esp_err_t err = ESP_OK;

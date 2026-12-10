@@ -870,6 +870,14 @@ managers; `settings_manager_start()` before `obd_chip_start()`.
 `can_selftest` (above this component) uses the public request, send,
 subscribe and transaction API for the CAN self-test.
 
+The rule action `obd.request {cmd}` (`obd_chip_events.c`, it publishes
+`obd.response {cmd, response}`) is of the class `car` for a rule that runs
+while the unit sleeps since 2026-12-10 (event_manager's README, "While the
+unit sleeps"): such a rule needs `wake_car`, the request is kept across
+the short wake's restart and sent once the chip has come up (`output()` =
+`obd_chip_ready()`). A word the chip answers by itself (`ATRV`, the
+voltage at the connector) wakes the chip and no control unit of the car.
+
 ## Memory footprint (estimated: measure before release)
 
 | Where | What | Size |

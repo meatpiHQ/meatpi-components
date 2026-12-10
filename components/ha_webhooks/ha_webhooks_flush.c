@@ -34,10 +34,13 @@
  * ends by itself (a W line and the failure's reason, as for any push that
  * gets no answer).
  */
+#include <stdatomic.h>
+
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
 
+#include "ha_webhooks.h"
 #include "ha_webhooks_private.h"
 
 /* Two semaphores and no task notification: the poster waits on other things
@@ -81,6 +84,53 @@ uint32_t hw_flush_left_ms(void)
     uint32_t ms = pdTICKS_TO_MS((TickType_t)left);
 
     return ms > HW_FLUSH_MARGIN_MS ? ms - HW_FLUSH_MARGIN_MS : 0;
+}
+
+/* One push soon, asked for and not waited for (2026-12-10): set by any
+   task, taken by the poster at the lap that pushes. Internal RAM: atomic.
+   Which ask a push answers: counted at the ask, noted when a body is built
+   (it holds the status of that moment), confirmed when that push was
+   taken. A push that was on its way when the ask came does not count. */
+static atomic_bool s_soon;
+static atomic_uint s_asked;
+static atomic_uint s_built;
+static atomic_uint s_taken;
+
+uint32_t ha_webhooks_push_soon(void)
+{
+    uint32_t ticket = (uint32_t)atomic_fetch_add(&s_asked, 1) + 1u;
+
+    atomic_store(&s_soon, true);
+    return ticket;
+}
+
+bool ha_webhooks_pushed(uint32_t ticket)
+{
+    return (int32_t)((uint32_t)atomic_load(&s_taken) - ticket) >= 0;
+}
+
+bool hw_soon_take(void)
+{
+    return atomic_exchange(&s_soon, false);
+}
+
+void hw_push_built(void)
+{
+    atomic_store(&s_built, atomic_load(&s_asked));
+}
+
+void hw_push_over(bool ok)
+{
+    if (ok)
+    {
+        atomic_store(&s_taken, atomic_load(&s_built));
+        return;
+    }
+
+    /* `changed` mode leaves out what the last body had already: after a
+       push that nobody took, the next one is a full one, or what changed
+       in the lost one would not reach the receiver until it changes again */
+    hw_payload_resync();
 }
 
 esp_err_t hw_flush_request(uint32_t timeout_ms)

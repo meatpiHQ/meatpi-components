@@ -177,6 +177,10 @@ over 64 bytes typed as one `22:F1:..` word went out as its first 64.
 Action `uds.request` (`tx`, `rx`, `req` hex, `ext`; blocking: it runs off
 the dispatcher). Source `uds.response` (`ok`, `nrc`, `len`, `data`
 truncated, `req`); a script's `uds()` binding has the full payload.
+Since 2026-12-10 the action is of the class `car` for a rule that runs
+while the unit sleeps (event_manager's README, "While the unit sleeps"):
+such a rule needs `wake_car`, and the request is kept across the short
+wake and sent once the OBD chip has come up.
 
 ## Dependencies
 

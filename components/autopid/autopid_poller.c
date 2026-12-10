@@ -312,7 +312,7 @@ static void poller_task(void *arg)
          * without enabled; TASK_dtc.md §5). Voltage pause gates it: a
          * weak battery is no time for bus traffic; the client pause too. */
         if (!s_paused_voltage && !s_scan_pause && !s_paused_client &&
-            !s_paused_diag && !s_paused_chip_fw)
+            !s_paused_diag && !s_paused_chip_fw && !sleep_manager_short_wake())
         {
             ap_dtc_periodic_check();
         }

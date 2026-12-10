@@ -7,8 +7,10 @@ idf_component_register(
          "test_chip_watch.c"
          "test_flash_hold.c"
          "test_requests.c"
+         "test_alert.c"
          "${comp_dir}/sleep_manager_policy.c"
          "${comp_dir}/sleep_manager_chip.c"
+         "${comp_dir}/sleep_manager_alert.c"
     INCLUDE_DIRS "${comp_dir}/include" "${comp_dir}"
     REQUIRES unity
 )

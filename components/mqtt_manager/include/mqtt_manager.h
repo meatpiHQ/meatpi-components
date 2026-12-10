@@ -93,6 +93,10 @@ esp_err_t mqtt_manager_stop(void);
 /** Connected to the broker right now (mirrors the dev-status bit). */
 bool mqtt_manager_connected(void);
 
+/** MQTT is switched on in the settings (a broker is there to be told),
+ *  connected or not. False before the settings boot pass. */
+bool mqtt_manager_enabled(void);
+
 /** The resolved topic prefix ("wican/<id>" unless overridden): consumers
  *  build their topics on it. Valid after the settings boot pass. */
 const char *mqtt_manager_topic_prefix(void);

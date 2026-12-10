@@ -36,6 +36,7 @@
  * globals. Script output goes to the log (no capture buffer).
  */
 #include "event_manager.h"
+#include "obd_chip.h"
 
 #include "script_engine.h"
 #include "script_engine_private.h"
@@ -55,6 +56,13 @@ static esp_err_t act_run(const cJSON *with, const em_event_t *ev)
 
     se_set_trigger(NULL);
     return err;
+}
+
+/* A script kept for a wake (2026-12-10) is there to reach the car: like the
+   requests it sends, it runs once the OBD chip has come up. */
+static em_out_t run_output(void)
+{
+    return obd_chip_ready() ? EM_OUT_READY : EM_OUT_WAIT;
 }
 
 void se_events_register(void)
@@ -83,6 +91,10 @@ void se_events_register(void)
             "\"description\":\"script in /data/scripts (.be optional)\"}},"
             "\"required\":[\"name\"]}",
         .run = act_run,
+        /* a script can reach the car (obd(), uds(), can_send()): a rule
+           that runs one while the unit sleeps needs "May wake the car" */
+        .asleep = EM_ASLEEP_CAR,
+        .output = run_output,
     };
 
     (void)event_manager_declare_source(&DONE);

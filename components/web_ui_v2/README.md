@@ -1552,6 +1552,72 @@ certificate word, the bubble and the code with the check's flags),
 `probe_fw_update.mjs` (the five sentences of the check line). On the
 device the words come from `.\test.ps1 pushfail` and `.\test.ps1 tlsout`.
 
+## The battery warning, the short wake and rules that run asleep (2026-12-10)
+
+Ali's decisions of that day (sleep_manager's README, "The short wake and
+the battery alerts"; event_manager's, "While the unit sleeps"): everything
+off by default, a warning where the user switches it on, details in the
+info bubble, nothing applied before Submit.
+
+- **Power Saving.** One switch, "Warn me when the battery is low"
+  (`batt_alert`), shown whether sleep mode is on or off (the battery
+  protection works either way), and "Warn below (V)" (`batt_alert_mv`)
+  under it while the switch is on. Under Advanced: "Between two wakes to
+  send (min)" (`wake_gap_min`) and "Wake the car only above (V)"
+  (`car_wake_mv`). The help texts say what a wake costs. The state line
+  gains a chip "battery low" while the warning stands. The note on the
+  battery protection (the 11.90 V floor) ends with "It last acted on
+  <date> at X V (N times in all)." once it has acted (`protect` on
+  `/api/sleep`).
+- **A banner where the protection acted.** `protectBanner(st)`: while
+  `protect.active`, the Status page and Power Saving say "The battery
+  protection acted: the battery was at X V on <date>, and WiCAN went to
+  sleep to spare it. This goes away once the battery is back at the wake-up
+  voltage." Status reads `/api/sleep` for it once per visit.
+- **Rules that run asleep are named on Power Saving.** A warn banner: "2
+  rules run while WiCAN sleeps (name, name), and may wake the car. A rule
+  that sends wakes WiCAN for a moment, and every wake uses the car's
+  battery." with a link to Automate > Rules. This is Ali's rule that a
+  sleep-related feature is flagged on that page when it is on.
+- **The rule editor** (Automate > Rules). The action's class comes from
+  `GET /api/events/actions` (`asleep`: `no`, `local`, `net`, `car`;
+  `actCls()`), nothing is hard-coded. For every class but `no` the editor
+  has a row "Asleep" with the switch "Runs while WiCAN sleeps" / "Does not
+  run while WiCAN sleeps", an info bubble whose text depends on the class
+  (`SLEEP_INFO`: nothing is woken for a local action; a short wake, the
+  gap and the battery limits for a network action; the car for a car
+  action) and, switched on, the line "WiCAN wakes for a moment each time,
+  and every wake uses the car's battery." For the class `car` a second row
+  "Car" with "May wake the car" / "May not wake the car" and "This action
+  talks to the car, so the rule needs it. A woken car can use far more
+  battery than WiCAN does." Changing the action drops `asleep` when the
+  new one cannot run asleep and `wake_car` when it does not reach the car;
+  Done refuses a car action with `asleep` and without `wake_car` (the
+  device's validation says the same at PUT time). The rule list tags such
+  a rule " · asleep" or " · asleep, may wake the car".
+- **Two new triggers** in the editor's list: "The battery is low (the
+  Power Saving warning)" (`battery.low`) and "The battery protection acts"
+  (`battery.protect`), with their sentences.
+- **The short wake on the bar.** While `short_wake` is true the sleep bar
+  on every page reads "WiCAN woke only to send a message and sleeps again
+  once it is sent.", counts `short_wake_s` down and has the button "Keep
+  awake" (a hold: the wake becomes a normal one, toast "WiCAN stays
+  awake"); the dialog that asks one minute before a sleep does not come up
+  in a short wake, and the offline pill then says "WiCAN went back to
+  sleep (it had woken only to send a message)". "Last
+  wake-up" on Status reads "Short wake from sleep to send a battery warning
+  or a rule's message" for the restart reason `alert_wake`.
+- **The last low-battery warning stays on Power Saving**: one note on
+  the Sleep Mode card, "Last low-battery warning: 12.05 V on (date, time)",
+  from `battery_low_last` of `GET /api/sleep`, shown while the device has
+  a record of one (the chip "battery low" goes when the battery is back;
+  the record stays until the device loses power). No note without one.
+- Cost: index.html 637,636 to 644,485 characters, the built page (minified
+  and gzipped) 162,547 to 164,439 (1.9 KB) bytes. Probe: `tools/webui_preview/probe_sleep_rules.mjs` in
+  the firmware repo (38 checks, `SLEEP RULES PROBE PASS`), against
+  `mock_api.js` (the sleep status fields, the two sources, the actions'
+  classes).
+
 ## Secrets the device does not return (2026-12-03)
 
 The settings route hides four keys besides the passwords since 2026-12-03

@@ -104,7 +104,10 @@ const ap_config_t *ap_core_config(void)
 
 bool ap_core_enabled(void)
 {
-    return s_enabled;
+    /* a short wake (2026-12-10) is the unit awake only to send something:
+       no row is polled and no window opened, the car is left asleep. Over
+       once the wake becomes a normal one. */
+    return s_enabled && !sleep_manager_short_wake();
 }
 
 autopid_stats_t *ap_core_stats(void)

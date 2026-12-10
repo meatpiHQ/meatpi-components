@@ -31,6 +31,7 @@ registry as the `espressif/mqtt` managed component (`idf_component.yml`).
 | `mqtt_manager_start()` | Builds the client; the link task (`mqtt_link`, the former starter's PSRAM stack) starts it when the uplink named by `connect_on` is up and stops it when that uplink goes, driven by `dev_status_manager_subscribe_changes()` (esp-mqtt owns the reconnects in between). No-op when disabled. |
 | `mqtt_manager_stop()` | With a session up: a retained `offline` on the status topic first (QoS 1, up to 2 s for the broker's acknowledgement, since 2026-11-30), then disconnect + clear the bit. What the sleep entry runs (main's prepare callback), and the pre-restart hook while a session is up (2026-10-27, below). Blocks its caller for that long; never from the MQTT task. |
 | `mqtt_manager_connected()` | Broker session up (mirrors `DEV_STATUS_BIT_MQTT_CONNECTED`). |
+| `mqtt_manager_enabled()` | 2026-12-10: MQTT is switched on in the settings, connected or not. The firmware's battery alert asks it before it wakes a sleeping unit to send. |
 | `mqtt_manager_topic_prefix()` | The resolved prefix: consumers build topics on it. |
 | `mqtt_manager_publish(topic, data, len, qos, retain)` | DIRECT path: thread-safe, but the socket write runs in YOUR context. Occasional messages only. |
 | `mqtt_manager_publish_async(topic, data, len, qos, retain)` | HOT path: one copy into a bounded 32 KB PSRAM ring, returns immediately, **never blocks, never touches the network in your context**; the publisher task drains it. Full/offline → drop-and-count. |

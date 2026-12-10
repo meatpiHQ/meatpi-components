@@ -967,6 +967,8 @@ void test_template_types(void)
     TEST_ASSERT_EQUAL_STRING("true/-42/s.n", out);
 }
 
+void em_asleep_tests(void);
+
 void app_main(void)
 {
     UNITY_BEGIN();
@@ -999,6 +1001,7 @@ void app_main(void)
     RUN_TEST(test_scn_changed_with_cooldown);
     RUN_TEST(test_scn_mixed_conditions);
     RUN_TEST(test_scn_action_template_reads_live_values);
+    em_asleep_tests(); /* rules while the unit sleeps (test_asleep.c) */
 
     UNITY_END();
 }

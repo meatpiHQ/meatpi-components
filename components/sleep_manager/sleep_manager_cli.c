@@ -183,6 +183,30 @@ static int cmd_sleep(int argc, char **argv)
                        (unsigned long)st.activity_s);
     }
 
+    if (st.short_wake)
+    {
+        cmdline_printf("  a short wake to send: sleeps again when it is "
+                       "sent, within %lu s\n",
+                       (unsigned long)st.short_wake_s);
+    }
+
+    if (st.battery_low)
+    {
+        cmdline_printf("  battery low: the warning under %.2f V was given\n",
+                       (double)st.battery_low_v);
+    }
+
+    if (st.protect_count > 0)
+    {
+        cmdline_printf("  battery protection: %s, %.2f V the last time, "
+                       "%lu in all\n",
+                       st.protect ? "acted, the battery is not back yet"
+                                  : "not active",
+                       (double)st.protect_v, (unsigned long)st.protect_count);
+    }
+
+    cmdline_printf("  short wakes to send %lu\n",
+                   (unsigned long)st.alert_wakes);
     cmdline_printf("  naps %lu, chip re-sleeps %lu\n",
                    (unsigned long)st.naps,
                    (unsigned long)st.chip_resleeps);

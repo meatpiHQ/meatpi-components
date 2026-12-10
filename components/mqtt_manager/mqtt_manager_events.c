@@ -109,6 +109,19 @@ static esp_err_t act_publish(const cJSON *with, const em_event_t *ev)
     return (err == ESP_ERR_INVALID_STATE) ? ESP_OK : err;
 }
 
+/* Where the broker link stands, for a rule that runs while the unit sleeps
+   (2026-12-10): its publish is kept and sent after a wake once this says
+   READY; with MQTT switched off nothing is kept and no wake is asked. */
+static em_out_t publish_output(void)
+{
+    if (!mm_settings_config()->enabled)
+    {
+        return EM_OUT_OFF;
+    }
+
+    return mqtt_manager_connected() ? EM_OUT_READY : EM_OUT_WAIT;
+}
+
 void mm_events_register(void)
 {
     static const em_key_decl_t RX_KEYS[] =
@@ -135,6 +148,8 @@ void mm_events_register(void)
             "\"retain\":{\"type\":\"boolean\"}},"
             "\"required\":[\"topic\",\"payload\"]}",
         .run = act_publish,
+        .asleep = EM_ASLEEP_NET,
+        .output = publish_output,
     };
 
     (void)event_manager_declare_source(&RX);

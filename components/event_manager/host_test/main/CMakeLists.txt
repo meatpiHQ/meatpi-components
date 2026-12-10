@@ -7,6 +7,8 @@ idf_component_register(
          "${comp_dir}/event_manager_rules.c"
          "${comp_dir}/event_manager_eval.c"
          "${comp_dir}/event_manager_template.c"
+         "${comp_dir}/event_manager_defer.c"
+         "test_asleep.c"
     INCLUDE_DIRS "${comp_dir}" "${comp_dir}/include"
     REQUIRES unity
 )

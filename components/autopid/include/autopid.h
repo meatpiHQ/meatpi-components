@@ -163,6 +163,9 @@ typedef struct
                              /* session from ending (2026-11-12)       */
     uint32_t yields;         /* gaps left for a task that waited for   */
                              /* the chip (2026-11-21)                  */
+    uint32_t late_readings;  /* readings asked from tables that were   */
+                             /* replaced before the answer came, not   */
+                             /* stored (2026-12-11)                    */
 } autopid_stats_t;
 
 esp_err_t autopid_stats(autopid_stats_t *out);

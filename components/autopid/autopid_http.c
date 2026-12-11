@@ -205,6 +205,8 @@ static esp_err_t autopid_get_handler(httpd_req_t *req)
     /* requests sent only to keep a K-line session from ending (the ECU ends
        one after 5 s without a request, autopid_proto.h) */
     cJSON_AddNumberToObject(stats, "kline_keepalives", st.kline_keepalives);
+    /* readings of tables replaced before their answer came, not stored */
+    cJSON_AddNumberToObject(stats, "late_readings", st.late_readings);
     cJSON_AddNumberToObject(stats, "pids", st.pids_loaded);
     cJSON_AddNumberToObject(stats, "filters", st.filters_loaded);
     /* Phase 1b: ~53 ms/request measured floor; sub-floor periods are

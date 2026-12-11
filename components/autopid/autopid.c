@@ -141,6 +141,22 @@ void ap_core_set_type_held(int type, bool held)
 static void arm_scheduler(void)
 {
     ap_sched_reset(&s_sched, &s_cfg, esp_timer_get_time());
+
+    /* these are other tables than a moment ago (ap_sched_t.gen): every row
+       carries their generation, and the stored values are theirs from here.
+       A request that is still out was asked from the tables before; its row
+       says so when the reply comes (2026-12-11, autopid_cache.c) */
+    for (uint16_t i = 0; i < s_cfg.n_pids; i++)
+    {
+        s_cfg.pids[i].gen = s_sched.gen;
+    }
+
+    for (uint16_t i = 0; i < s_cfg.n_filters; i++)
+    {
+        s_cfg.filters[i].gen = s_sched.gen;
+    }
+
+    ap_cache_clear(s_sched.gen);
     ap_runner_j1939_reset(); /* row indexes changed: publish afresh */
     ap_cut_reset();          /* ... and a row's cut reply is due in the log */
     s_tables_new = true;     /* ... and the chip rows send their inits again */
@@ -182,8 +198,8 @@ esp_err_t autopid_reload_config(void)
     arm_scheduler();
     memcpy(s_sched.type_enabled, types, sizeof(types));
     memcpy(s_sched.type_held, held, sizeof(held));
-    ap_cache_clear();
-    ap_events_reset(); /* slot indices changed with the tables */
+    ap_events_reset(); /* slot indices changed with the tables (the stored
+                          values went with them, in arm_scheduler) */
     xSemaphoreGive(s_lock);
     xSemaphoreGive(s_scratch_lock);
 

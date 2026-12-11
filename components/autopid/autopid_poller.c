@@ -412,6 +412,7 @@ static void poller_task(void *arg)
 
         int64_t now = esp_timer_get_time();
         int64_t due = 0;
+        uint32_t gen = sched->gen; /* the tables this pick is from */
         /* grouped by bus: a round changes bus once per bus, not per row */
         int i = ap_sched_next_grouped(sched, cfg, classes, ap_bus_now(),
                                       ap_bus_since_us(), now, &due);
@@ -597,9 +598,10 @@ static void poller_task(void *arg)
         uint16_t streak = 0;
 
         ap_core_lock();
-        ap_sched_ran(sched, cfg, i, esp_timer_get_time(), ok);
+        /* nothing is recorded for a pick the tables were replaced under */
+        bool same = ap_sched_ran_of(sched, cfg, gen, i, esp_timer_get_time(), ok);
 
-        if (!ok && (is_pid || is_filter))
+        if (same && !ok && (is_pid || is_filter))
         {
             streak = sched->slots[i].fail_streak;
 

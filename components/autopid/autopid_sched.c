@@ -90,6 +90,10 @@ void ap_sched_reset(ap_sched_t *st, const ap_config_t *cfg, int64_t now_us)
     }
 
     memset(st->group_holds, 0, sizeof(st->group_holds)); /* 2026-12-03 */
+
+    /* armed for other tables than before: a row picked from those is not
+       one of these, whatever its index (2026-12-11, ap_sched_ran_of) */
+    st->gen++;
 }
 
 bool ap_sched_entry_group_off(const ap_sched_t *st, const ap_config_t *cfg,
@@ -416,4 +420,21 @@ void ap_sched_ran(ap_sched_t *st, const ap_config_t *cfg, int i,
     /* period 0 = high-fidelity: due immediately; the last_run_us
        tiebreak in ap_sched_next round-robins several max-rate entries */
     st->slots[i].due_us = now_us + period;
+}
+
+bool ap_sched_ran_of(ap_sched_t *st, const ap_config_t *cfg, uint32_t gen,
+                     int i, int64_t now_us, bool ok)
+{
+    /* The poller asks a row outside the lock (a request takes tens of
+       milliseconds, a slow one seconds). When the tables were replaced
+       meanwhile, entry i is another row, or beyond the new tables' end:
+       its turn and its fail streak are not this run's to set (2026-12-11:
+       the run's reading went into another parameter's place the same way) */
+    if (gen != st->gen)
+    {
+        return false;
+    }
+
+    ap_sched_ran(st, cfg, i, now_us, ok);
+    return true;
 }

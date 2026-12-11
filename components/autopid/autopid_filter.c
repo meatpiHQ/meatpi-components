@@ -66,6 +66,7 @@
 
 #include "autopid_bus.h"
 #include "autopid_chain_private.h"
+#include "autopid_poller.h"
 #include "autopid_private.h"
 #include "autopid_runner_private.h"
 
@@ -489,8 +490,15 @@ bool ap_flt_publish(const ap_filter_t *f, uint16_t i, const ap_param_t *prm,
         return false;           /* plausibility clamp, like the PID path */
     }
 
-    ap_cache_put(f->param_start + i, value, now_us);
-    ap_events_param(prm, f->param_start + i, f->group, value);
+    if (!ap_cache_put(f->gen, f->param_start + i, value, now_us))
+    {
+        /* a window opened for the tables before (2026-12-11,
+           autopid_cache.c): counted, not stored, not announced */
+        ap_core_stats()->late_readings++;
+        return false;
+    }
+
+    ap_events_param(prm, f->gen, f->param_start + i, f->group, value);
     return true;
 }
 

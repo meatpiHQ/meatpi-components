@@ -117,6 +117,7 @@ typedef struct
                                              0 = the car's OBD protocol     */
     uint8_t       bus_rate;               /* that bus's bit rate code, 0 =
                                              its own (ap_bus_rate_parse)    */
+    uint32_t      gen;                    /* its tables' (ap_sched_t.gen)   */
 } ap_pid_t;
 
 /** The scheduling class of a row (autopid_j1939.h has the words). */
@@ -165,6 +166,7 @@ typedef struct
                                              CUSTOM (2026-11-14)            */
     uint16_t param_start;
     uint16_t param_count;
+    uint32_t gen;                         /* its tables' (ap_sched_t.gen)   */
 } ap_filter_t;
 
 typedef struct
@@ -208,6 +210,10 @@ typedef struct
     /* the type's init carries a word the OBD chip stores (autopid_bus.h):
        its rows on the car's protocol are not asked while it does */
     bool    type_held[3];
+    /* the tables' generation (2026-12-11): ap_sched_reset() counts it and
+       every row carries it, so a row copied out before the tables were
+       replaced is known: its reading and its turn are of the old tables */
+    uint32_t gen;
 } ap_sched_t;
 
 #define AP_SCHED_BACKOFF_STREAK 3  /* fails before backing off             */
@@ -279,6 +285,11 @@ int ap_sched_group_hold(ap_sched_t *st, int g, bool take);
 /** Record a run of entry @p i: reschedule + fail-streak bookkeeping. */
 void ap_sched_ran(ap_sched_t *st, const ap_config_t *cfg, int i,
                   int64_t now_us, bool ok);
+/** The same for an entry picked under generation @p gen: nothing is
+ *  recorded, and false, when the tables were replaced since (index @p i
+ *  names another row now, or none). */
+bool ap_sched_ran_of(ap_sched_t *st, const ap_config_t *cfg, uint32_t gen,
+                     int i, int64_t now_us, bool ok);
 
 /** Entry @p i is on by its own switch and waits for its group, which is
  *  switched off (at start, or by an automation). */
@@ -302,8 +313,9 @@ bool ap_sched_entry_enabled(const ap_sched_t *st, const ap_config_t *cfg,
 #ifndef AUTOPID_HOST_TEST
 #include "cJSON.h"
 void  ap_cache_init(void);
-void  ap_cache_clear(void);
-void  ap_cache_put(uint16_t slot, double value, int64_t ts_us);
+/* the slots are those of generation `gen`'s tables; a put of another's: false */
+void  ap_cache_clear(uint32_t gen);
+bool  ap_cache_put(uint32_t gen, uint16_t slot, double value, int64_t ts_us);
 bool  ap_cache_get(uint16_t slot, double *value, int64_t *ts_us);
 cJSON *ap_cache_snapshot(const ap_config_t *cfg);
 cJSON *ap_cache_detail(const ap_config_t *cfg);
@@ -362,8 +374,8 @@ void ap_core_set_type_held(int type, bool held); /* ap_sched_t.type_held */
 /* event_manager glue (autopid_events.c: Phase 3) */
 void ap_events_register(void);              /* sources/action/values     */
 void ap_events_reset(void);                 /* clear emission memory     */
-void ap_events_param(const ap_param_t *prm, uint16_t slot, int group,
-                     double value);         /* on-change + min interval  */
+void ap_events_param(const ap_param_t *prm, uint32_t gen, uint16_t slot,
+                     int group, double value); /* on-change + min interval */
 void ap_events_external(const char *name, const char *unit, double value,
                         bool changed);      /* injected value → sink+event */
 void ap_events_pid_failed(const char *name, uint16_t streak);

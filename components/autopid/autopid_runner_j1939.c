@@ -66,6 +66,7 @@ static const char *TAG = "autopid";
 typedef struct
 {
     uint32_t count;
+    uint32_t gen; /* the tables (ap_pid_t.gen) of the row that wrote it */
     uint8_t  sa;
     bool     seen;
 } row_mark_t;
@@ -221,6 +222,14 @@ bool ap_runner_run_j1939(const ap_pid_t *pid, int pid_index,
     }
 
     row_mark_t *m = &s_mark[pid_index];
+
+    if (m->gen != pid->gen)
+    {
+        /* written by a row of other tables (a look that was under way as
+           the tables were replaced): not this row's memory */
+        m->seen = false;
+        m->gen = pid->gen;
+    }
 
     if (m->seen && m->count == info.count && m->sa == info.sa)
     {

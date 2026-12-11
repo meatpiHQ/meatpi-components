@@ -37,6 +37,7 @@ idf_component_register(
          "test_dtc_db_lb.c"
          "test_dtc_db_names.c"
          "test_hs.c"
+         "test_table_gen.c"
          "${comp_dir}/autopid_proto.c"
          "${comp_dir}/autopid_resp_precan.c"
          "${comp_dir}/autopid_sched.c"

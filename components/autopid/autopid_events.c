@@ -51,6 +51,8 @@ typedef struct
     double  value;
     int64_t last_emit_us;
     bool    valid;
+    uint32_t gen;               /* the tables' generation it is about: in
+                                   the padding, the pool does not grow    */
 } ap_emit_slot_t;
 
 static ap_emit_slot_t s_emit[AP_MAX_PARAMS] EXT_RAM_BSS_ATTR;
@@ -69,11 +71,21 @@ void ap_events_reset(void)
     memset(s_emit, 0, sizeof(s_emit));
 }
 
-void ap_events_param(const ap_param_t *prm, uint16_t slot, int group,
-                     double value)
+void ap_events_param(const ap_param_t *prm, uint32_t gen, uint16_t slot,
+                     int group, double value)
 {
     ap_emit_slot_t *e = &s_emit[slot % AP_MAX_PARAMS];
     int64_t now = esp_timer_get_time();
+
+    /* what the slot remembers of other tables is not about this parameter
+       (2026-12-11): the reset comes with the tables, from another task, and
+       a reading stored just in front of it writes here just behind it. The
+       poller's task is the only writer, so the stamp settles it */
+    if (e->gen != gen)
+    {
+        e->valid = false;
+        e->gen = gen;
+    }
 
     if (s_value_sink != NULL)
     {

@@ -36,6 +36,7 @@
 #include "battery_monitor.h"
 #include "expression_parser.h"
 
+#include "autopid_poller.h"
 #include "autopid_private.h"
 
 static const char *TAG = "autopid";
@@ -101,8 +102,18 @@ bool ap_runner_publish(const ap_pid_t *pid, const ap_param_t *params,
             continue;
         }
 
-        ap_cache_put(pid->param_start + i, value, now);
-        ap_events_param(prm, pid->param_start + i, pid->group, value);
+        if (!ap_cache_put(pid->gen, pid->param_start + i, value, now))
+        {
+            /* the tables were replaced while this row was out (2026-12-11,
+               autopid_cache.c): the reading is of a table that is gone, and
+               its place is another parameter's now, or nobody's. Counted,
+               not stored, not announced */
+            ap_core_stats()->late_readings++;
+            continue;
+        }
+
+        ap_events_param(prm, pid->gen, pid->param_start + i, pid->group,
+                        value);
         any = true;
     }
 

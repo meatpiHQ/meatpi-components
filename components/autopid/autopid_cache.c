@@ -48,6 +48,20 @@ static ap_slot_t s_cache[AP_MAX_PARAMS] EXT_RAM_BSS_ATTR;
 static SemaphoreHandle_t s_lock;
 static StaticSemaphore_t s_lock_buf; /* internal: FreeRTOS object */
 
+/* The generation of the tables whose parameters the slots hold (the
+ * scheduler's count, ap_sched_t.gen), set with every clear, under s_lock.
+ *
+ * 2026-12-11: the poller copies a row, asks the car outside the core's lock
+ * and stores the value when the reply is in. A table that arrived in between
+ * (Apply Configuration, a profile import, a restore) cleared the slots, and
+ * the late value was stored behind the clear: at the old row's position,
+ * which may be another parameter of the new tables, judged by the old row's
+ * limits; a parameter nobody answers kept it (bench: a filter on an ID
+ * nobody sends showed the old table's value in 17 of 20 table changes). A
+ * put now names the generation of its row and stores nothing when the slots
+ * belong to other tables. */
+static uint32_t s_gen;
+
 /* External injected values (GPS etc.): small, name-keyed, config-agnostic.
  * Shares s_lock with the slot cache. */
 #define AP_MAX_EXTERNAL 12
@@ -74,10 +88,11 @@ void ap_cache_init(void)
     memset(s_ext, 0, sizeof(s_ext));
 }
 
-void ap_cache_clear(void)
+void ap_cache_clear(uint32_t gen)
 {
     xSemaphoreTake(s_lock, portMAX_DELAY);
     memset(s_cache, 0, sizeof(s_cache));
+    s_gen = gen;
     /* s_ext is NOT cleared: external samples (GPS) are config-independent,
      * a config reload must not blank the last known position */
     xSemaphoreGive(s_lock);
@@ -174,18 +189,28 @@ bool ap_ext_get(const char *name, double *value, int64_t *ts_us)
     return found;
 }
 
-void ap_cache_put(uint16_t slot, double value, int64_t ts_us)
+bool ap_cache_put(uint32_t gen, uint16_t slot, double value, int64_t ts_us)
 {
     if (slot >= AP_MAX_PARAMS)
     {
-        return;
+        return false;
     }
 
     xSemaphoreTake(s_lock, portMAX_DELAY);
-    s_cache[slot].value = value;
-    s_cache[slot].ts_us = ts_us;
-    s_cache[slot].valid = true;
+
+    /* the same lock as the clear's: a put is either in front of the clear,
+       which wipes it, or behind it, where it is known for an old one */
+    bool ours = (gen == s_gen);
+
+    if (ours)
+    {
+        s_cache[slot].value = value;
+        s_cache[slot].ts_us = ts_us;
+        s_cache[slot].valid = true;
+    }
+
     xSemaphoreGive(s_lock);
+    return ours;
 }
 
 bool ap_cache_get(uint16_t slot, double *value, int64_t *ts_us)

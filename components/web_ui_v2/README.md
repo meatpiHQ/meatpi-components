@@ -999,22 +999,25 @@ one. `filterTable(type)` in `web/index.html` builds the list of one tab:
   stops Apply on the page (2026-11-23, below). The listen time is
   held to 50..60000. Opened: Group, Cycle (ms) with the group's rate as
   the placeholder, and the parameter table of a PID (switch, name,
-  expression, unit, live value, remove), `Add parameter`.
+  expression, unit, live value, since 2026-12-11 the arrow of the Class,
+  Min and Max line, remove), `Add parameter`.
 - **Kept as stored.** A row is never rewritten by being shown: a
   parameter's `mux_expr` / `mux_val` (a DBC file's multiplexed signal, named
-  in the expression field's tooltip), `class`, `min`, `max`, and a filter in
-  a shape the page does not know go back as they came.
+  in the expression field's tooltip), its `class`, `min` and `max` while
+  nobody edits them in their line (2026-12-11, below), and a filter in a
+  shape the page does not know go back as they came.
 - **A new filter** (`tbl.add()`): `NewFilter`, no ID yet, 1000 ms listen,
   a 5000 ms cycle, one parameter reading `B0` under a name no row of the
   tables has. The two figures are the 4.x firmware's: it listened for up
   to 1.1 s, which catches a frame sent once a second (the window ends at
   the first frame anyway), and read a parameter every 5 s when no period
   was given.
-- **What the 4.x page had and this one does not:** Class, Min Value and
-  Max Value per parameter (kept as stored here, as for a PID's
-  parameters, which have no such fields either), a period per parameter
+- **What the 4.x page had and this one does not:** a period per parameter
   (a filter's Cycle here) and a destination per parameter (Data
-  Destinations sends the whole parameter set).
+  Destinations sends the whole parameter set). Its Class, Min Value and
+  Max Value per parameter had no field here until 2026-12-11 (kept as
+  stored, as for a PID's parameters); they are a line of their own since
+  (below).
 - **Test** (`testFilter()`): `POST /api/autopid/test` with `filter` (the ID,
   the listen time, the expressions with their mux fields). The dialog is
   the PID's (`testModal()`, shared since this date): the exchange, the
@@ -1032,6 +1035,56 @@ one. `filterTable(type)` in `web/index.html` builds the list of one tab:
 Probe: `tools/webui_preview/probe_can_filters.mjs` (86 checks); on the
 device `.\test.ps1 canfilters`, whose page leg is
 `tools/testbench/obd/can_filters_page.mjs`.
+
+**2026-12-11, Class, Min and Max of a parameter, for the PIDs and the CAN
+filters alike.** Ali, on a CAN filter of his own: "looks like we don't have
+class, unit and others like PIDs parameters?". No list of the page had a
+field for a parameter's `class`, `min` or `max`: a profile, the scan (the
+SAE table) or a DBC file brought them, the page sent them back as stored,
+and a row typed in by hand could not get them. The 4.x page had the three
+as columns of every parameter. From the mock-up (what each of the five
+lists carries today, beside two ways to show the fields) he chose the
+second line on demand.
+
+- **The arrow** (`prmMore(pr, std)`, called by `pidRow` and `fltRow`).
+  Every parameter row of the PID lists (Standard, Vehicle Specific, Custom)
+  and of the CAN filters lists ends in a small arrow in front of the remove
+  button. It opens a line under the row with Class, Min, Max and an info
+  button. The arrow is in the primary colour (`.more.set`) when the
+  parameter has a limit or a class other than `none`, and its tooltip then
+  names them ("Show Class, Min and Max of this parameter: Class speed, Min
+  0, Max 250"). The line's fields are built at its first opening, so a list
+  of many rows carries no hidden fields, and it stays open when the list is
+  built again (`prmOpen`, a WeakSet of the parameter objects).
+- **Class** is a text field that suggests the classes a car's values have
+  (`PRM_CLASSES`, one `datalist#prm-classes` for the page) and takes any
+  other word: Home Assistant has many more, the integration checks the
+  word, the firmware does not. Stored without blanks and in lower case; an
+  emptied field removes the key.
+- **Min and Max** are number fields (`step="any"`), stored as numbers; an
+  emptied field removes the key. Min above Max marks both fields ("every
+  value would be outside"); the table is still sent, the device takes it.
+- **A field nobody touched goes back as stored.** A profile writes its
+  limits as strings (`"0"`, `"105"`) and a class `"none"`; both stay so
+  until the field is edited. Opening and closing a line stages nothing. A
+  parameter's `type` (a profile's `binary_sensor`) has no field and stays
+  as stored.
+- **The bubble** (`PRM_INFO`) says what the three do: the class is the
+  sensor's kind in Home Assistant and the dashboard tile's icon, Min and
+  Max are the tile's range, and a decoded value outside them is dropped (a
+  custom or vehicle-specific PID, a J1939 group, a CAN filter) or, for a
+  standard OBD PID, set to the limit (the autopid component's
+  `autopid_bounds.c`). The standard text goes to a standard row that is no
+  J1939 group (`type==="std"&&!isPgn(pd)`).
+- **Layout.** The parameter grid has a 30 px column for the arrow
+  (`.prm`); the line (`.prm-more`) wraps a label with its field
+  (`.pf`) and is one row high from 1024 px, the page's fixed viewport, up.
+
+Probe: `tools/webui_preview/probe_param_class.mjs` (60 checks; on the page
+before the change it stops at the first one: no arrow). On the device: the
+legs p8 and p9 of the page leg of `.\test.ps1 canfilters` (a filter's
+class and limits typed on the unit's own page are on the unit as numbers,
+a reading above Max is dropped, a standard PID is set to its limit).
 
 **2026-12-02, a reply that was not whole (GitHub issue #1114).** A PID reads
 160 frames of a reply now (1280 bytes), and the test route answers `cut`

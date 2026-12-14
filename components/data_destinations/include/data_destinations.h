@@ -88,7 +88,10 @@ esp_err_t data_destinations_stop(void);
  * link state and one entry per configured destination with its counters
  * (`success`, `fail`, `skipped_offline`, `consecutive_failures`,
  * `backoff_s`, `next_in_s`, `last_status`, `last_error[_time]`,
- * `last_ok_time`): secrets are never included. Caller frees.
+ * `last_ok_time`), and for the two "when to send" rules of a row
+ * (2026-12-14) `car_online` at the top and per entry `only_car_online`,
+ * `only_on_change`, `skipped_car_silent`, `skipped_unchanged`: secrets are
+ * never included. Caller frees.
  */
 esp_err_t data_destinations_status(cJSON **out);
 

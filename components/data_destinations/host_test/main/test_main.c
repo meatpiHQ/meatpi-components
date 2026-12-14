@@ -473,6 +473,146 @@ static void test_sched_skip_network_counts_no_backoff(void)
     TEST_ASSERT_TRUE(dd_sched_due(&st, 11000000));
 }
 
+/* ---- "when to send" (2026-12-14) ---------------------------------------------- */
+
+/* both rules are off unless the row says so: a stored table from before
+   that day sends every period as it did */
+static void test_parse_when_to_send(void)
+{
+    TEST_ASSERT_EQUAL(ESP_OK, parse("{\"name\":\"d1\"}"));
+    TEST_ASSERT_FALSE(s_d.only_car_online);
+    TEST_ASSERT_FALSE(s_d.only_on_change);
+    TEST_ASSERT_EQUAL(ESP_OK, parse("{\"name\":\"d2\","
+                                    "\"only_car_online\":true}"));
+    TEST_ASSERT_TRUE(s_d.only_car_online);
+    TEST_ASSERT_FALSE(s_d.only_on_change);
+    TEST_ASSERT_EQUAL(ESP_OK, parse("{\"name\":\"d3\","
+                                    "\"only_on_change\":true}"));
+    TEST_ASSERT_FALSE(s_d.only_car_online);
+    TEST_ASSERT_TRUE(s_d.only_on_change);
+    /* a value that is no boolean is ignored, like every other optional key */
+    TEST_ASSERT_EQUAL(ESP_OK, parse("{\"name\":\"d4\","
+                                    "\"only_car_online\":\"yes\","
+                                    "\"only_on_change\":1}"));
+    TEST_ASSERT_FALSE(s_d.only_car_online);
+    TEST_ASSERT_FALSE(s_d.only_on_change);
+}
+
+/* the print is FNV-1a (64 bit) of the snapshot's text: equal values give
+   an equal print, one moved value another one */
+static void test_data_print(void)
+{
+    const char *a = "{\"EngineRPM\":800,\"VehicleSpeed\":0}";
+    const char *b = "{\"EngineRPM\":801,\"VehicleSpeed\":0}";
+
+    TEST_ASSERT_EQUAL_HEX64(0xcbf29ce484222325ULL, dd_data_print(""));
+    TEST_ASSERT_EQUAL_HEX64(0xcbf29ce484222325ULL, dd_data_print(NULL));
+    TEST_ASSERT_EQUAL_HEX64(0xaf63dc4c8601ec8cULL, dd_data_print("a"));
+    TEST_ASSERT_EQUAL_HEX64(dd_data_print(a), dd_data_print(a));
+    TEST_ASSERT_TRUE(dd_data_print(a) != dd_data_print(b));
+}
+
+/* the field report of 2026-12-14: with both rules off a silent car and
+   unchanged values still send (the behavior every stored table keeps) */
+static void test_gate_rules_off_always_send(void)
+{
+    dd_dest_t d;
+    dd_state_t st;
+
+    memset(&d, 0, sizeof(d));
+    memset(&st, 0, sizeof(st));
+    st.have_print = true;
+    st.sent_print = 7;
+    TEST_ASSERT_EQUAL(DD_GATE_SEND, dd_gate(&d, &st, false, 7));
+    TEST_ASSERT_EQUAL(DD_GATE_SEND, dd_gate(&d, &st, true, 7));
+}
+
+static void test_gate_only_car_online(void)
+{
+    dd_dest_t d;
+    dd_state_t st;
+
+    memset(&d, 0, sizeof(d));
+    memset(&st, 0, sizeof(st));
+    d.only_car_online = true;
+    TEST_ASSERT_EQUAL(DD_GATE_CAR_SILENT, dd_gate(&d, &st, false, 0));
+    TEST_ASSERT_EQUAL(DD_GATE_SEND, dd_gate(&d, &st, true, 0));
+    /* the values do not matter to this rule */
+    st.have_print = true;
+    st.sent_print = 7;
+    TEST_ASSERT_EQUAL(DD_GATE_SEND, dd_gate(&d, &st, true, 7));
+}
+
+static void test_gate_only_on_change(void)
+{
+    dd_dest_t d;
+    dd_state_t st;
+
+    memset(&d, 0, sizeof(d));
+    memset(&st, 0, sizeof(st));
+    d.only_on_change = true;
+    /* nothing delivered yet (a start, the lap after a link outage): send,
+       also when the print happens to be the zero the state starts with */
+    TEST_ASSERT_EQUAL(DD_GATE_SEND, dd_gate(&d, &st, true, 0));
+    TEST_ASSERT_EQUAL(DD_GATE_SEND, dd_gate(&d, &st, true, 7));
+    st.have_print = true;
+    st.sent_print = 7;
+    TEST_ASSERT_EQUAL(DD_GATE_UNCHANGED, dd_gate(&d, &st, true, 7));
+    TEST_ASSERT_EQUAL(DD_GATE_SEND, dd_gate(&d, &st, true, 8));
+    /* the car's state does not matter to this rule */
+    TEST_ASSERT_EQUAL(DD_GATE_UNCHANGED, dd_gate(&d, &st, false, 7));
+}
+
+/* both rules: the car comes first, a silent car is never "unchanged" */
+static void test_gate_both_rules(void)
+{
+    dd_dest_t d;
+    dd_state_t st;
+
+    memset(&d, 0, sizeof(d));
+    memset(&st, 0, sizeof(st));
+    d.only_car_online = true;
+    d.only_on_change = true;
+    st.have_print = true;
+    st.sent_print = 7;
+    TEST_ASSERT_EQUAL(DD_GATE_CAR_SILENT, dd_gate(&d, &st, false, 7));
+    TEST_ASSERT_EQUAL(DD_GATE_CAR_SILENT, dd_gate(&d, &st, false, 8));
+    TEST_ASSERT_EQUAL(DD_GATE_UNCHANGED, dd_gate(&d, &st, true, 7));
+    TEST_ASSERT_EQUAL(DD_GATE_SEND, dd_gate(&d, &st, true, 8));
+    TEST_ASSERT_EQUAL(DD_GATE_SEND, dd_gate(NULL, &st, false, 7));
+    TEST_ASSERT_EQUAL(DD_GATE_SEND, dd_gate(&d, NULL, false, 7));
+}
+
+/* a lap a rule held back: its own counter, the next lap a period away, no
+   failure and no backoff; a lap that sends books nothing here */
+static void test_sched_skip_gate_counts_no_backoff(void)
+{
+    dd_state_t st;
+
+    memset(&st, 0, sizeof(st));
+    dd_sched_skip_gate(&st, DD_GATE_SEND, 5, 1000000);
+    TEST_ASSERT_EQUAL_UINT32(0, st.skipped_car);
+    TEST_ASSERT_EQUAL_UINT32(0, st.skipped_same);
+    TEST_ASSERT_EQUAL_INT64(0, st.next_due_us);
+    dd_sched_skip_gate(&st, DD_GATE_CAR_SILENT, 5, 1000000);
+    dd_sched_skip_gate(&st, DD_GATE_CAR_SILENT, 5, 6000000);
+    TEST_ASSERT_EQUAL_UINT32(2, st.skipped_car);
+    TEST_ASSERT_EQUAL_UINT32(0, st.skipped_same);
+    TEST_ASSERT_EQUAL_INT64(11000000, st.next_due_us);
+    dd_sched_skip_gate(&st, DD_GATE_UNCHANGED, 1, 11000000);
+    TEST_ASSERT_EQUAL_UINT32(2, st.skipped_car);
+    TEST_ASSERT_EQUAL_UINT32(1, st.skipped_same);
+    TEST_ASSERT_EQUAL_INT64(12000000, st.next_due_us);
+    TEST_ASSERT_EQUAL_UINT32(0, st.skipped_offline);
+    TEST_ASSERT_EQUAL_UINT32(0, st.skipped_network);
+    TEST_ASSERT_EQUAL_UINT32(0, st.fail);
+    TEST_ASSERT_EQUAL_UINT32(0, st.consec_failures);
+    TEST_ASSERT_EQUAL_UINT32(0, st.backoff_ms);
+    TEST_ASSERT_FALSE(dd_sched_due(&st, 11999999));
+    TEST_ASSERT_TRUE(dd_sched_due(&st, 12000000));
+    dd_sched_skip_gate(NULL, DD_GATE_CAR_SILENT, 5, 0); /* no crash */
+}
+
 void tearDown(void)
 {
 }
@@ -502,5 +642,12 @@ void app_main(void)
     RUN_TEST(test_sched_rate_limited);
     RUN_TEST(test_abrp_pacer);
     RUN_TEST(test_abrp_coverage);
+    RUN_TEST(test_parse_when_to_send);
+    RUN_TEST(test_data_print);
+    RUN_TEST(test_gate_rules_off_always_send);
+    RUN_TEST(test_gate_only_car_online);
+    RUN_TEST(test_gate_only_on_change);
+    RUN_TEST(test_gate_both_rules);
+    RUN_TEST(test_sched_skip_gate_counts_no_backoff);
     UNITY_END();
 }

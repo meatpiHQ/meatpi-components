@@ -36,7 +36,10 @@
  * through the pure scheduler (success resets backoff; the 3rd
  * consecutive failure starts doubling the interval from 10 s up to
  * max(8 x period, 60 s)). Failures log ONCE per outage at W (the
- * transition), recoveries at I; attempts at D (§10).
+ * transition), recoveries at I; attempts at D (§10). A row's own "when to
+ * send" rules (2026-12-14, data_destinations_gate.c) come after the links:
+ * a lap they hold back is skipped the same way. The status document is
+ * built in data_destinations_status.c.
  *
  * STACK RULE (found on the bench 2026-09-19: the first build overflowed
  * the MAIN task's stack in _start): the applied table is ~10 KB, so it is
@@ -97,6 +100,8 @@ static dd_dest_t s_work EXT_RAM_BSS_ATTR;
 static bool s_offline_logged[DD_MAX];
 /* ... and for the "not on a selected network" ones (2026-11-08) */
 static bool s_network_logged[DD_MAX];
+/* ... and for the rule "only while the car answers" (2026-12-14) */
+static bool s_car_logged[DD_MAX];
 
 /* the device-wide ABRP pacer (poster task only): the start of the last
    ABRP request, the requests (rows and Tests alike) that waited for the
@@ -194,6 +199,24 @@ bool dd_state_get(size_t i, dd_state_t *out)
     return true;
 }
 
+const dd_state_t *dd_state_peek(size_t i)
+{
+    return i < DD_MAX ? &s_state[i] : NULL;
+}
+
+bool dd_poster_running(void)
+{
+    return s_task != NULL;
+}
+
+void dd_abrp_pacer_get(int64_t *last_start_us, uint32_t *waits,
+                       uint32_t *waited_ms)
+{
+    *last_start_us = s_abrp_last_start_us;
+    *waits = s_abrp_waits;
+    *waited_ms = s_abrp_waited_ms;
+}
+
 /* ---- the poster --------------------------------------------------------------- */
 
 static bool link_up(dd_type_t type)
@@ -206,8 +229,70 @@ static bool link_up(dd_type_t type)
     return dev_status_manager_any_set(DEV_STATUS_NETWORK_CONNECTED_MASK);
 }
 
+/** The print of autopid's values now (dd_data_print); false when the
+ *  snapshot could not be made. */
+static bool values_print(uint64_t *out)
+{
+    cJSON *snap = NULL;
+
+    if (autopid_snapshot(&snap) != ESP_OK || snap == NULL)
+    {
+        return false;
+    }
+
+    char *text = cJSON_PrintUnformatted(snap);
+
+    cJSON_Delete(snap);
+
+    if (text == NULL)
+    {
+        return false;
+    }
+
+    *out = dd_data_print(text);
+    cJSON_free(text);
+    return true;
+}
+
+/** The row's "when to send" rules on a lap that is due with its links up
+ *  (2026-12-14): true = held back, booked and stored. @p print receives the
+ *  print of the values the lap saw, kept by the row after a delivery. The
+ *  car rule logs one I line per transition, like a link. */
+static bool rules_hold(size_t i, const dd_dest_t *d, dd_state_t *st,
+                       int64_t now, uint64_t *print)
+{
+    bool car = !d->only_car_online || autopid_ecu_online();
+
+    if (d->only_on_change && car && !values_print(print))
+    {
+        st->have_print = false; /* no values to compare: this lap sends */
+    }
+
+    dd_gate_t gate = dd_gate(d, st, car, *print);
+    bool silent = gate == DD_GATE_CAR_SILENT;
+
+    if (d->only_car_online && silent != s_car_logged[i])
+    {
+        s_car_logged[i] = silent;
+        ESP_LOGI(TAG, "%s: %s", d->name,
+                 silent ? "the car is silent: sending waits"
+                        : "the car answers again");
+    }
+
+    if (gate == DD_GATE_SEND)
+    {
+        return false;
+    }
+
+    dd_sched_skip_gate(st, gate, d->period_s, now);
+    dd_config_lock();
+    s_state[i] = *st;
+    dd_config_unlock();
+    return true;
+}
+
 /** One destination's lap (d = the poster's PSRAM working copy): skip
- *  (link down), or deliver + book. */
+ *  (link down, another network, a rule of the row), or deliver + book. */
 static void run_one(size_t i, const dd_dest_t *d, bool forced,
                     data_destinations_result_t *res)
 {
@@ -232,6 +317,7 @@ static void run_one(size_t i, const dd_dest_t *d, bool forced,
         }
 
         dd_sched_skip(&st, d->period_s, now);
+        st.have_print = false; /* the lap after the outage sends */
 
         if (!s_offline_logged[i])
         {
@@ -267,6 +353,7 @@ static void run_one(size_t i, const dd_dest_t *d, bool forced,
         }
 
         dd_sched_skip_network(&st, d->period_s, now);
+        st.have_print = false;
 
         if (!s_network_logged[i])
         {
@@ -288,6 +375,15 @@ static void run_one(size_t i, const dd_dest_t *d, bool forced,
     {
         ESP_LOGI(TAG, "%s: on a selected network again", d->name);
         s_network_logged[i] = false;
+    }
+
+    /* the row's own rules: wait for the car, wait for a change. A Test is
+       never held back */
+    uint64_t print = 0;
+
+    if (!forced && rules_hold(i, d, &st, now, &print))
+    {
+        return;
     }
 
     if (d->type == DD_TYPE_ABRP)
@@ -327,6 +423,14 @@ static void run_one(size_t i, const dd_dest_t *d, bool forced,
     {
         dd_format_utc(st.last_ok_time);
         st.last_error[0] = '\0';
+
+        if (d->only_on_change && !forced)
+        {
+            /* the print was taken BEFORE the payload was built: a value
+               that moved in between is sent once more, never lost */
+            st.sent_print = print;
+            st.have_print = true;
+        }
 
         if (st.ever_tried && !st.was_ok)
         {
@@ -464,151 +568,6 @@ static void poster_task(void *arg)
 }
 
 /* ---- public surface ---------------------------------------------------------- */
-
-esp_err_t data_destinations_status(cJSON **out)
-{
-    if (out == NULL)
-    {
-        return ESP_ERR_INVALID_ARG;
-    }
-
-    *out = NULL;
-
-    if (!s_configured)
-    {
-        return ESP_ERR_INVALID_STATE;
-    }
-
-    cJSON *o = cJSON_CreateObject();
-
-    if (o == NULL)
-    {
-        return ESP_ERR_NO_MEM;
-    }
-
-    cJSON_AddBoolToObject(o, "running", s_task != NULL);
-    cJSON_AddBoolToObject(o, "network", dev_status_manager_any_set(
-                                            DEV_STATUS_NETWORK_CONNECTED_MASK));
-    cJSON_AddBoolToObject(o, "mqtt", mqtt_manager_connected());
-
-    /* the station's network (2026-11-08): what "active on" is compared
-       against; "" without a station session */
-    {
-        char ssid[33] = "";
-
-        (void)wifi_manager_get_sta_ssid(ssid, sizeof(ssid));
-        cJSON_AddStringToObject(o, "ssid", ssid);
-    }
-
-    cJSON *pace = cJSON_AddObjectToObject(o, "abrp_pacer");
-
-    if (pace != NULL)
-    {
-        int64_t age_s = s_abrp_last_start_us > 0
-                            ? (esp_timer_get_time() - s_abrp_last_start_us)
-                                  / 1000000
-                            : -1;
-
-        cJSON_AddNumberToObject(pace, "gap_ms", DD_ABRP_MIN_GAP_MS);
-        cJSON_AddNumberToObject(pace, "waits", (double)s_abrp_waits);
-        cJSON_AddNumberToObject(pace, "waited_ms", (double)s_abrp_waited_ms);
-        cJSON_AddNumberToObject(pace, "last_request_age_s", (double)age_s);
-    }
-
-    cJSON *arr = cJSON_CreateArray();
-    int64_t now = esp_timer_get_time();
-
-    /* borrow the table under the lock: no 10 KB copy on the httpd stack */
-    dd_config_lock();
-    cJSON_AddBoolToObject(o, "enabled", s_cfg.enabled);
-
-    for (size_t i = 0; arr != NULL && i < s_cfg.n; i++)
-    {
-        const dd_dest_t *d = &s_cfg.dest[i];
-        const dd_state_t *st = &s_state[i];
-        cJSON *e = cJSON_CreateObject();
-
-        if (e == NULL)
-        {
-            break;
-        }
-
-        cJSON_AddStringToObject(e, "name", d->name);
-        cJSON_AddStringToObject(e, "type", dd_type_str(d->type));
-        cJSON_AddBoolToObject(e, "enabled", d->enabled);
-        cJSON_AddStringToObject(e, "url", d->url);
-        cJSON_AddNumberToObject(e, "period_s", (double)d->period_s);
-        cJSON_AddStringToObject(e, "auth", dd_auth_str(d->auth));
-        cJSON_AddBoolToObject(e, "has_token", d->auth_token[0] != '\0');
-        cJSON_AddBoolToObject(e, "has_api_key", d->api_key[0] != '\0');
-        cJSON_AddStringToObject(e, "cert_set", d->cert_set);
-        cJSON_AddStringToObject(e, "networks", d->networks);
-        cJSON_AddBoolToObject(e, "on_network",
-                              wifi_manager_sta_on_network(d->networks));
-        cJSON_AddNumberToObject(e, "success", (double)st->success);
-        cJSON_AddNumberToObject(e, "fail", (double)st->fail);
-        cJSON_AddNumberToObject(e, "skipped_offline",
-                                (double)st->skipped_offline);
-        cJSON_AddNumberToObject(e, "skipped_network",
-                                (double)st->skipped_network);
-        cJSON_AddNumberToObject(e, "consecutive_failures",
-                                (double)st->consec_failures);
-        cJSON_AddNumberToObject(e, "backoff_s",
-                                (double)(st->backoff_ms / 1000));
-
-        int64_t in_us = st->next_due_us > now ? st->next_due_us - now : 0;
-
-        cJSON_AddNumberToObject(e, "next_in_s",
-                                (double)(in_us / 1000000));
-        cJSON_AddNumberToObject(e, "last_status", st->last_status);
-        cJSON_AddStringToObject(e, "last_error", st->last_error);
-        cJSON_AddStringToObject(e, "last_error_time", st->last_error_time);
-        cJSON_AddStringToObject(e, "last_ok_time", st->last_ok_time);
-        cJSON_AddBoolToObject(e, "full_sent", st->settings_sent);
-        cJSON_AddItemToArray(arr, e);
-    }
-
-    dd_config_unlock();
-
-    if (arr != NULL)
-    {
-        cJSON_AddItemToObject(o, "destinations", arr);
-    }
-
-    *out = o;
-    return ESP_OK;
-}
-
-esp_err_t data_destinations_abrp_coverage(cJSON **out)
-{
-    if (out == NULL)
-    {
-        return ESP_ERR_INVALID_ARG;
-    }
-
-    *out = NULL;
-
-    cJSON *snap = NULL;
-
-    if (autopid_snapshot(&snap) != ESP_OK || snap == NULL)
-    {
-        snap = cJSON_CreateObject();
-    }
-
-    cJSON *o = dd_abrp_coverage(snap);
-
-    cJSON_Delete(snap);
-
-    if (o == NULL)
-    {
-        return ESP_ERR_NO_MEM;
-    }
-
-    cJSON_AddNumberToObject(o, "period_floor_s", DD_ABRP_MIN_PERIOD_S);
-    cJSON_AddNumberToObject(o, "request_gap_ms", DD_ABRP_MIN_GAP_MS);
-    *out = o;
-    return ESP_OK;
-}
 
 esp_err_t data_destinations_test(const char *name,
                                  data_destinations_result_t *out)

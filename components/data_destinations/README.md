@@ -26,7 +26,7 @@ stays with the rules engine (`event_manager` `timer.tick` →
 |---|---|
 | `data_destinations_init()` | Settings (`data_destinations`) + log descriptors. No I/O. |
 | `data_destinations_start()` / `_stop()` | The poster task (PSRAM stack, 32 KB); refuses `ESP_ERR_INVALID_STATE` when unconfigured (§4.3 step 5). |
-| `data_destinations_status(&json)` | The `/api/destinations` document: `enabled`, `running`, `network`, `mqtt` + per destination `name,type,enabled,url,period_s,auth,has_token,has_api_key,cert_set,success,fail,skipped_offline,consecutive_failures,backoff_s,next_in_s,last_status,last_error,last_error_time,last_ok_time,full_sent`. Secrets never appear. |
+| `data_destinations_status(&json)` | The `/api/destinations` document: `enabled`, `running`, `network`, `mqtt`, `car_online` (the car answers: what the rule `only_car_online` waits for) + per destination `name,type,enabled,url,period_s,auth,has_token,has_api_key,cert_set,only_car_online,only_on_change,success,fail,skipped_offline,skipped_car_silent,skipped_unchanged,consecutive_failures,backoff_s,next_in_s,last_status,last_error,last_error_time,last_ok_time,full_sent`. Secrets never appear. |
 | `data_destinations_abrp_coverage(&json)` | The `/api/destinations/abrp` document: `present` (ABRP fields the live snapshot provides), `missing` (`{field, parameter}`: the autopid name that would fill each high-priority field), `period_floor_s`, `request_gap_ms`. |
 | `data_destinations_test(name, &result)` | Deliver once now on the poster's stack (SYNCHRONOUS, ≤ 20 s): `ok`, HTTP `status`, `elapsed_ms`, `error`. `ESP_ERR_NOT_FOUND` / `_INVALID_STATE` (busy or poster down) / `_TIMEOUT`. |
 | `data_destinations_register_http()` / `_register_cli()` | Own routes (§6e14) / the `destinations` command (self-registered on settings apply behind `cli`, §6b). |
@@ -59,6 +59,41 @@ stays with the rules engine (`event_manager` `timer.tick` →
   <names>` and the options panel's dropdown with check boxes lists the
   station networks under Settings > WiFi (a stored name that is not
   configured any more is listed struck through).
+- **When to send (2026-12-14, Ali: "option per destination", "also add on
+  data change, data change does not include timestamp").** autopid's
+  snapshot keeps the last value of every parameter for as long as the
+  device runs, so a row sends those values every period under a new
+  `timestamp`, also after the car stopped answering (a field report: a van
+  whose battery stays charged with the engine off, so neither the sleep
+  nor autopid's voltage pause begins; on the bench 299 messages in 299 s
+  of a silent car, all 30 values unchanged). Two rules per row, both OFF by
+  default (a row without them sends as it always did), decided by the pure
+  `data_destinations_gate.c` for a lap that is due with its links up:
+  - `only_car_online`: send only while the car answers
+    (`autopid_ecu_online()`: the poller runs and a poll was answered or a
+    CAN filter frame caught within the last 30 s; false while autopid is
+    paused). A lap with a silent car is a **skipped lap** of its own
+    (`skipped_car_silent`), one I line per transition (`<name>: the car is
+    silent: sending waits` / `the car answers again`); the status
+    document's `car_online` says what the rule sees and the UI's row chip
+    reads `Waiting for the car`. After a start the row waits for the car's
+    first answer.
+  - `only_on_change`: send only when a value changed since the row's last
+    delivery. The comparison is a 64-bit FNV-1a print (`dd_data_print()`)
+    of the snapshot's text BEFORE `timestamp` is added: the same values
+    whatever the row's type builds from them (the `config` and `status`
+    blocks of an HTTP push are not values). A lap without a change counts
+    in `skipped_unchanged`. The first lap after a start, after a link
+    outage and after a network the row is not active on always sends; a
+    failed delivery is not remembered, so its retry sends. The print is
+    taken before the payload is built: a value that moves in between is
+    sent once more, never lost.
+
+  With both on the car rule is asked first (a silent car is never
+  "unchanged"). A held lap is never a failure and never a backoff, and a
+  Test is never held back. A receiver that expects a message every period
+  (an `expire_after` in Home Assistant) sees a held row's values expire:
+  leave the rule off for such a receiver, or take the expiry away there.
 - **Backoff (pure, host-tested).** A delivery that fails (transport
   error, non-2xx, ABRP `status != ok`) counts in `fail` +
   `consecutive_failures`; from the 3rd consecutive failure the interval
@@ -174,6 +209,8 @@ make the order non-critical).
 | `retain` | bool | true | MQTT retained publish |
 | `full_first` | bool | true | HTTP(S): the config+status push once |
 | `networks` | ≤ 199 | `""` | "active on" (2026-11-08): `""` = every network, else the station networks' names separated by commas (the row sends only while the station is on one of them; an added key with a default, no version bump) |
+| `only_car_online` | bool | false | "when to send" (2026-12-14): send only while the car answers (an answer within the last 30 s); off = every period, also with the car off (an added key with a default, no version bump) |
+| `only_on_change` | bool | false | "when to send" (2026-12-14): a period in which no value changed is skipped; the `timestamp` is not a value (an added key with a default, no version bump) |
 
 `on_validate` = the pure parser: an ENABLED entry without a URL, an
 `https` entry with an `http://` URL, ABRP without `auth_token`, bearer/
@@ -189,11 +226,13 @@ array rows by `name` (rows may be reordered or deleted), then by index.
 |---|---|
 | `data_destinations_core.c` | PURE: item parse/normalize, scheduler + backoff, percent-encoding, URL compose, `~/` expansion |
 | `data_destinations_abrp.c` | PURE: the ABRP tlm map, form body, `APIKEY` header value, response verdict |
-| `data_destinations.c` | lifecycle, config/state caches, the poster task, status + test |
+| `data_destinations_gate.c` | PURE: the "when to send" rules (the print of the values, the decision of a due lap, the booking of a held lap) |
+| `data_destinations.c` | lifecycle, config/state caches, the poster task, test |
+| `data_destinations_status.c` | the `/api/destinations` and `/api/destinations/abrp` documents |
 | `data_destinations_post.c` | payload builders + the MQTT / HTTP(S) / ABRP deliveries |
 | `data_destinations_settings.c` | field table, on_validate, on_apply |
 | `data_destinations_http.c` | `/api/destinations`, `/api/destinations/test` |
-| `data_destinations_cli.c` | `destinations [-t <name>]` |
+| `data_destinations_cli.c` | `destinations [-t <name>]`: the table with its counters (a row with a rule prints `send while_car_answers on_change  car_silent N  unchanged N`) |
 
 ## Memory footprint (estimated 2026-09-19)
 
@@ -216,9 +255,17 @@ counters are RAM only.
 
 ## Testing
 
-- Host: `.\test.ps1 host data_destinations`, 22 Unity tests
+- Host: `.\test.ps1 host data_destinations`, 29 Unity tests
   (`host_test/README.md`; the `networks` parse and the network skip since
-  2026-11-08).
+  2026-11-08, the two "when to send" rules since 2026-12-14).
+- Bench (when to send, 2026-12-14): `.\test.ps1 destrules`
+  (`tools/testbench/system/dest_rules_bench.py`, `DEST RULES PASS`): four
+  HTTP rows at once (no rule, `only_car_online`, `only_on_change`, both)
+  while ECU sim v2 answers, one value moves, it goes silent and answers
+  again: the row without rules keeps sending, the car rule stops within
+  the 30 s window and resumes, the change rule sends one message per
+  change, held laps are counted and never failures, Test still delivers;
+  two planned restarts.
 - Bench (the networks, 2026-11-08): `.\test.ps1 destnets`
   (`tools/testbench/system/dest_networks_bench.py`, `DEST NETWORKS PASS`):
   a row and the Home Assistant webhook restricted to another network wait

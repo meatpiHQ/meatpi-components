@@ -107,6 +107,16 @@ static int cmd_destinations(int argc, char **argv)
                            d->networks, (unsigned)st.skipped_network);
         }
 
+        /* "when to send" (2026-12-14): the row's rules and what they held */
+        if (d->only_car_online || d->only_on_change)
+        {
+            cmdline_printf("      send%s%s  car_silent %u  unchanged %u\n",
+                           d->only_car_online ? " while_car_answers" : "",
+                           d->only_on_change ? " on_change" : "",
+                           (unsigned)st.skipped_car,
+                           (unsigned)st.skipped_same);
+        }
+
         if (st.last_error[0])
         {
             cmdline_printf("      last_err %s (%s)\n", st.last_error,

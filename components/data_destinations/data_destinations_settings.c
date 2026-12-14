@@ -67,6 +67,11 @@ static const settings_field_t DEST_ITEMS[] =
        (Settings > WiFi) the row sends on, names separated by commas; an
        added key with a default, no version bump */
     SETTINGS_STR         ("networks",       DD_NETS_LEN - 1, ""),
+    /* "when to send" (2026-12-14): send only while the car answers, and
+       only when a value changed since the last delivery; both off = every
+       period, as before. Added keys with a default, no version bump */
+    SETTINGS_BOOL        ("only_car_online", false),
+    SETTINGS_BOOL        ("only_on_change",  false),
 };
 
 static const settings_field_t FIELDS[] =

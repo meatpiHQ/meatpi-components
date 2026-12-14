@@ -896,13 +896,26 @@ a chip down with wire notes, a chip left on V2.3.22, and a self-test pass).
 - **Automate > Data destinations.** One status chip per row in a fixed
   column with a fixed vocabulary (`Not applied yet`, `Destinations
   paused`, `Paused`, `Waiting for <names>`, `Failing · retry in N s`,
-  `Waiting for network` / `the broker`, `Sending · N`, `Waiting for the
-  first send`), the row's facts as a muted line under its topic or URL
-  (`.dest-sub`), Options as a named button, the options as a panel
-  (`.dest-panel`: Active on first, the type's rows, the Delivery counters
-  last), the Links row with a banner while a link is down, a restart notice
-  while a saved table is not running yet, Test disabled on a row that is
-  not applied. Probe: `probe_destinations.mjs`.
+  `Waiting for network` / `the broker`, `Waiting for the car`, `Sending ·
+  N`, `Waiting for the first send`), the row's facts as a muted line under
+  its topic or URL (`.dest-sub`), Options as a named button, the options as
+  a panel (`.dest-panel`: Active on first, the type's rows, the two "when
+  to send" switches, the Delivery counters last), the Links row with a
+  banner while a link is down, a restart notice while a saved table is not
+  running yet, Test disabled on a row that is not applied. Probe:
+  `probe_destinations.mjs`.
+- **When to send (2026-12-14, Ali: option A of the mock-up, two
+  switches).** Every type's options carry `Only while the car answers`
+  (`only_car_online`) and `Only when a value changed` (`only_on_change`)
+  above Delivery, both off on a new row, each with its help line; a row
+  with a rule on names it in its facts line (`while the car answers`, `on
+  change`; the facts line ends in an ellipsis where the column is too
+  narrow for it and carries the whole text as its hover text since then:
+  it was cut off without one); with the car rule on and `car_online` false in the status the
+  chip reads `Waiting for the car` (its bubble says that nothing answered
+  for 30 s and that sending starts again with the next answer), after the
+  waits for the broker and the network; the Delivery block gains `Skipped,
+  car silent` and `Skipped, no change`.
 - **Active on.** `networkPicker()` (beside `certSetPicker`) is a dropdown
   that reads like a select and opens a list with check boxes: All networks
   first, the station networks under Settings > WiFi (`wifiNetworkNames()`:

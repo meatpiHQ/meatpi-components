@@ -110,6 +110,10 @@ typedef struct
                                                "" = every network, else the
                                                WiFi networks' names, comma-
                                                separated                    */
+    bool      only_car_online;              /* "when to send" (2026-12-14):
+                                               only while the car answers   */
+    bool      only_on_change;               /* ... and only when a value
+                                               changed since the last send  */
 } dd_dest_t;
 
 /** The applied table. */
@@ -128,6 +132,13 @@ typedef struct
     uint32_t skipped_offline;   /* due laps skipped: link/broker down     */
     uint32_t skipped_network;   /* due laps skipped: not on a selected
                                    network (2026-11-08)                   */
+    uint32_t skipped_car;       /* due laps skipped: the car is silent
+                                   (only_car_online, 2026-12-14)          */
+    uint32_t skipped_same;      /* due laps skipped: no value changed
+                                   (only_on_change, 2026-12-14)           */
+    uint64_t sent_print;        /* dd_data_print() of the last delivery   */
+    bool     have_print;        /* false = the next lap sends whatever
+                                   the values are (start, a link outage)  */
     uint32_t consec_failures;
     uint32_t backoff_ms;        /* 0 = none                               */
     int64_t  next_due_us;       /* 0 = due now                            */
@@ -201,6 +212,37 @@ void dd_sched_skip(dd_state_t *st, uint32_t period_s, int64_t now_us);
  *  no backoff, like a down link. */
 void dd_sched_skip_network(dd_state_t *st, uint32_t period_s,
                            int64_t now_us);
+
+/* ---- PURE "when to send" rules (data_destinations_gate.c, 2026-12-14) ----- */
+
+/** What the two rules of a row say about a lap that is due. */
+typedef enum
+{
+    DD_GATE_SEND = 0,     /* deliver                                        */
+    DD_GATE_CAR_SILENT,   /* only_car_online and the car does not answer    */
+    DD_GATE_UNCHANGED,    /* only_on_change and no value changed            */
+} dd_gate_t;
+
+/**
+ * The print of a snapshot's values: FNV-1a (64 bit) over the JSON text of
+ * the autopid snapshot BEFORE `timestamp` is added, so the time never counts
+ * as a change. NULL reads as the empty text.
+ */
+uint64_t dd_data_print(const char *snapshot_json);
+
+/**
+ * Decide a due lap of @p d. @p car_online is `autopid_ecu_online()`, @p print
+ * the dd_data_print() of the values now (both read only for the rule that
+ * needs them). The car rule comes first: a silent car is never "unchanged".
+ * With both rules off the answer is always DD_GATE_SEND.
+ */
+dd_gate_t dd_gate(const dd_dest_t *d, const dd_state_t *st, bool car_online,
+                  uint64_t print);
+
+/** Book a lap held back by a rule: its counter, the next lap a period away,
+ *  no failure and no backoff. DD_GATE_SEND books nothing. */
+void dd_sched_skip_gate(dd_state_t *st, dd_gate_t gate, uint32_t period_s,
+                        int64_t now_us);
 
 /** RFC 3986 percent-encoding (unreserved chars pass). false when @p out
  *  is too small. */
@@ -277,8 +319,21 @@ int dd_config_find(const char *name);
 /** Copy destination @p i's runtime state (~250 B). */
 bool dd_state_get(size_t i, dd_state_t *out);
 
+/** Destination @p i's runtime state in place, for the status document
+ *  (data_destinations_status.c): valid while the config lock is held only,
+ *  NULL when out of range. */
+const dd_state_t *dd_state_peek(size_t i);
+
 /** UTC ISO8601 into a DD_TS_LEN buffer. */
 void dd_format_utc(char out[DD_TS_LEN]);
+
+/** True while the poster task runs. */
+bool dd_poster_running(void);
+
+/** The device-wide ABRP pacer's counters, for the status document:
+ *  @p last_start_us 0 = no ABRP request yet. */
+void dd_abrp_pacer_get(int64_t *last_start_us, uint32_t *waits,
+                       uint32_t *waited_ms);
 
 /* ---- transports (data_destinations_post.c) -------------------------------- */
 

@@ -39,8 +39,10 @@ events too, so consumers don't poll.
 
 The chip driver is the **vendored espressif/icm42670 2.1.0**:
 `icm42670/` with `PROVENANCE.md`: the managed component's mandatory
-`sensor_hub` dependency doesn't compile on IDF v6, so the (otherwise
-untouched) driver lives here minus the hub glue. Both detectors are
+`sensor_hub` dependency doesn't compile on IDF v6, so the driver lives
+here minus the hub glue, and with one more local change since
+2026-12-14: its two I2C transfers have a time limit of 100 ms (upstream
+passes none, "A chip that stops answering" below). Both detectors are
 implemented in `imu_manager.c` via the driver's raw register access (it
 has no WoM/APEX API). SMD recipe per DS-000451 v1.0: accel LP 50 Hz →
 DMP SRAM reset → `DMP_INIT_EN` (self-clears, polled) →
@@ -65,7 +67,7 @@ apart.
 | Call | Behavior |
 |---|---|
 | `imu_manager_init()` | Settings + log descriptors. No bus traffic. |
-| `imu_manager_start()` | Chip probe (WHO_AM_I), WoM config, INT GPIO ISR, activity task. `ESP_ERR_INVALID_STATE` when unconfigured. |
+| `imu_manager_start()` | Chip probe (WHO_AM_I), WoM config, INT GPIO ISR, activity task. `ESP_ERR_INVALID_STATE` when unconfigured. A chip that does not answer: an error within about half a second (every transfer has a time limit since 2026-12-14), never a wait. |
 | `imu_manager_activity()` | STATIONARY / ACTIVE / UNKNOWN (debounced). |
 | `imu_manager_subscribe(q)` / `unsubscribe(q)` | Attach/detach an event queue (see Events above). |
 | `imu_manager_register_http()` | `GET /api/imu` → `{activity, accel{x,y,z} g, temp °C}`: HTTP_API.md §6e; main wires it. |
@@ -95,6 +97,55 @@ apart.
   positives; high = robust but "reduces detection rate, especially for
   transport use cases", hence default 0 for a car device.
 
+## A chip that stops answering (2026-12-14)
+
+Until this day the vendored driver gave its transfers no time limit.
+With SDA or SCL of the shared bus held low the I2C controller reports
+its first time-outs and then raises nothing, so the first transfer of
+`imu_manager_start()` never returned: the firmware's boot stopped there
+(no LED, no WiFi, no access point) for as long as the line stayed low.
+The poll task makes the same call five times a second, so a line that
+went low later would have stopped that task with the bus taken. Shown on
+the bench by holding each line low from the pads; the stack of the
+stopped boot ended in `icm42670_read()`.
+
+- **Every transfer ends after 100 ms** (`ICM42670_XFER_TIMEOUT_MS`, the
+  limit the LED controller and the clock always had).
+- **At the start:** a chip that does not answer fails the start with an
+  E line within about half a second (five tries of the identity read),
+  and the boot goes on without motion sensing (standard §4.3).
+  `i2c_bus_start()`, which main calls first, has by then named a held
+  line and latched the fault code `i2c_bus_stuck` (the `i2c_bus` README).
+- **While running:** after five failed polls in a row (about 1.5 s) the
+  chip counts as lost. One W line says so, `i2c_bus_check()` is asked
+  whether a line is held (its E line and fault code), and from then on
+  the chip is asked once per 30 s: a failed poll takes the bus for up to
+  100 ms, and the LED and the clock wait behind it. The task
+  keeps its 200 ms tick, so the activity state still times out on time;
+  with no motion events it settles on STATIONARY.
+- **Back:** at the first answer the chip is set up again as at a start
+  (it may have lost its setup with its supply), then one I line. A setup
+  that fails keeps the chip lost.
+
+The counting is in `imu_manager_policy.c` (`imu_policy_on_poll()`,
+`imu_policy_poll_due()`: pure, host-tested, wrap-safe).
+
+## Tests
+
+- **Host** (`host_test`, 15 cases): the activity state machine, the WOM
+  publish gate, the chip's link state (lost after five failures in a
+  row, an answer resets the count, one retry per 30 s, back at the first
+  answer, clock wrap, the activity time-out while lost) and the settings
+  migrations.
+- **Target** (`test_apps`, `.\test.ps1 target imu_manager`): the unit's
+  own chip with the bus lines forced by the app, one step per boot: a
+  line that goes low while running (lost, the fault code, a read that
+  returns, back with the setup restored), SDA and then SCL low from
+  before the bus exists (the start returns with an error), and a chip
+  (the LED controller) cut off in the middle of a read (freed by the bus
+  clear, no fault).
+  Its README has the markers.
+
 ## Settings (`"imu_manager"`, version 3, field table)
 
 `cli` (bool, default true): register this component's console command(s) with cmdline_manager on the settings boot apply (reboot-to-apply). Ownership: the component registers its own commands, main wires nothing (2026-07-05).
@@ -122,7 +173,7 @@ defaults. v1→v2 and v2→v3 both verified LIVE on the bench device.
 - `imu_manager.c`: lifecycle, dual-detector bring-up, ISR/task, event
   fan-out, settings.
 - `imu_manager_policy.c`: PURE activity state machine + WOM publish
-  gate (host-tested, incl. clock wrap).
+  gate + the chip's link state (host-tested, incl. clock wrap).
 - `imu_manager_settings.c`: PURE migrations (host-tested).
 - `icm42670/`: vendored driver (Apache-2.0, see PROVENANCE.md).
 

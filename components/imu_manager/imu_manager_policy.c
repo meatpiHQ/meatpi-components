@@ -23,7 +23,8 @@
 /**
  * @file imu_manager_policy.c
  * @brief PURE activity state machine: motion events + injected time in,
- *        stationary/active out. No I2C, no RTOS; host-testable.
+ *        stationary/active out; and the chip's link state: poll results
+ *        in, "lost" / "back" out. No I2C, no RTOS; host-testable.
  */
 #include "imu_manager_private.h"
 
@@ -39,6 +40,9 @@ void imu_policy_init(imu_policy_t *p, uint32_t stationary_after_ms,
     p->wom_throttle_ms = wom_throttle_ms;
     p->last_wom_pub_ms = now_ms;
     p->wom_pub_primed = false;
+    p->last_poll_ms = now_ms;
+    p->poll_fails = 0;
+    p->link_lost = false;
 }
 
 int imu_policy_on_motion(imu_policy_t *p, uint32_t now_ms)
@@ -70,4 +74,33 @@ bool imu_policy_wom_gate(imu_policy_t *p, uint32_t now_ms)
     p->wom_pub_primed = true;
     p->last_wom_pub_ms = now_ms;
     return true;
+}
+
+bool imu_policy_poll_due(const imu_policy_t *p, uint32_t now_ms)
+{
+    return !p->link_lost ||
+           (uint32_t)(now_ms - p->last_poll_ms) >= IMU_LINK_RETRY_MS;
+}
+
+imu_link_change_t imu_policy_on_poll(imu_policy_t *p, bool ok,
+                                     uint32_t now_ms)
+{
+    p->last_poll_ms = now_ms;
+
+    if (ok)
+    {
+        bool was_lost = p->link_lost;
+
+        p->poll_fails = 0;
+        p->link_lost = false;
+        return was_lost ? IMU_LINK_BACK : IMU_LINK_SAME;
+    }
+
+    if (!p->link_lost && ++p->poll_fails >= IMU_LINK_LOST_AFTER)
+    {
+        p->link_lost = true;
+        return IMU_LINK_LOST;
+    }
+
+    return IMU_LINK_SAME;
 }

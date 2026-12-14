@@ -106,7 +106,8 @@ static uint32_t s_pub_drops;
 /* ---- detector task (POLLING: meatpi's call: nothing here is time-
  * critical, and polling avoids ISR complexity entirely. INT_STATUS2
  * LATCHES the WOM/SMD bits until read, so a 200 ms poll misses nothing;
- * worst-case detection latency is one tick.) ---------------------------------- */
+ * worst-case detection latency is one tick.) A chip that stops answering
+ * is asked less often (imu_manager_private.h, the chip's link). ---------------- */
 
 /** Fan one event out to every subscriber; zero-timeout, drop-and-count. */
 static void publish(imu_manager_event_type_t type, uint8_t wom_axes,
@@ -135,6 +136,27 @@ static void publish(imu_manager_event_type_t type, uint8_t wom_axes,
     xSemaphoreGive(s_sub_lock);
 }
 
+static esp_err_t detectors_configure(void);
+
+/** The chip stopped answering, or answers again: said once each. A held
+ *  bus line is the bus's to name and to latch (i2c_bus_check). */
+static void link_report(imu_link_change_t change, esp_err_t err)
+{
+    if (change == IMU_LINK_LOST)
+    {
+        bool bus_stuck = (i2c_bus_check() != ESP_OK);
+
+        ESP_LOGW(TAG, "the IMU stopped answering (%s%s): no motion events, "
+                 "asking again every %d s", esp_err_to_name(err),
+                 bus_stuck ? ", an I2C line is held low" : "",
+                 IMU_LINK_RETRY_MS / 1000);
+    }
+    else if (change == IMU_LINK_BACK)
+    {
+        ESP_LOGI(TAG, "the IMU answers again");
+    }
+}
+
 static void detector_task(void *arg)
 {
     (void)arg;
@@ -154,11 +176,28 @@ static void detector_task(void *arg)
         uint8_t status = 0;
         uint32_t now = esp_log_timestamp();
 
-        if (icm42670_read_register(s_dev, ICM42670_REG_INT_STATUS2,
-                                   &status) == ESP_OK)
+        if (imu_policy_poll_due(&s_policy, now))
         {
-            smd = (status & INT_STATUS2_SMD_INT) != 0;
-            wom_axes = status & INT_STATUS2_WOM_MASK;
+            esp_err_t err = icm42670_read_register(
+                s_dev, ICM42670_REG_INT_STATUS2, &status);
+
+            /* back after it was lost: it may have lost its setup with
+             * its supply, so it is set up as at a start; what it latched
+             * before that is stale, and a setup that fails keeps it lost */
+            if (err == ESP_OK && s_policy.link_lost)
+            {
+                err = detectors_configure();
+                status = 0;
+            }
+
+            if (err == ESP_OK)
+            {
+                smd = (status & INT_STATUS2_SMD_INT) != 0;
+                wom_axes = status & INT_STATUS2_WOM_MASK;
+            }
+
+            link_report(imu_policy_on_poll(&s_policy, err == ESP_OK, now),
+                        err);
         }
 
         if (wom_axes != 0 && imu_policy_wom_gate(&s_policy, now))

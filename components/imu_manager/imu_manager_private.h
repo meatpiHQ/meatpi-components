@@ -22,9 +22,10 @@
 
 /**
  * @file imu_manager_private.h
- * @brief Internal contracts: the PURE activity state machine (time
- *        injected, no RTOS), the PURE settings migration (both
- *        host-testable) and the boot-applied settings surface.
+ * @brief Internal contracts: the PURE activity state machine with the
+ *        chip's link state (time injected, no RTOS), the PURE settings
+ *        migration (both host-testable) and the boot-applied settings
+ *        surface.
  */
 #pragma once
 
@@ -69,6 +70,9 @@ typedef struct
     uint32_t wom_throttle_ms;   /* min gap between published WOM events  */
     uint32_t last_wom_pub_ms;
     bool     wom_pub_primed;    /* first WOM always publishes            */
+    uint32_t last_poll_ms;      /* the chip's link, below                */
+    uint8_t  poll_fails;        /* failed polls in a row                 */
+    bool     link_lost;
 } imu_policy_t;
 
 void imu_policy_init(imu_policy_t *p, uint32_t stationary_after_ms,
@@ -84,6 +88,31 @@ int imu_policy_on_tick(imu_policy_t *p, uint32_t now_ms);
  *  (Driving vibration fires WoM continuously: subscribers get at most
  *  one event per throttle window.) Wrap-safe. */
 bool imu_policy_wom_gate(imu_policy_t *p, uint32_t now_ms);
+
+/* ---- the chip's link (2026-12-14) -------------------------------------------
+ * A poll that fails costs up to the driver's time limit (100 ms) with the
+ * bus taken: the LED and the clock wait behind it. After
+ * IMU_LINK_LOST_AFTER failed polls in a row the chip counts as lost: it is
+ * then asked once per IMU_LINK_RETRY_MS, while the task keeps its tick so
+ * the activity state still times out on time. */
+#define IMU_LINK_LOST_AFTER 5
+#define IMU_LINK_RETRY_MS   30000
+
+typedef enum
+{
+    IMU_LINK_SAME = 0, /* nothing to say                                 */
+    IMU_LINK_LOST,     /* this poll made the chip count as lost          */
+    IMU_LINK_BACK,     /* the first answer after it was lost             */
+} imu_link_change_t;
+
+/** True when the chip is to be asked at this tick: always while it
+ *  answers, once per IMU_LINK_RETRY_MS while it is lost. Wrap-safe. */
+bool imu_policy_poll_due(const imu_policy_t *p, uint32_t now_ms);
+
+/** Account one poll (@p ok = the chip answered). Says once that the chip
+ *  is lost and once that it is back. */
+imu_link_change_t imu_policy_on_poll(imu_policy_t *p, bool ok,
+                                     uint32_t now_ms);
 
 /* event_manager glue (imu_manager_events.c) */
 void imu_events_register(void);

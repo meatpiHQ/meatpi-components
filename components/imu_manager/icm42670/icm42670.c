@@ -17,6 +17,11 @@
 
 #define I2C_CLK_SPEED 400000
 
+/* MeatPi (PROVENANCE.md): every transfer has a time limit. Upstream passes -1
+   (wait for ever): with SDA or SCL held low the I2C controller raises no
+   event, the caller never returned and the firmware's boot stopped here. */
+#define ICM42670_XFER_TIMEOUT_MS 100
+
 #define ALPHA                       0.97f        /*!< Weight of gyroscope */
 #define RAD_TO_DEG                  57.27272727f /*!< Radians to degrees */
 
@@ -365,7 +370,8 @@ static esp_err_t icm42670_write(icm42670_handle_t sensor, const uint8_t reg_star
     assert(data_len < 5);
     uint8_t write_buff[5] = {reg_start_addr};
     memcpy(&write_buff[1], data_buf, data_len);
-    return i2c_master_transmit(sens->i2c_handle, write_buff, data_len + 1, -1);
+    return i2c_master_transmit(sens->i2c_handle, write_buff, data_len + 1,
+                               ICM42670_XFER_TIMEOUT_MS);
 }
 
 static esp_err_t icm42670_read(icm42670_handle_t sensor, const uint8_t reg_start_addr, uint8_t *data_buf,
@@ -376,7 +382,8 @@ static esp_err_t icm42670_read(icm42670_handle_t sensor, const uint8_t reg_start
     assert(sens);
 
     /* Write register number and read data */
-    return i2c_master_transmit_receive(sens->i2c_handle, reg_buff, sizeof(reg_buff), data_buf, data_len, -1);
+    return i2c_master_transmit_receive(sens->i2c_handle, reg_buff, sizeof(reg_buff),
+                                       data_buf, data_len, ICM42670_XFER_TIMEOUT_MS);
 }
 
 esp_err_t icm42670_complimentory_filter(icm42670_handle_t sensor, const icm42670_value_t *const acce_value,

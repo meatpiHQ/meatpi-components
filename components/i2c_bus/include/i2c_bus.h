@@ -49,12 +49,52 @@
 extern "C" {
 #endif
 
+/** Bits of i2c_bus_lines_held(). */
+#define I2C_BUS_LINE_SDA 0x01
+#define I2C_BUS_LINE_SCL 0x02
+
+/** The device fault code latched while a line is held low (README). */
+#define I2C_BUS_FAULT_STUCK "i2c_bus_stuck"
+
 /** Create the master bus (no device traffic). */
 esp_err_t i2c_bus_init(void);
 
-/** Lifecycle uniformity (§3); passive component: both trivial. */
+/**
+ * Check both lines before the first transfer. Call it once, after
+ * dev_status_manager_start() and before any manager of a chip on the bus
+ * starts. A line found low gets one bus clear (up to nine clock pulses
+ * and a STOP, driven on the pads by hand: that frees a chip a reset cut
+ * off in the middle of a byte).
+ *
+ * @return ESP_OK with both lines free; ESP_ERR_INVALID_STATE without a
+ *         bus; ESP_FAIL with a line still held low (as i2c_bus_check()).
+ */
 esp_err_t i2c_bus_start(void);
+
+/** Lifecycle uniformity (§3): nothing to stop, the bus lives for good. */
 esp_err_t i2c_bus_stop(void);
+
+/**
+ * Which lines are held low: I2C_BUS_LINE_* bits, 0 = both free (and 0
+ * before init). A line counts as held when it reads low for 40 ms on
+ * end, far longer than any transfer keeps it low, so this is safe to call
+ * from any task while other tasks use the bus. Two free lines cost one
+ * read of each pin, a held line costs the 40 ms. Changes nothing.
+ */
+uint8_t i2c_bus_lines_held(void);
+
+/**
+ * i2c_bus_lines_held() with the consequences: a held line is named in one
+ * E line and latched as the fault I2C_BUS_FAULT_STUCK (the line and its
+ * GPIO in the detail). For a manager whose chip stopped answering. Safe
+ * from any task; no bus clear (other tasks' transfers may be running, and
+ * the driver clears the bus itself before the transfer that follows a
+ * time-out).
+ *
+ * @return ESP_OK with both lines free; ESP_ERR_INVALID_STATE without a
+ *         bus; ESP_FAIL with a line held low.
+ */
+esp_err_t i2c_bus_check(void);
 
 /** The one bus handle; NULL before init. */
 i2c_master_bus_handle_t i2c_bus_handle(void);

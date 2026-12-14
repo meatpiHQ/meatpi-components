@@ -168,8 +168,10 @@ bench weeks later.
   speed and the bring-up took its last resort, the reset line) and
   `obd_chip_damaged` (its stored identity reads as an error); sleep_manager
   latches `obd_chip_woke` (a nap found the chip awake after it had slept)
-  and `obd_chip_no_sleep` (six re-sleeps in a row failed). Their READMEs
-  say when exactly.
+  and `obd_chip_no_sleep` (six re-sleeps in a row failed). Since
+  2026-12-14 i2c_bus latches `i2c_bus_stuck` (a line of the shared I2C
+  bus is held low, at the start or when the IMU stops answering). Their
+  READMEs say when exactly.
 - Read/clear: `faults` / `faults -c` CLI, `GET /api/faults`,
   `POST /api/faults/clear`. `/api/status.health` carries the live
   counters (log E/W, flash ops via CONFIG_SPI_FLASH_ENABLE_COUNTERS,

@@ -1,0 +1,33 @@
+menu "IMU shaker"
+
+    config SHAKER_I2C_SDA_GPIO
+        int "TM6605 SDA GPIO"
+        default 5
+        help
+            The XIAO ESP32-S3's pad D4 (its default SDA).
+
+    config SHAKER_I2C_SCL_GPIO
+        int "TM6605 SCL GPIO"
+        default 6
+        help
+            The XIAO ESP32-S3's pad D5 (its default SCL).
+
+    config SHAKER_I2C_HZ
+        int "I2C clock, Hz"
+        default 100000
+        range 10000 400000
+
+    config SHAKER_TM6605_ADDR
+        hex "TM6605 I2C address (7 bit)"
+        default 0x2D
+        help
+            The datasheet prints 0x5A: that is the address byte of a
+            write (0x2D shifted left by one).
+
+    config SHAKER_LED_GPIO
+        int "LED lit while the motor is driven (-1: none)"
+        default 21
+        help
+            The XIAO ESP32-S3's user LED (active low).
+
+endmenu

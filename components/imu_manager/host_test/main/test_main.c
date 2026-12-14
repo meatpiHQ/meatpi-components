@@ -224,6 +224,9 @@ static void test_migrate_bad_input(void)
     cJSON_Delete(s);
 }
 
+/* the shaker firmware's pure layers: test_shaker.c */
+void run_shaker_tests(void);
+
 void app_main(void)
 {
     UNITY_BEGIN();
@@ -242,5 +245,6 @@ void app_main(void)
     RUN_TEST(test_link_does_not_touch_the_activity_state);
     RUN_TEST(test_migrate_v1_v2_keys_survive);
     RUN_TEST(test_migrate_bad_input);
+    run_shaker_tests();
     UNITY_END();
 }

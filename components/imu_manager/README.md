@@ -132,11 +132,12 @@ The counting is in `imu_manager_policy.c` (`imu_policy_on_poll()`,
 
 ## Tests
 
-- **Host** (`host_test`, 15 cases): the activity state machine, the WOM
-  publish gate, the chip's link state (lost after five failures in a
-  row, an answer resets the count, one retry per 30 s, back at the first
-  answer, clock wrap, the activity time-out while lost) and the settings
-  migrations.
+- **Host** (`host_test`, 31 cases, its README has the list): the
+  activity state machine, the WOM publish gate, the chip's link state
+  (lost after five failures in a row, an answer resets the count, one
+  retry per 30 s, back at the first answer, clock wrap, the activity
+  time-out while lost) and the settings migrations (15 cases); the pure
+  logic of the shaker's firmware (16 cases, since 2026-12-15).
 - **Target** (`test_apps`, `.\test.ps1 target imu_manager`): the unit's
   own chip with the bus lines forced by the app, one step per boot: a
   line that goes low while running (lost, the fault code, a read that
@@ -145,6 +146,18 @@ The counting is in `imu_manager_policy.c` (`imu_policy_on_poll()`,
   (the LED controller) cut off in the middle of a read (freed by the bus
   clear, no fault).
   Its README has the markers.
+- **Shaken on command** (`shaker`, since 2026-12-15): a second board (a
+  Seeed XIAO ESP32-S3 with an LRA motor on a TM6605 haptic driver) whose
+  motor is fixed to the unit's case. A bench plays knocks, bursts and
+  sustained vibration at known times and holds `imu.bump`, `imu.motion`
+  and `GET /api/imu` against the shaker's record: one bump per knock, the
+  500 ms gate, active while it lasts, stationary after `stationary_s`.
+  The firmware, the wiring, the command line and the scenarios:
+  `shaker/README.md`. The bench is in wican-fw (`.\test.ps1 imushake`,
+  `testing/imushake.md`). Its first run on a unit (2026-12-15) failed
+  with the motor's mount rattling: no PASS on a unit yet. That day the
+  unit reported no sustained motion for any pattern of this motor (the
+  record is on that page).
 
 ## Settings (`"imu_manager"`, version 3, field table)
 
@@ -176,6 +189,8 @@ defaults. v1→v2 and v2→v3 both verified LIVE on the bench device.
   gate + the chip's link state (host-tested, incl. clock wrap).
 - `imu_manager_settings.c`: PURE migrations (host-tested).
 - `icm42670/`: vendored driver (Apache-2.0, see PROVENANCE.md).
+- `shaker/`: the bench instrument's firmware, a project of its own for
+  another board (never part of the product's build).
 
 ## Memory
 

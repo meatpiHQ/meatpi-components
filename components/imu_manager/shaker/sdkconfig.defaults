@@ -1,0 +1,19 @@
+CONFIG_IDF_TARGET="esp32s3"
+
+# The board: Seeed XIAO ESP32-S3 (8 MB flash). Its USB-C port is the
+# chip's own USB Serial/JTAG: the command line, the log and the flash
+# path are all on it, with no button to press for a flash.
+CONFIG_ESPTOOLPY_FLASHSIZE_8MB=y
+CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y
+
+# The player schedules its steps on the tick: 1 ms.
+CONFIG_FREERTOS_HZ=1000
+
+# The command line runs on the main task (printf with the reply buffers).
+CONFIG_ESP_MAIN_TASK_STACK_SIZE=6144
+
+# A quiet start: the client reads the port right after a reset.
+CONFIG_BOOTLOADER_LOG_LEVEL_WARN=y
+CONFIG_LOG_DEFAULT_LEVEL_INFO=y
+# one call of the log's print function per line (shaker_console.c sends it whole)
+CONFIG_LOG_VERSION_1=y

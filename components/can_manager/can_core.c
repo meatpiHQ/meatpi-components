@@ -69,11 +69,10 @@ static const char *TAG = "can_core";
 static StaticSemaphore_t s_rx_exit_sem_buf;
 static SemaphoreHandle_t s_rx_exit_sem;
 
-/* esp_timer us immediately before the RX task's vTaskDelete(NULL).
- * can_core_init memsets the handle, so this cannot live there. The
- * 20 ms static-TCB settle is paid on the next start, and only for
- * however much of it is still left. */
-static int64_t s_rx_deleted_us;
+/* The RX task until deinit removed it: its TCB and stack are static, the next
+ * start takes them again (rx_task_remove()). Not in the handle: can_core_init
+ * memsets that. */
+static TaskHandle_t s_rx_task;
 
 /* RX task stack size (bytes) */
 #define CAN_CORE_RX_TASK_STACK   4096
@@ -256,8 +255,40 @@ static void can_rx_task(void *arg)
     {
         (void)xSemaphoreGive(s_rx_exit_sem);
     }
-    s_rx_deleted_us = esp_timer_get_time();
-    vTaskDelete(NULL);
+
+    while (true)
+    {
+        vTaskSuspend(NULL); /* rx_task_remove() deletes it from outside */
+    }
+}
+
+/** Remove the RX task that left its loop; its static TCB is free when this
+ * returns true. A task that deletes itself stays on the kernel's termination
+ * list until an idle task has run, and a flash write keeps both cores from
+ * that for tens of ms: the fixed 20 ms here before 2026-12-15 were not enough
+ * (bench: StoreProhibited in xTaskCreateStaticPinnedToCore at the second start
+ * in a row with a file being written). One that is suspended goes at once.
+ * @return false: it still runs (it hangs); it is left alone. */
+static bool rx_task_remove(uint32_t wait_ms)
+{
+    if (s_rx_task == NULL)
+    {
+        return true;
+    }
+
+    for (uint32_t ms = 0; eTaskGetState(s_rx_task) != eSuspended; ms++)
+    {
+        if (ms >= wait_ms)
+        {
+            return false;
+        }
+
+        vTaskDelay(pdMS_TO_TICKS(1) > 0 ? pdMS_TO_TICKS(1) : 1);
+    }
+
+    vTaskDelete(s_rx_task);
+    s_rx_task = NULL;
+    return true;
 }
 
 #endif /* ESP_PLATFORM */
@@ -276,6 +307,16 @@ elm327_err_t can_core_init(can_core_handle_t *handle,
     {
         return ELM327_ERR_INVALID_ARG;
     }
+
+#ifdef ESP_PLATFORM
+    if (!rx_task_remove(0))
+    {
+        /* it hung in the last deinit, which said so: no second task on its
+         * TCB and stack */
+        ESP_LOGE(TAG, "the last rx task has not ended: the node stays down");
+        return ELM327_ERR_CAN;
+    }
+#endif
 
     memset(handle, 0, sizeof(*handle));
     handle->config = *config;
@@ -313,23 +354,6 @@ elm327_err_t can_core_init(can_core_handle_t *handle,
         }
     }
 
-    /* s_rx_tcb is static. Reuse it only after the previous task's
-     * vTaskDelete has had 20 ms. can_stop must not pay this: the pin
-     * is already released, and a STIL retry starts hundreds of ms later. */
-    if (s_rx_deleted_us != 0)
-    {
-        int64_t remain_us = 20000 - (esp_timer_get_time() - s_rx_deleted_us);
-        if (remain_us > 0)
-        {
-            TickType_t ticks = pdMS_TO_TICKS((uint32_t)((remain_us + 999) / 1000));
-            if (ticks == 0)
-            {
-                ticks = 1;
-            }
-            vTaskDelay(ticks);
-        }
-    }
-
     TaskHandle_t task_hdl =
         xTaskCreateStaticPinnedToCore(can_rx_task, "can_core_rx",
                                       CAN_CORE_RX_TASK_STACK, handle,
@@ -344,6 +368,7 @@ elm327_err_t can_core_init(can_core_handle_t *handle,
         return ELM327_ERR_CAN;
     }
     handle->rx_task_handle = (void *)task_hdl;
+    s_rx_task = task_hdl;
 
 #else
     /* Host stub */
@@ -375,9 +400,9 @@ void can_core_deinit(can_core_handle_t *handle)
      * given s_rx_exit_sem. Taking the semaphore yields, so a deinit at
      * equal or higher priority cannot starve can_rx_task. If rx_exited
      * is already set, the give already happened: take it without waiting
-     * for another one. Do not vTaskDelay here. The 20 ms static-TCB
-     * settle lives in can_core_init, before s_rx_tcb is reused. The
-     * 2026-07-20 crash was can_drv_stop while a receive still blocked
+     * for another one. Do not vTaskDelay here: can_drv_stop releases the
+     * TX pin, and a script's can_stop wants it at once. The 2026-07-20
+     * crash was can_drv_stop while a receive still blocked
      * on the queue the driver was about to delete, so can_drv_stop runs
      * only after rx_exited, or after this 1 s hang timeout. */
     if (can_drv_rx_q != NULL)
@@ -409,6 +434,10 @@ void can_core_deinit(can_core_handle_t *handle)
         }
     }
     can_drv_stop(handle);
+
+    /* the pin is released: now the task, which suspended itself right behind
+     * the give */
+    (void)rx_task_remove(50);
 #endif
 
     memset(handle->clients, 0, sizeof(handle->clients));

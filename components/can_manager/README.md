@@ -402,11 +402,19 @@ an entry passes frames of its own kind only.
   start the bus while the device runs (`can_stop()` / `can_start()`), so
   stop() is no longer followed by a restart of the device every time:
   - stop() wakes the receive task with an event and waits for its exit on
-    a semaphore; it no longer waits out a 100 ms receive slice, and the
-    20 ms the task's static control block needs before it is reused are
-    spent at the next start, only as far as they are still owed (on the
+    a semaphore; it no longer waits out a 100 ms receive slice (on the
     bench a script's `can_stop()`, ten 2 ms pulses and `can_start()` are
     answered over HTTP 80 ms after the request).
+  - The receive task's control block and stack are static, and the next
+    start uses them again. Since 2026-12-15 the task suspends itself at
+    its end and stop() deletes it from outside (`rx_task_remove()`, after
+    the TX pin is released). Until then it deleted itself and the next
+    start waited 20 ms: a task that deletes itself stays on the kernel's
+    list of ended tasks until an idle task has run, a flash write keeps
+    both cores from that for longer, and the start then wrote over a
+    control block the kernel still had on its list. The unit crashed
+    (`StoreProhibited` in `xTaskCreateStaticPinnedToCore`) at the second
+    of 300 starts with files being written; since then 300 of 300.
   - `can_core_deinit` forgets every queue subscriber. A consumer that
     keeps its queue across stop / start registers ONE hook,
     `can_manager_on_bus_up(fn)`, called at the end of a start that

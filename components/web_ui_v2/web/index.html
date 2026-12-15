@@ -4967,7 +4967,19 @@ PAGES.automate=async(view,sub)=>{
         if(inp&&!btn){btn=h("button",{class:"btn sm vp-choose",type:"button",title:"Search the published vehicle profiles"},ic("car"),"Choose profile");
           inp.style.flex="1 1 320px";inp.style.width="auto";
           ctl.replaceChildren(h("div",{class:"rowflex",style:"gap:8px;flex-wrap:wrap"},inp,btn));}
-        if(btn)btn.onclick=()=>openPicker();}
+        if(btn)btn.onclick=()=>openPicker();
+        /* Share (2026-12-15, a user's request; Ali: the mock-up's option B): the tables as
+           they stand on this page, as the file the public list takes. The dialog is the
+           on-demand chunk web/share.js */
+        let sh=ctl&&ctl.querySelector(".vp-share");
+        if(btn&&!sh){sh=h("button",{class:"btn sm vp-share",type:"button",title:"Save this profile as a file for the public profile list"},ic("send"),"Share");btn.after(sh);}
+        if(sh)sh.onclick=async()=>{
+          const pids=k=>cfg.pids.filter(pd=>pidType(pd)===k),flts=k=>(cfg.filters||[]).filter(f=>fltKind(f)===k);
+          if(!["specific","custom"].some(k=>pids(k).length||flts(k).length))return toast("Nothing to share: there are no vehicle-specific and no custom PIDs","");
+          if(!PAGES.__share){sh.disabled=true;await loadScript("/ui/share.js");sh.disabled=false;}
+          if(!PAGES.__share)return toast("The Share dialog could not be loaded (/ui/share.js). Reload the page, or update the firmware","err");
+          PAGES.__share.open({name:(av&&av.vehicle)||"",init:(av&&av.specific_init)||"",customInit:(av&&av.custom_init)||"",
+            pids:pids("specific"),customPids:pids("custom"),filters:flts("specific"),customFilters:flts("custom"),cars:()=>picker.load()});};}
       /* file drop: the published file fills the picker, a single car is
          staged like a pick, a config export is loaded into the tables (all
          wait for Apply) */

@@ -1184,6 +1184,67 @@ row, which is why the second try worked.
   that dies with the connection is still read as the restart itself.
 
 Probe: `probe_diag.mjs` (46 checks).
+### Share: a vehicle profile as a file for the public list (2026-12-15)
+
+A user's request: the profile edited on the device as "a file ready to
+download for a pull request". Ali chose the mock-up's option B: check, then
+download (no account, no robot, nothing sent anywhere, nothing changed on
+the branch `main`). The button sits beside Choose profile on Automate >
+Parameters > Vehicle Specific and loads the on-demand chunk `web/share.js`
+(`PAGES.__share.open()`, 9.3 KB gzipped).
+
+The public list (`vehicle_profiles/**` and `.vehicle_profiles/params.json`
+on `main`) keeps a profile in another form than the device does: a PID's
+parameters are `{NAME: "expression"}`, and the unit, class, min and max come
+from the NAME's entry in `params.json`, for every car. Two things therefore
+go wrong without a word when a table is copied over by hand, and they are
+what the dialog settles before Download opens:
+
+- **A name the list does not know.** One of the list's names (with a
+  suggestion by the words and the unit, never chosen by itself), or a new
+  name with a description, a unit and a class. Three or more names that
+  differ in their number alone (Cell1 to Cell96) are one item, and the
+  list's numbered names that have room for them are offered
+  (HV_C_V_001 to 096).
+- **A unit that is not the list's** (mV here, V there): convert the
+  expression in the file, or say that the value is in the list's unit
+  already. `convert()` knows the plain scales and the two temperatures; for
+  anything else, or where the result would pass the firmware's 95
+  characters, it says that it cannot.
+
+What else is in the file, and what is not:
+
+- The browser saves `<make-model>.json`, and `params.json` as a whole with
+  the new entries in their places when a name is new. That second file is
+  the list's own text plus those lines, so the pull request shows only them.
+- Custom PIDs are offered and not ticked (ticked when the Vehicle Specific
+  tab is empty). A custom PID loses its tab, so the tab's init commands go
+  out ahead of its own (not on another bus, as on the device) and its RX ID
+  as the `ATCRA` it stands for.
+- Left out and named in the dialog: rows and parameters that are switched
+  off, J1939 groups, CAN filters on another bus (the list's schema has no
+  place for a filter's bus) and multiplexed signals. Standard PIDs never go
+  out.
+- A few published profiles have a name in two PIDs; the page's import calls
+  the second one `X_2` (`profileToPids()`). It goes out as `X` again, where
+  the list does have that name twice, and the dialog says so.
+- For a car that is in the list: what the file adds, changes and leaves out
+  against the published profile. The device keeps 63 characters of a
+  vehicle's name and four published names are longer, so a name that was cut
+  is filled in whole from the list.
+
+The two lists are read by the browser, not by the device. Without them the
+dialog says that names and units are not checked, and the file can be saved
+as it is.
+
+A profile of the list that is made with `extends` (seven today) comes out
+whole, not as the difference to its parent: the device has only the built
+form.
+
+Probe: `tools/webui_preview/probe_profile_share.mjs` (65 checks); with
+`--list` it runs against a checkout of `main`, where every published profile
+has to come out as it went in.
+
 ## Fault codes and the info bubble (2026-11-12)
 
 The device's fault codes (`GET /api/faults`: `boot_errors`, `internal_ram_low`,
@@ -1955,7 +2016,9 @@ and `backup.js` (the configuration backup cards of System > Maintenance,
 2026-10-11; a chunk that is not a page: the System page loads it and
 appends its cards), `fwupdate.js` (the Updates card of System > Firmware
 update, 2026-10-18, the same pattern), `diag.js` (the OBD chip and CAN
-self-test cards of System > Maintenance, 2026-10-28, the same pattern).
+self-test cards of System > Maintenance, 2026-10-28, the same pattern),
+`share.js` (the Share dialog of Automate > Parameters, 2026-12-15: loaded
+by its button).
 
 ## Firmware updates (2026-10-18, `internal/TASK_fw_update.md`)
 

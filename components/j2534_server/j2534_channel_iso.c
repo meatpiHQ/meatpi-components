@@ -170,6 +170,7 @@ static uint32_t session_open(j2534_channel_t *c, j2534_iso_session_t *s)
            holds, where a requester's session keeps four (2026-11-30: five
            single-frame answers within a millisecond lost the first) */
         .rx_unread    = UINT16_MAX,
+        .for_tester   = true, /* the CAN interface may be off (2026-12-15) */
     };
     esp_err_t err = can_isotp()->open(&cfg, &s->isotp);
 

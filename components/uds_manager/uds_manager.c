@@ -88,9 +88,16 @@ const char *uds_manager_backend_name(uds_backend_t b)
     }
 }
 
+/** The CAN interface as the settings have it: a node that is up for a
+ *  J2534 tester only (2026-12-15) is the tester's. */
+static bool can_interface_up(void)
+{
+    return can_manager_core_handle() != NULL && !can_manager_tester_only();
+}
+
 static const uds_transport_t *resolve_transport(void)
 {
-    bool can_up = (can_manager_core_handle() != NULL);
+    bool can_up = can_interface_up();
     /* fw ISO-TP needs the bus AND a registered provider (can_isotp.h) */
     bool isotp_ok = can_up && (can_isotp() != NULL);
     /* ... and `auto` needs a node that may TALK: the native node listens
@@ -303,7 +310,7 @@ void uds_manager_get_status(uds_status_t *out)
     memset(out, 0, sizeof(*out));
     out->backend_setting = uds_settings_config()->backend;
     out->backend_active = uds_manager_active_backend();
-    out->can_running = (can_manager_core_handle() != NULL);
+    out->can_running = can_interface_up();
     out->provider = can_isotp_esp_active() ? "esp_isotp"
                     : (can_isotp() != NULL) ? "add-on" : "none";
     out->exclusive = s_exclusive;

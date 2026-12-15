@@ -96,7 +96,8 @@ int se_b_can_start(bvm *vm)
     se_refuse_when_locked(vm);
 
     esp_err_t err = can_manager_start();
-    bool up = err == ESP_OK && can_manager_core_handle() != NULL;
+    bool up = err == ESP_OK && can_manager_core_handle() != NULL &&
+              !can_manager_tester_only();
 
     if (up)
     {

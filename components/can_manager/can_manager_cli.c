@@ -120,7 +120,8 @@ static int cmd_can(int argc, char **argv)
 
     (void)can_manager_status(&st);
     cmdline_printf("CAN: %s%s\n",
-                   st.running ? "UP" : (st.enabled ? "DOWN" : "disabled"),
+                   st.tester_only ? "disabled, UP for a tester only"
+                   : st.running ? "UP" : (st.enabled ? "DOWN" : "disabled"),
                    st.silent ? " (silent)" : "");
 
     if (st.baud_kbps == 0)

@@ -241,6 +241,20 @@ channel opens and writes answer `ERR_FAILED`: one `W` line per `CONNECT`,
 `tx_refused` on `/api/j2534`, and can_core's own `W transmit refused`
 line names the cause. Pure rule for the check: `j2534_connect_baud_check()`.
 
+The CAN interface may be off in the settings (2026-12-15). Until then a
+CONNECT (CAN, ISO15765, TP2_0_PS) was `ERR_FAILED` there, and the log blamed
+a missing subscriber slot; the interface is off from the factory, so that was
+the first thing many tools met (GTS+ crashed on it, a user's report). CONNECT
+now asks `can_manager_tester_up()` for a node at the tester's bitrate, and
+the rule above applies to what that node found: a live bus at another rate is
+`ERR_INVALID_BAUDRATE`, a silent one takes the tester's. The node goes down
+when the last CAN channel closes, however it closes: DISCONNECT, CLOSE, the
+connection lost, or a CONNECT that was refused behind it
+(`j2534_ch_bus_release()`). The rest of the unit keeps finding the interface
+off (can_manager's README). What a tool sees: CONNECT takes about 450 ms on a
+silent bus and about 40 ms on a live one, the driver waits 8 s. J1850 VPW
+goes through the OBD chip and brings no node up.
+
 Layout (each file under the 700-line cap):
 
 | File | Role |
@@ -252,7 +266,8 @@ Layout (each file under the 700-line cap):
 | `j2534_server_pump.c` | the RX pump (the `j2534_rx` task, its batch and scratch buffers). Out of the core on 2026-11-13: the core had grown to 743 lines, past the cap this table states. Since 2026-11-18 it tells the tester what a channel lost |
 | `j2534_server_voltage.c` | READ_VBATT: the battery owner and checked millivolt conversion; host-tested |
 | `j2534_server_transport.c` | the `j2534_transport_t` seam: session lock, send lock, the session's wire version, coalesced frame writes, `j2534_server_serve_transport()`, the TCP listener (keepalive, send timeout) + `allow_lan` gate, the legacy serial vtable adapter |
-| `j2534_channel.c/.h`, `j2534_channel_private.h` | channels: lifecycle, CAN via `can_manager`, the bus-bitrate rule, the `reflash_seen` count (the content gate went 2026-10-27) |
+| `j2534_channel.c/.h`, `j2534_channel_private.h` | channels: lifecycle, CAN via `can_manager`, the `reflash_seen` count (the content gate went 2026-10-27) |
+| `j2534_channel_bus.c` | the CAN bus behind the channels (2026-12-15, out of `j2534_channel.c`): the bus-bitrate rule, and the node `can_manager` brings up for the tool while the CAN interface is off, given back with the last CAN channel |
 | `j2534_channel_filter.c` | the filter table: adding a PASS, BLOCK or FLOW_CONTROL filter, stopping one, clearing them, and the PASS/BLOCK verdict the receive paths ask for. Out of `j2534_channel.c` on 2026-11-18: it had grown to 801 lines, past the cap this table states; the code moved unchanged |
 | `j2534_channel_lost.c` | what a channel lost on the way in (2026-11-18): its bus queue's drop count and the indications it had no room for, taken before a message is handed over |
 | `j2534_channel_iso.c` | the ISO15765 side (2026-10-19), sessions and write: one ISO-TP session per FLOW_CONTROL filter on the registered provider (`can_isotp.h`; `can_isotp_esp` in public builds), in normal or extended addressing, the SAE J2534-1 message layout `[4-byte id][payload]`, padding per message, single frames without a session (functional addressing); the tester's write gives the channel lock up while it is on the bus |
@@ -372,6 +387,13 @@ that passed while its last copy was still waiting to go) and
   filter asks for, the message split and join, the single frame behind
   an address extension, the two indications, the first frame questions
   of the receive path, the frames a message takes).
+- The CAN interface off in the settings: `.\test.ps1 j2534canoff` in the
+  firmware checkout (`tools/testbench/usb/j2534_can_off_bench.py` ->
+  `J2534 CAN OFF PASS`): the node comes up and goes down with the tool's
+  channels on a silent and on a live bus, the last frames before a
+  DISCONNECT, the rest of the unit finding the interface off, the tool
+  vanishing, 40 sessions in a row while the flash is written, listen
+  only, and the installed driver with udsoncan.
 - ISO 15765 extended addressing: `.\test.ps1 j2534ext` in the firmware
   checkout (`tools/testbench/usb/j2534_ext_addr_bench.py` -> `J2534 EXT
   ADDR PASS`): a gateway with two ECUs behind one pair of ids, played by

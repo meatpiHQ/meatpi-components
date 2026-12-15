@@ -139,6 +139,13 @@ typedef struct j2534_channel
 
 #include "j2534_channel_tp20.h"
 
+/* ---- j2534_channel_bus.c: the CAN node under the channels ------------- */
+
+/** After a channel closed, or one did not open: with none left on CAN a node
+ *  that was up for this tester only goes down (can_manager_tester_down; the
+ *  interface off in the settings). */
+void j2534_ch_bus_release(void);
+
 /* ---- j2534_channel.c, used by the ISO15765 file ---------------------- */
 
 /** The once-per-CONNECT "write refused" line + the tx_refused counter. */

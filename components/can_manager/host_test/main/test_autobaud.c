@@ -657,6 +657,50 @@ void test_ab_adopt_is_refused_without_a_silent_auto_bus(void)
     TEST_ASSERT_FALSE(a.apply);
 }
 
+/* the node a J2534 tester gets while the interface is off: its bitrate is
+   the first candidate, so a bus that runs at it is read in milliseconds and
+   a silent one is adopted at it (can_manager_tester.c, 2026-12-15) */
+void test_ab_order_puts_the_stated_bitrate_first(void)
+{
+    static const uint16_t USUAL[] = { 500, 250, 125, 1000, 100, 83, 95, 33 };
+    uint16_t out[CAN_AB_MAX_CANDIDATES];
+
+    static const uint16_t FIRST_125[] = { 125, 500, 250, 1000, 100, 83, 95, 33 };
+    TEST_ASSERT_EQUAL_UINT8(8, can_ab_order(USUAL, 8, 125, out));
+    TEST_ASSERT_EQUAL_UINT16_ARRAY(FIRST_125, out, 8);
+
+    static const uint16_t FIRST_33[] = { 33, 500, 250, 125, 1000, 100, 83, 95 };
+    TEST_ASSERT_EQUAL_UINT8(8, can_ab_order(USUAL, 8, 33333 / 1000, out));
+    TEST_ASSERT_EQUAL_UINT16_ARRAY(FIRST_33, out, 8);
+
+    /* already first, none stated, one the node does not know */
+    TEST_ASSERT_EQUAL_UINT8(8, can_ab_order(USUAL, 8, 500, out));
+    TEST_ASSERT_EQUAL_UINT16_ARRAY(USUAL, out, 8);
+    TEST_ASSERT_EQUAL_UINT8(8, can_ab_order(USUAL, 8, 0, out));
+    TEST_ASSERT_EQUAL_UINT16_ARRAY(USUAL, out, 8);
+    TEST_ASSERT_EQUAL_UINT8(8, can_ab_order(USUAL, 8, 20, out));
+    TEST_ASSERT_EQUAL_UINT16_ARRAY(USUAL, out, 8);
+    TEST_ASSERT_EQUAL_UINT8(8, can_ab_order(USUAL, 8, 65536u + 250u, out));
+    TEST_ASSERT_EQUAL_UINT16_ARRAY(USUAL, out, 8); /* no 16-bit wrap      */
+
+    TEST_ASSERT_EQUAL_UINT8(0, can_ab_order(NULL, 8, 500, out));
+    TEST_ASSERT_EQUAL_UINT8(0, can_ab_order(USUAL, 8, 500, NULL));
+
+    /* the walk starts there: silent, the stated bitrate is taken */
+    bool taken = false;
+
+    reset_clock();
+    start(FIRST_125, 8, true);
+    TEST_ASSERT_EQUAL_UINT16(125, s_last.baud_kbps);
+    run(400, 0, 0);
+    can_ab_action_t a = can_ab_adopt(&s_ab, 125, s_now, s_frames, s_bad,
+                                     &taken);
+    TEST_ASSERT_TRUE(taken);
+    TEST_ASSERT_TRUE(a.apply);
+    TEST_ASSERT_EQUAL_UINT16(125, a.baud_kbps);
+    TEST_ASSERT_FALSE(a.listen_only);
+}
+
 void run_autobaud_tests(void)
 {
     RUN_TEST(test_ab_always_starts_listen_only);
@@ -680,4 +724,5 @@ void run_autobaud_tests(void)
     RUN_TEST(test_ab_null_and_empty_config);
     RUN_TEST(test_ab_adopts_a_stated_bitrate_on_a_silent_auto_bus);
     RUN_TEST(test_ab_adopt_is_refused_without_a_silent_auto_bus);
+    RUN_TEST(test_ab_order_puts_the_stated_bitrate_first);
 }

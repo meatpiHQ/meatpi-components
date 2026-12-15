@@ -115,7 +115,11 @@ it, and the next `CONNECT` is checked against that rate. When it cannot be
 taken (the bus not silent, unreadable traffic seen earlier, or not a rate
 this node knows) the channel still opens, `WRITE_MSGS` answers
 `ERR_FAILED`, the device logs one `W j2534_server: ... write refused` line
-per `CONNECT` and counts `tx_refused` on `/api/j2534`. `flags` bit `0x100`
+per `CONNECT` and counts `tx_refused` on `/api/j2534`. The CAN interface may
+be off in the device's settings (2026-12-15, `ERR_FAILED` before): the device
+then brings its CAN node up for the tester and takes it down when the last
+CAN, ISO15765 or TP2.0 channel closes. It listens first, so the `ACK` of
+that `CONNECT` takes about 450 ms on a silent bus and 1.5 s at most. `flags` bit `0x100`
 (`TX_CAN_29BIT_ID`) selects 29-bit
 ids; `tx_id`/`rx_id` are optional (for ISO15765 they may instead come
 from a FLOW_CONTROL filter). Errors: `ERR_DEVICE_NOT_CONNECTED` before

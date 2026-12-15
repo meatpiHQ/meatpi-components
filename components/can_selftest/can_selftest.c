@@ -194,7 +194,7 @@ static void run(can_selftest_result_t *r)
     /* 1. preconditions */
     can_manager_status_t cs;
 
-    if (can_manager_status(&cs) != ESP_OK || !cs.running)
+    if (can_manager_status(&cs) != ESP_OK || !cs.running || cs.tester_only)
     {
         refuse(r, "the CAN bus is off: enable it in CAN bus settings");
         goto out;

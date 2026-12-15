@@ -1,6 +1,7 @@
 idf_component_register(
     SRCS "can_manager.c"
          "can_manager_probe.c"
+         "can_manager_tester.c"
          "can_manager_settings.c"
          "can_manager_http.c"
          "can_manager_cli.c"

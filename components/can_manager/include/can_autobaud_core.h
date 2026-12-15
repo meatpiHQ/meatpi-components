@@ -187,6 +187,19 @@ can_ab_action_t can_ab_want_normal(can_ab_t *ab, bool want_normal,
 can_ab_action_t can_ab_adopt(can_ab_t *ab, uint16_t kbps, uint32_t now_ms,
                              uint32_t frames, uint32_t bad, bool *taken);
 
+/**
+ * @brief The candidates of "auto" with one of them tried first: a tester
+ *        states the bitrate it expects before the node is up.
+ * @param table      The candidates in their usual order.
+ * @param n          How many (at most CAN_AB_MAX_CANDIDATES are taken).
+ * @param first_kbps Moved to the front when it is in the table; 0 or a rate
+ *                   the table does not have leaves the usual order.
+ * @param out        Room for @p n entries.
+ * @return Entries written.
+ */
+uint8_t can_ab_order(const uint16_t *table, uint8_t n, uint32_t first_kbps,
+                     uint16_t *out);
+
 /** The node was reconfigured: evidence is counted from here. */
 void can_ab_mark(can_ab_t *ab, uint32_t now_ms, uint32_t frames,
                  uint32_t bad);

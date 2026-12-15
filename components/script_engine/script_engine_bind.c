@@ -262,7 +262,10 @@ static int b_can_tx(bvm *vm)
         be_raise(vm, "can_error", "bad hex (<=8 bytes)");
     }
 
-    esp_err_t err = can_manager_send(id, ext, false, data, (uint8_t)dlc);
+    /* a node that is up for a J2534 tester only is not the script's */
+    esp_err_t err = can_manager_tester_only()
+                        ? ESP_ERR_INVALID_STATE
+                        : can_manager_send(id, ext, false, data, (uint8_t)dlc);
     be_pushbool(vm, err == ESP_OK);
     be_return(vm);
 }

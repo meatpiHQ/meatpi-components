@@ -100,6 +100,42 @@ void can_ab_mark(can_ab_t *ab, uint32_t now_ms, uint32_t frames,
     restart_span(ab, now_ms, frames, bad);
 }
 
+uint8_t can_ab_order(const uint16_t *table, uint8_t n, uint32_t first_kbps,
+                     uint16_t *out)
+{
+    if (table == NULL || out == NULL)
+    {
+        return 0;
+    }
+
+    if (n > CAN_AB_MAX_CANDIDATES)
+    {
+        n = CAN_AB_MAX_CANDIDATES;
+    }
+
+    uint8_t w = 0;
+
+    for (uint8_t i = 0; i < n && w == 0; i++)
+    {
+        if (first_kbps != 0 && table[i] == first_kbps)
+        {
+            out[w++] = table[i];
+        }
+    }
+
+    bool moved = (w != 0);
+
+    for (uint8_t i = 0; i < n; i++)
+    {
+        if (!moved || table[i] != first_kbps)
+        {
+            out[w++] = table[i];
+        }
+    }
+
+    return w;
+}
+
 uint16_t can_ab_baud(const can_ab_t *ab)
 {
     if (ab == NULL || ab->cfg.n_candidates == 0)

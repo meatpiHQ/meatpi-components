@@ -196,10 +196,12 @@ static esp_err_t isotp_open(const can_isotp_cfg_t *cfg,
 
     *out = NULL;
 
-    if (can_manager_core_handle() == NULL)
+    if (can_manager_core_handle() == NULL ||
+        (can_manager_tester_only() && !cfg->for_tester))
     {
         STAT_INC(open_fails);
-        return ESP_ERR_INVALID_STATE; /* bus down (contract) */
+        return ESP_ERR_INVALID_STATE; /* bus down (contract), or up for a
+                                         tester and this is none */
     }
 
     xSemaphoreTake(can_isotp_esp_tbl_lock, portMAX_DELAY);
@@ -329,9 +331,11 @@ static esp_err_t isotp_open(const can_isotp_cfg_t *cfg,
        on the subscription the first one holds; close() hands it on. */
     if (err == ESP_OK && sibling == NULL)
     {
-        err = can_manager_subscribe_queue(can_isotp_esp_frame_q, cfg->rx_id,
-                                          cfg->ext_id ? 0x1FFFFFFFu : 0x7FFu,
-                                          cfg->ext_id, false, &s->sub_idx);
+        /* whether this session may be on this node was asked above */
+        err = can_manager_subscribe_queue_tester(
+            can_isotp_esp_frame_q, cfg->rx_id,
+            cfg->ext_id ? 0x1FFFFFFFu : 0x7FFu, cfg->ext_id, false,
+            &s->sub_idx);
 
         if (err != ESP_OK)
         {

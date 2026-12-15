@@ -117,7 +117,7 @@ static esp_err_t send_controller(const ap_send_req_t *req, send_out_t *out,
 {
     can_manager_status_t st;
 
-    if (!can_manager_tx_ready())
+    if (!can_manager_tx_ready() || can_manager_tester_only())
     {
         bool known = can_manager_status(&st) == ESP_OK;
 

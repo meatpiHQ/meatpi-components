@@ -24,7 +24,8 @@
  * @file can_manager.c
  * @brief Lifecycle + the shared can_core bus handle. Settings live in
  *        can_manager_settings.c (standard §4.1); what is on the bus (the
- *        probe, the watch, the id sample) in can_manager_probe.c.
+ *        probe, the watch, the id sample) in can_manager_probe.c; the node
+ *        a tester gets while the interface is off in can_manager_tester.c.
  */
 #include "can_manager.h"
 
@@ -41,6 +42,7 @@
 
 #include "log_manager.h"
 
+#include "can_autobaud_core.h"
 #include "can_manager_private.h"
 
 static const char *TAG = "can_manager";
@@ -154,27 +156,17 @@ esp_err_t can_manager_start(void)
     return err;
 }
 
-static esp_err_t start_locked(void)
+esp_err_t cm_bus_up(uint32_t baud_kbps, uint32_t first_kbps)
 {
-    s_started = true;
-
-    if (!canm_settings_enabled())
-    {
-        cm_standby(true); /* park the transceiver while unused */
-        ESP_LOGI(TAG, "disabled by settings");
-        return ESP_OK;
-    }
-
     cm_standby(false);
 
-    uint32_t baud_kbps = canm_settings_baud_kbps(); /* 0 = auto */
     bool silent = canm_settings_silent();
 
     can_core_config_t cfg =
     {
         .tx_gpio        = CONFIG_WICAN_CAN_TX_GPIO,
         .rx_gpio        = CONFIG_WICAN_CAN_RX_GPIO,
-        .baud_kbps      = baud_kbps ? baud_kbps : AUTO_BAUDS[0],
+        .baud_kbps      = baud_kbps,
         .silent_mode    = silent,
         .rx_queue_depth = 32,
         .tx_queue_depth = 64,
@@ -182,8 +174,10 @@ static esp_err_t start_locked(void)
 
     if (baud_kbps == 0)
     {
-        memcpy(cfg.baud_candidates, AUTO_BAUDS, sizeof(AUTO_BAUDS));
-        cfg.n_baud_candidates = sizeof(AUTO_BAUDS) / sizeof(AUTO_BAUDS[0]);
+        cfg.n_baud_candidates = can_ab_order(
+            AUTO_BAUDS, sizeof(AUTO_BAUDS) / sizeof(AUTO_BAUDS[0]),
+            first_kbps, cfg.baud_candidates);
+        cfg.baud_kbps = cfg.baud_candidates[0];
     }
 
     if (can_core_init(&s_bus, &cfg) != ELM327_OK)
@@ -214,14 +208,37 @@ static esp_err_t start_locked(void)
                  silent ? " SILENT" : "");
     }
 
+    return ESP_OK;
+}
+
+void cm_bus_down(void)
+{
+    s_running = false; /* first: who asks from here on finds the bus down */
+    can_core_deinit(&s_bus);
+    cm_standby(true);
+}
+
+static esp_err_t start_locked(void)
+{
+    s_started = true;
+
+    if (!canm_settings_enabled())
+    {
+        cm_standby(true); /* park the transceiver while unused */
+        ESP_LOGI(TAG, "disabled by settings");
+        return ESP_OK;
+    }
+
+    esp_err_t err = cm_bus_up(canm_settings_baud_kbps(), 0);
+
     /* can_core_deinit wipes queue subscribers. A bridge that stayed
      * subscribed across can_stop()/can_start() has to join again. */
-    if (s_running && s_bus_up_hook != NULL)
+    if (err == ESP_OK && s_bus_up_hook != NULL)
     {
         s_bus_up_hook();
     }
 
-    return ESP_OK;
+    return err;
 }
 
 void can_manager_on_bus_up(void (*fn)(void))
@@ -246,6 +263,7 @@ esp_err_t can_manager_stop(void)
         can_core_deinit(&s_bus);
         s_running = false;
         cm_probe_node_dropped();
+        cm_tester_dropped();
     }
 
     cm_standby(true);
@@ -386,6 +404,21 @@ esp_err_t can_manager_subscribe_queue(QueueHandle_t q, uint32_t filter,
                                       uint32_t mask, bool ext,
                                       bool monitor_all, int *out_idx)
 {
+    /* a node that is up for a tester only goes away with the tester, and the
+       table of subscribers with it: for everybody else the bus is down */
+    if (can_manager_tester_only())
+    {
+        return ESP_ERR_INVALID_STATE;
+    }
+
+    return can_manager_subscribe_queue_tester(q, filter, mask, ext,
+                                              monitor_all, out_idx);
+}
+
+esp_err_t can_manager_subscribe_queue_tester(QueueHandle_t q, uint32_t filter,
+                                             uint32_t mask, bool ext,
+                                             bool monitor_all, int *out_idx)
+{
     if (!s_running)
     {
         return ESP_ERR_INVALID_STATE;
@@ -477,9 +510,10 @@ esp_err_t can_manager_status(can_manager_status_t *out)
     memset(out, 0, sizeof(*out));
     out->enabled = canm_settings_enabled();
     out->running = s_running;
+    out->tester_only = can_manager_tester_only();
     out->silent = canm_settings_silent();
     out->baud_kbps = canm_settings_baud_kbps();
-    out->baud_auto = (out->baud_kbps == 0);
+    out->baud_auto = (out->baud_kbps == 0) || out->tester_only;
     out->link.state = "stopped";
     out->link.listen_only = true;
 

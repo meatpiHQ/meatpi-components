@@ -65,8 +65,11 @@ typedef struct
 {
     bool     enabled;      /**< settings value                              */
     bool     running;      /**< bus up (driver installed + started)         */
+    bool     tester_only;  /**< running for a tester only, the interface is
+                                off in the settings (can_manager_tester_up) */
     bool     silent;       /**< settings value: listen-only for good        */
-    bool     baud_auto;    /**< settings value: baud = "auto"               */
+    bool     baud_auto;    /**< settings value: baud = "auto"; true for a
+                                tester's node too                           */
     uint32_t baud_kbps;    /**< running: the bitrate the node is at;
                                 stopped: the setting (0 = auto)             */
     can_core_link_t  link; /**< running: listen-before-talk state, the
@@ -95,7 +98,9 @@ esp_err_t can_manager_stop(void);
 void can_manager_transceiver(bool active);
 
 /** The shared bus handle for the adopted elm327_* components.
- *  NULL while the bus is not running. */
+ *  NULL while the bus is not running. Not NULL while a node is up for a
+ *  tester only (the CAN pins are in use): a feature that would pick the CAN
+ *  interface as its path asks can_manager_tester_only() as well. */
 struct can_core_handle_s *can_manager_core_handle(void);
 
 /** Thin TX wrapper for v6-native consumers. ESP_ERR_INVALID_STATE when
@@ -144,12 +149,52 @@ void can_manager_set_tx_gate(bool (*gate)(void));
  */
 esp_err_t can_manager_adopt_baud(uint32_t baud_kbps);
 
+/* ---- a tester while the interface is off (can_manager_tester.c) ------------- */
+
+/**
+ * @brief The CAN node for a tester that names its bus (a J2534 CONNECT).
+ *
+ * With the interface on in the settings, or the node already up for the
+ * tester, nothing happens. With the interface off a node comes up on "auto",
+ * @p baud_kbps tried first, and this waits for its verdict: milliseconds on
+ * a live bus, 400 ms on a silent one, 1.5 s at most. The caller then goes on
+ * as with the interface on: the bitrate of a live bus is in
+ * can_manager_status(), a silent one takes the tester's
+ * (can_manager_adopt_baud()). The `silent` setting holds for this node too.
+ *
+ * Everybody else finds the interface off as before: see
+ * can_manager_subscribe_queue() and can_manager_tester_only().
+ *
+ * @return ESP_OK: a node is up; ESP_ERR_INVALID_STATE before
+ *         can_manager_start(), after can_manager_stop(), or with the
+ *         interface on and its node not up; ESP_FAIL: no node.
+ */
+esp_err_t can_manager_tester_up(uint32_t baud_kbps);
+
+/** The tester closed its last CAN channel: a node that was up for it only
+ *  goes down, after the frames it was handed are out (100 ms at most).
+ *  Nothing happens when there is none. */
+void can_manager_tester_down(void);
+
+/** A node is up, and for a tester only. A feature that chooses the CAN
+ *  interface by itself (UDS, a rule's can.send, a script) treats this as
+ *  "the interface is off". */
+bool can_manager_tester_only(void);
+
 /** Subscribe a task-owned queue of can_core_frame_t (drop-oldest when
  *  full). monitor_all=true bypasses filter/mask. Returns the subscriber
- *  index via out_idx (>=0) for later unsubscribe. */
+ *  index via out_idx (>=0) for later unsubscribe. ESP_ERR_INVALID_STATE
+ *  while the bus is down, or up for a tester only. */
 esp_err_t can_manager_subscribe_queue(QueueHandle_t q, uint32_t filter,
                                       uint32_t mask, bool ext,
                                       bool monitor_all, int *out_idx);
+
+/** The same for the tester itself and the ISO-TP sessions it opens
+ *  (can_isotp_cfg_t.for_tester): joins a node that is up for a tester only
+ *  too. The subscription ends at the latest with can_manager_tester_down(). */
+esp_err_t can_manager_subscribe_queue_tester(QueueHandle_t q, uint32_t filter,
+                                             uint32_t mask, bool ext,
+                                             bool monitor_all, int *out_idx);
 
 esp_err_t can_manager_unsubscribe_queue(int idx);
 
@@ -218,7 +263,8 @@ esp_err_t can_manager_probe(can_manager_probe_t *out);
  * is silent: with a watch, can_manager_probe() answers at once from what
  * the node heard. Costs nothing on a silent bus, an interrupt per frame on
  * a live one, so let it go once the bitrate is known. No-op while
- * can_manager runs by its own settings (that node already listens).
+ * can_manager runs by its own settings (that node already listens); while a
+ * node is up for a tester that one listens, and the watch is back after it.
  */
 esp_err_t can_manager_watch(bool on);
 

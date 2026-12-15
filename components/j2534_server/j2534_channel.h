@@ -70,7 +70,10 @@ void j2534_channel_reset_all(void);     /* tester disconnected: tear down */
 QueueHandle_t j2534_channel_wait_queue(void);
 
 /**
- * The bus bitrate at CONNECT. The bus runs at the device's setting, at
+ * The CAN node and its bitrate at CONNECT. With the CAN interface off in the
+ * settings a node comes up for the tester first (can_manager_tester_up,
+ * 2026-12-15; ERR_FAILED when it does not) and goes when its last channel on
+ * CAN closes. The bus runs at the device's setting, at
  * what the listen-before-talk policy read off the wire, or at a bitrate a
  * tester stated; a CAN/ISO15765 CONNECT at another @p baud_bps is answered
  * ERR_INVALID_BAUDRATE. With `can_manager.baud = auto` and nothing proven

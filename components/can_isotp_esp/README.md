@@ -29,6 +29,10 @@ This component is the public provider: the vendored `esp_isotp` stack in its
   messages the session keeps unread: 0 is this provider's own four, a
   consumer that owes its client every message asks for more
   (`UINT16_MAX`: as many as fit the mailbox).
+  `can_isotp_cfg_t.for_tester` (2026-12-15) = the session belongs to a
+  tester and may open on a node that is up for a tester only, the CAN
+  interface off in the settings (can_manager's README); without it `open()`
+  fails there as with the bus down.
   `rx_idle_ms(session)` (2026-11-26) = the milliseconds since the task fed
   the last frame on the session's rx id to the stack, `UINT32_MAX` before the
   first. `recv()` hands over whole messages only, so a caller whose wait ran
@@ -41,7 +45,8 @@ This component is the public provider: the vendored `esp_isotp` stack in its
 `PRIV_REQUIRES can_manager esp_isotp log_manager esp_timer`. Init order: after
 `can_manager_init` and `ext_manager_init` (a pack's provider wins the slot),
 before `uds_manager`/`j2534_server` start; `open()` needs the bus up
-(`can_manager_start`). No settings (the consumers carry the knobs).
+(`can_manager_start`, or `can_manager_tester_up` for a tester's session).
+No settings (the consumers carry the knobs).
 
 ## Memory footprint
 

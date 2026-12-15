@@ -23,9 +23,10 @@
 /**
  * @file j2534_channel.c
  * @brief J2534 channel transports (see j2534_channel.h): lifecycle, the
- *        CAN channel on can_manager (raw frames) and the bus-bitrate rule
- *        at CONNECT. The filter table lives in j2534_channel_filter.c,
- *        the ISO15765 side in j2534_channel_iso.c, SAE J2534-2 TP2.0 in
+ *        CAN channel on can_manager (raw frames). The CAN node and its
+ *        bitrate at CONNECT are j2534_channel_bus.c's, the filter table
+ *        lives in j2534_channel_filter.c, the ISO15765 side in
+ *        j2534_channel_iso.c, SAE J2534-2 TP2.0 in
  *        j2534_channel_tp20.c. All share j2534_channel_private.h.
  *        Raw CAN does not look at TP2.0 opcodes.
  */
@@ -105,66 +106,6 @@ void j2534_ch_say_refused(const char *what)
              "the can_core line: no bitrate proven, a mismatch, or "
              "listen-only); set the bit rate, or CONNECT with the bus's",
              what);
-}
-
-uint32_t j2534_channel_bus_baud(uint32_t proto, uint32_t baud_bps)
-{
-    if (proto != J2534_PROT_CAN && proto != J2534_PROT_ISO15765 &&
-        proto != J2534_PROT_TP2_0)
-    {
-        return J2534_STATUS_NOERROR; /* not a CAN protocol: nothing to check */
-    }
-
-    /* the bus has its bitrate (the device's setting, what the node read
-       off the wire, or what a tester stated and it runs at): a tester that
-       asks for another one is told so, not served at the wrong rate */
-    can_manager_status_t cst;
-    uint32_t bus_kbps = 0;
-
-    if (can_manager_status(&cst) == ESP_OK && cst.running)
-    {
-        bus_kbps = (cst.link.verified || cst.link.adopted)
-                       ? cst.link.baud_kbps
-                   : cst.baud_auto ? 0
-                                   : cst.baud_kbps;
-    }
-
-    if (j2534_connect_baud_check(baud_bps, bus_kbps) != J2534_STATUS_NOERROR)
-    {
-        ESP_LOGW(TAG, "CONNECT at %lu bit/s refused: the CAN bus runs at "
-                      "%lu kbit/s", (unsigned long)baud_bps,
-                 (unsigned long)bus_kbps);
-        return J2534_ERR_INVALID_BAUDRATE;
-    }
-
-    /* auto with nothing proven: the tester's baud is the best word there
-       is on a silent bus (2026-10-17: a tester on a gatewayed OBD port,
-       which speaks only when asked, read the refused writes as "connected,
-       no comm to the CAN bus"). Not taken (the bus not silent, unreadable
-       traffic seen, a rate this node does not know): the channel still
-       opens and its writes are refused, with a W line per CONNECT. */
-    if (bus_kbps == 0 && baud_bps >= 1000u)
-    {
-        esp_err_t ad = can_manager_adopt_baud(baud_bps / 1000u);
-
-        if (ad == ESP_OK)
-        {
-            ESP_LOGI(TAG, "CONNECT at %lu bit/s: the bus was silent, the "
-                          "node now runs at the tester's bitrate",
-                     (unsigned long)baud_bps);
-        }
-        else if (ad == ESP_ERR_NOT_SUPPORTED)
-        {
-            ESP_LOGW(TAG, "CONNECT at %lu bit/s: no bitrate proven on the "
-                          "bus and the tester's was not taken (the bus not "
-                          "silent, unreadable traffic seen, or not a rate "
-                          "this node knows): writes are refused until the "
-                          "bus talks; set the bit rate",
-                     (unsigned long)baud_bps);
-        }
-    }
-
-    return J2534_STATUS_NOERROR;
 }
 
 static void put_id_be(uint8_t *p, uint32_t id)
@@ -254,6 +195,7 @@ void j2534_channel_reset_all(void)
             teardown(&j2534_ch_tbl[i]);
         }
     }
+    j2534_ch_bus_release();
     xSemaphoreGive(j2534_ch_lock);
 }
 
@@ -269,12 +211,21 @@ static bool subscribe_bus(j2534_channel_t *c, const char *name)
         xQueueReset(c->can_q);   /* frames of the slot's previous life */
     }
 
-    if (c->can_q == NULL ||
-        can_manager_subscribe_queue(c->can_q, 0, 0, c->ext, true,
-                                    &c->can_sub) != ESP_OK)
+    if (c->can_q == NULL)
     {
-        ESP_LOGW(TAG, "no CAN subscription for the channel (no queue "
-                      "or no free subscriber slot)");
+        ESP_LOGW(TAG, "no queue for the channel");
+        return false;
+    }
+
+    esp_err_t err = can_manager_subscribe_queue_tester(c->can_q, 0, 0, c->ext,
+                                                       true, &c->can_sub);
+
+    if (err != ESP_OK)
+    {
+        c->can_sub = -1;
+        ESP_LOGW(TAG, "no CAN subscription for the channel: %s",
+                 (err == ESP_ERR_NO_MEM) ? "no free subscriber slot"
+                                         : "the CAN node is not up");
         return false;
     }
 
@@ -350,6 +301,7 @@ uint32_t j2534_channel_connect(int slot, uint32_t protocol, uint32_t flags,
     if (st != J2534_STATUS_NOERROR)
     {
         teardown(c);
+        j2534_ch_bus_release();
     }
 
     xSemaphoreGive(j2534_ch_lock);
@@ -364,6 +316,7 @@ void j2534_channel_disconnect(int slot)
     }
     xSemaphoreTake(j2534_ch_lock, portMAX_DELAY);
     teardown(&j2534_ch_tbl[slot]);
+    j2534_ch_bus_release();
     xSemaphoreGive(j2534_ch_lock);
 }
 

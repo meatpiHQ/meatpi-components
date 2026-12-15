@@ -2,6 +2,7 @@ idf_component_register(
     SRCS "j2534_proto.c"
          "j2534_proto_session.c"
          "j2534_channel.c"
+         "j2534_channel_bus.c"
          "j2534_channel_filter.c"
          "j2534_channel_iso.c"
          "j2534_channel_iso_rx.c"

@@ -54,7 +54,7 @@ static esp_err_t can_get_handler(httpd_req_t *req)
     can_manager_probe_t probe;
     uint32_t probe_age_ms = 0;
     char body[640]; /* the reply goes out in pieces: the frame stays small
-                       (the first piece is 520 characters at most) */
+                       (the first piece is 540 characters at most) */
 
     (void)can_manager_status(&st);
     can_manager_last_probe(&probe, &probe_age_ms);
@@ -71,7 +71,7 @@ static esp_err_t can_get_handler(httpd_req_t *req)
     }
 
     snprintf(body, sizeof(body),
-             "{\"enabled\":%s,\"running\":%s,\"silent\":%s,"
+             "{\"enabled\":%s,\"running\":%s,\"tester_only\":%s,\"silent\":%s,"
              "\"baud_auto\":%s,\"baud_kbps\":%lu,\"baud_detected\":%lu,"
              "\"state\":\"%s\",\"listen_only\":%s,\"verified\":%s,"
              "\"adopted\":%s,"
@@ -86,6 +86,7 @@ static esp_err_t can_get_handler(httpd_req_t *req)
              "\"bus_off\":%lu,\"recoveries\":%lu,",
              st.enabled ? "true" : "false",
              st.running ? "true" : "false",
+             st.tester_only ? "true" : "false",
              st.silent ? "true" : "false",
              st.baud_auto ? "true" : "false",
              (unsigned long)st.baud_kbps,

@@ -93,6 +93,11 @@ typedef struct
                                 pass-through) asks for more;
                                 UINT16_MAX: as many as the provider can
                                 hold (can_isotp_esp: what fits 16 KB)  */
+    bool     for_tester;   /**< a tester's session: it may open on a node
+                                that is up for a tester only, the CAN
+                                interface off in the settings
+                                (can_manager_tester_up). false: open()
+                                fails there as with the bus down       */
 } can_isotp_cfg_t;
 
 typedef struct

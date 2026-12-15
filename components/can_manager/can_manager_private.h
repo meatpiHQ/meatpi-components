@@ -47,7 +47,14 @@ struct can_core_handle_s;
 /** The one can_core handle: the running bus, or the probe / watch node. */
 struct can_core_handle_s *cm_bus(void);
 bool cm_started(void);                       /* can_manager_start() ran    */
-bool cm_running(void);                       /* the bus is up by settings  */
+bool cm_running(void);                       /* the bus is up: by the settings,
+                                                or for a tester             */
+/** Under the life lock: the node up at @p baud_kbps; 0 = the candidates of
+ *  "auto", @p first_kbps of them tried first (0 = their usual order). The
+ *  `silent` setting holds for it. ESP_FAIL leaves the transceiver parked. */
+esp_err_t cm_bus_up(uint32_t baud_kbps, uint32_t first_kbps);
+/** Under the life lock: that node down, the transceiver parked. */
+void cm_bus_down(void);
 /** start / stop / probe / watch / sample never overlap. */
 void cm_life_take(void);
 void cm_life_give(void);
@@ -63,3 +70,11 @@ void cm_standby(bool standby);
 bool cm_probe_node_up(void);     /* a probe or watch node is up            */
 void cm_probe_node_dropped(void);/* can_manager_stop() took the node down  */
 void cm_node_came_up(void);      /* the node in use came up now            */
+/** Under the life lock: a held watch gives the controller to the tester's
+ *  node, and has its listen-only node again when that one is gone. */
+void cm_watch_yield(void);
+void cm_watch_back(void);
+
+/* ---- a tester's node (can_manager_tester.c) ----------------------------------- */
+
+void cm_tester_dropped(void);    /* can_manager_stop() took the node down  */

@@ -49,6 +49,8 @@ static const char *TAG = "can_manager";
 
 static volatile bool s_probing;        /* a temporary probe node is up     */
 static volatile bool s_watching;        /* a held listen-only node is up    */
+static bool s_watch_kept;               /* a watch is wanted, a tester's node
+                                           has the controller (it listens)   */
 static int64_t s_node_up_us;            /* when the node in use came up     */
 
 static can_manager_probe_t s_last_probe;
@@ -62,6 +64,7 @@ bool cm_probe_node_up(void)
 void cm_probe_node_dropped(void)
 {
     s_watching = false;
+    s_watch_kept = false;
 }
 
 void cm_node_came_up(void)
@@ -116,6 +119,26 @@ static void listener_down(void)
 {
     can_core_deinit(cm_bus());
     cm_standby(true);
+}
+
+void cm_watch_yield(void)
+{
+    if (s_watching)
+    {
+        s_watching = false;
+        listener_down();
+        s_watch_kept = true;
+    }
+}
+
+void cm_watch_back(void)
+{
+    if (s_watch_kept)
+    {
+        s_watch_kept = false;
+        s_watching = (listener_up() == ESP_OK); /* not: a probe looks with a
+                                                   node of its own          */
+    }
 }
 
 static uint32_t s_heard;    /* what the listener had counted at the last look */
@@ -183,6 +206,10 @@ esp_err_t can_manager_watch(bool on)
     if (!cm_started())
     {
         err = ESP_ERR_INVALID_STATE; /* stopped while we waited (sleep) */
+    }
+    else if (can_manager_tester_only())
+    {
+        s_watch_kept = on; /* the tester's node listens meanwhile */
     }
     else if (on && !cm_running() && !s_watching)
     {

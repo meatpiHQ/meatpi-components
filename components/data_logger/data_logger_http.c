@@ -38,6 +38,7 @@
 #include "http_server_manager.h"
 
 #include "data_logger.h"
+#include "data_logger_export.h"
 #include "data_logger_private.h"
 
 static const char *TAG = "data_logger";
@@ -69,8 +70,7 @@ static esp_err_t logger_handler(httpd_req_t *req)
              "\"journal_bytes\":%lu,\"journal\":\"/sd/logs/"
              DL_JOURNAL_NAME "\"},"
              "\"export\":{\"reads\":%lu,\"rows\":%lu,\"bytes\":%lu,"
-             "\"age_s\":%ld,\"cursor\":\"%s\"},"
-             "\"dir\":\"/sd/logs\"}",
+             "\"age_s\":%ld,\"cursor\":\"%s\",\"recent\":[",
              st.enabled ? "true" : "false",
              st.running ? "true" : "false",
              st.paused ? "true" : "false",
@@ -103,7 +103,37 @@ static esp_err_t logger_handler(httpd_req_t *req)
              (unsigned long)st.export_bytes, (long)st.export_age_s,
              st.export_cursor);
     httpd_resp_set_type(req, "application/json");
-    return httpd_resp_send(req, body, HTTPD_RESP_USE_STRLEN);
+
+    /* in pieces since 2026-12-15: the last requests of the export routes
+       (`export.recent[]`, the oldest first, data_logger_reads.c) follow the
+       counters, one entry a piece */
+    esp_err_t err = httpd_resp_send_chunk(req, body, HTTPD_RESP_USE_STRLEN);
+
+    for (int i = 0; err == ESP_OK && i < DL_EXPORT_READS_KEEP; i++)
+    {
+        body[0] = ',';
+
+        if (!dl_export_recent_json(i, body + 1, sizeof(body) - 1))
+        {
+            break;
+        }
+
+        err = httpd_resp_send_chunk(req, (i == 0) ? body + 1 : body,
+                                    HTTPD_RESP_USE_STRLEN);
+    }
+
+    if (err == ESP_OK)
+    {
+        err = httpd_resp_send_chunk(req, "]},\"dir\":\"/sd/logs\"}",
+                                    HTTPD_RESP_USE_STRLEN);
+    }
+
+    if (err == ESP_OK)
+    {
+        err = httpd_resp_send_chunk(req, NULL, 0);
+    }
+
+    return err;
 }
 
 /* POST /api/logger/gate {"enabled":bool}: runtime (non-persisted)

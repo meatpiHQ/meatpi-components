@@ -36,15 +36,18 @@
  * back as `since`. A plain epoch as `since` (no colon, 2026-11-06) starts
  * at the file that was open at that moment: a client that only remembers
  * the time of its last import reads from there without walking the whole
- * card. The route counts what it served (`/api/logger` `export{}`) and
- * tells the composition root about every read that carried rows
- * (data_logger_set_reader_cb: main hands it to sleep_manager, which keeps
- * a counting device awake a little longer so a backfill can finish), and
- * who the reader was (data_logger_set_audit_cb, 2026-12-05: main files a
- * read of the recorded data in the security log).
+ * card. A request lists the DL_EXPORT_MAX_FILES files from its `since` on,
+ * in the order of their names (2026-12-15, dl_export_files_add: until then
+ * the first 64 entries of the folder, so a card with more files never
+ * served the newest ones), and says `more` when the card holds newer files
+ * than its list. What the route served is counted and kept in
+ * data_logger_reads.c (`/api/logger` `export{}`), which also tells the
+ * composition root about every read that carried rows (main hands it to
+ * sleep_manager, which keeps a counting device awake a little longer so a
+ * backfill can finish) and who the reader was (the security log).
  *
  * /sd reads are httpd-task-safe (only internal flash has the cache
- * corollary); the counters are plain RAM.
+ * corollary).
  */
 #include <dirent.h>
 #include <stdio.h>
@@ -54,17 +57,11 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 
-#include "esp_attr.h"
 #include "esp_http_server.h"
-#include "esp_log.h"
-#include "esp_timer.h"
-
-#include "http_server_manager.h"
 
 #include "data_logger.h"
+#include "data_logger_export.h"
 #include "data_logger_private.h"
-
-static const char *TAG = "data_logger";
 
 #define DL_EXPORT_MAX_FILES  64
 #define DL_EXPORT_BYTE_CAP   65536          /* emitted bytes per request  */
@@ -72,40 +69,30 @@ static const char *TAG = "data_logger";
 #define DL_EXPORT_LINE_CAP   2000
 #define DL_EXPORT_LINE_DEF   500
 
-/* what the route served since boot (data_logger_stats fills the public
- * fields from it; written on the httpd task, read from anywhere: plain
- * words, a torn read is a stale counter at worst) */
-static struct
-{
-    uint32_t reads;
-    uint32_t rows;
-    uint32_t bytes;
-    uint32_t last_mono_ms;              /* 0 = never                     */
-    char     last_cursor[32];
-} s_export;
-
-static data_logger_reader_cb_t s_reader_cb;
-static data_logger_audit_cb_t  s_audit_cb EXT_RAM_BSS_ATTR;
-
 /* the walker's sink: one HTTP chunk per line */
 static bool export_send(void *ctx, const char *data, size_t len)
 {
     return httpd_resp_send_chunk((httpd_req_t *)ctx, data, len) == ESP_OK;
 }
 
-int dl_export_list_epochs(int64_t *out, int cap, const char *ext)
+int dl_export_list_files(dl_export_files_t *files, int64_t *out, int cap,
+                         const char *ext, int64_t since_epoch, bool exact)
 {
     DIR *d = opendir(DL_DIR);
+
+    dl_export_files_init(files, out, cap, since_epoch, exact);
 
     if (d == NULL)
     {
         return 0;
     }
 
-    int n = 0;
     struct dirent *e;
 
-    while ((e = readdir(d)) != NULL && n < cap)
+    /* the WHOLE folder, every time: which files a request lists is decided
+       by their names (dl_export_files_add), never by where the folder ends
+       or by the order it hands them over in */
+    while ((e = readdir(d)) != NULL)
     {
         int64_t epoch;
         const char *dot = strrchr(e->d_name, '.');
@@ -115,28 +102,12 @@ int dl_export_list_epochs(int64_t *out, int cap, const char *ext)
                     strlen(DL_PREFIX_PARAM)) == 0 &&
             dl_files_parse(e->d_name, &epoch))
         {
-            out[n++] = epoch;
+            dl_export_files_add(files, epoch);
         }
     }
 
     closedir(d);
-
-    /* ascending (oldest first): insertion sort, n is small */
-    for (int i = 1; i < n; i++)
-    {
-        int64_t v = out[i];
-        int j = i - 1;
-
-        while (j >= 0 && out[j] > v)
-        {
-            out[j + 1] = out[j];
-            j--;
-        }
-
-        out[j + 1] = v;
-    }
-
-    return n;
+    return dl_export_files_done(files);
 }
 
 /* the ACTIVE file is exclusively held by the writer (FATFS FS_LOCK): pause
@@ -273,8 +244,18 @@ esp_err_t dl_export_get_handler(struct httpd_req *req)
         dl_export_unescape(name); /* a space comes as %20 */
     }
 
+    /* the request as asked, for the record of it (dl_export_start moves
+       the offset when the cursor's file is gone) */
+    dl_export_read_t read =
+    {
+        .since_epoch = since_epoch,
+        .since_off = since_off,
+        .since_exact = exact,
+    };
+    dl_export_files_t files;
     int64_t epochs[DL_EXPORT_MAX_FILES];
-    int nfiles = dl_export_list_epochs(epochs, DL_EXPORT_MAX_FILES, ext);
+    int nfiles = dl_export_list_files(&files, epochs, DL_EXPORT_MAX_FILES, ext,
+                                      since_epoch, exact);
     int idx = dl_export_start(epochs, nfiles, since_epoch, exact, &since_off);
 
     httpd_resp_set_type(req, csv ? "text/plain" : "application/x-ndjson");
@@ -286,6 +267,7 @@ esp_err_t dl_export_get_handler(struct httpd_req *req)
     bool more = false;
     bool gated_here = false;
     bool aborted = false;   /* the client went away: stop reading the card */
+    bool stepped = false;   /* on to the next file, which is not opened yet */
     int64_t cur_epoch = (idx < nfiles) ? epochs[idx] : since_epoch;
 
     while (idx < nfiles && lines_left > 0 && bytes_left > 0 && scan_left > 0 &&
@@ -295,6 +277,7 @@ esp_err_t dl_export_get_handler(struct httpd_req *req)
         char path[64];
 
         cur_epoch = epochs[idx];
+        stepped = false;
         dl_files_make(fname, sizeof(fname), DL_PREFIX_PARAM, cur_epoch,
                       ext);
         snprintf(path, sizeof(path), DL_DIR "/%s", fname);
@@ -415,20 +398,38 @@ esp_err_t dl_export_get_handler(struct httpd_req *req)
             break;
         }
 
-        if (idx + 1 < nfiles)
+        if (idx + 1 >= nfiles)
         {
-            idx++;
-            off = 0;
+            break; /* through the newest file of the list */
         }
-        else
-        {
-            break; /* fully caught up on the newest file */
-        }
+
+        idx++;
+        off = 0;
+        stepped = true;
     }
 
     if (gated_here)
     {
         dl_runtime_gate(true);
+    }
+
+    if (stepped && idx < nfiles)
+    {
+        /* a budget ran out exactly at a file's end: the next file opens the
+           next request. Until 2026-12-15 the answer here was the cursor of
+           the file just finished at offset 0 with "no more": a reader that
+           stopped there read that file again the next time, and one whose
+           every page ended so stood still */
+        cur_epoch = epochs[idx];
+        off = 0;
+        more = true;
+    }
+    else if (!more && files.more)
+    {
+        /* the list is through and the card holds newer files than it had
+           room for: the reader comes again from the cursor, and that
+           request lists the next ones */
+        more = true;
     }
 
     char meta[96];
@@ -443,84 +444,24 @@ esp_err_t dl_export_get_handler(struct httpd_req *req)
         httpd_resp_send_chunk(req, NULL, 0);
     }
 
-    /* the counters, and the word to the composition root: a read that
-     * carried rows is a consumer catching up (the dashboard's idle poll
-     * at the tail carries none and keeps nobody awake) */
-    uint32_t rows = (uint32_t)(limit - lines_left);
+    /* the counters, the record of this request and the word to the
+     * composition root: a read that carried rows is a consumer catching up
+     * (the dashboard's idle poll at the tail carries none and keeps nobody
+     * awake) */
+    read.rows = (uint32_t)(limit - lines_left);
+    read.bytes = (uint32_t)(DL_EXPORT_BYTE_CAP - bytes_left);
+    read.files = (uint16_t)files.seen;
+    read.end_epoch = cur_epoch;
+    read.end_off = off;
+    read.more = more;
+    read.gone = aborted;
+    dl_export_note_read(&read, req);
 
-    dl_export_note_read(aborted ? 0 : rows,
-                        (uint32_t)(DL_EXPORT_BYTE_CAP - bytes_left), cur_epoch,
-                        off);
-
-    if (rows > 0)
+    if (read.rows > 0)
     {
         /* rows left the device, also when the client went away half way */
         dl_audit(DATA_LOGGER_AUDIT_EXPORT, req);
     }
-    ESP_LOGD(TAG, "export: %lu rows, %s more, cursor %s%s",
-             (unsigned long)rows, more ? "" : "no", s_export.last_cursor,
-             aborted ? " (client gone)" : "");
+
     return aborted ? ESP_FAIL : ESP_OK;
-}
-
-void dl_export_note_read(uint32_t rows, uint32_t bytes, int64_t epoch, long off)
-{
-    s_export.reads++;
-    s_export.rows += rows;
-    s_export.bytes += bytes;
-    s_export.last_mono_ms = (uint32_t)(esp_timer_get_time() / 1000) | 1u;
-    snprintf(s_export.last_cursor, sizeof(s_export.last_cursor), "%lld:%ld",
-             (long long)epoch, off);
-
-    if (rows > 0 && s_reader_cb != NULL)
-    {
-        s_reader_cb(rows);
-    }
-}
-
-void dl_export_stats(data_logger_stats_t *out)
-{
-    out->export_reads = s_export.reads;
-    out->export_rows = s_export.rows;
-    out->export_bytes = s_export.bytes;
-    out->export_age_s = -1;
-
-    if (s_export.last_mono_ms != 0)
-    {
-        uint32_t now = (uint32_t)(esp_timer_get_time() / 1000);
-
-        out->export_age_s = (int32_t)((now - s_export.last_mono_ms) / 1000u);
-    }
-
-    snprintf(out->export_cursor, sizeof(out->export_cursor), "%s",
-             s_export.last_cursor);
-}
-
-esp_err_t data_logger_set_reader_cb(data_logger_reader_cb_t cb)
-{
-    s_reader_cb = cb;
-    return ESP_OK;
-}
-
-void dl_audit(data_logger_audit_t what, struct httpd_req *req)
-{
-    char who[40] = ""; /* an IPv6 address written out in full */
-
-    if (s_audit_cb == NULL)
-    {
-        return;
-    }
-
-    if (req != NULL)
-    {
-        http_server_manager_peer_text(req, who, sizeof(who));
-    }
-
-    s_audit_cb(what, who);
-}
-
-esp_err_t data_logger_set_audit_cb(data_logger_audit_cb_t cb)
-{
-    s_audit_cb = cb;
-    return ESP_OK;
 }

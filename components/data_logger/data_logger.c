@@ -58,6 +58,7 @@
 #include "restart_tracker.h"
 
 #include "data_logger_envelope.h"
+#include "data_logger_export.h"
 #include "data_logger_private.h"
 
 static const char *TAG = "data_logger";

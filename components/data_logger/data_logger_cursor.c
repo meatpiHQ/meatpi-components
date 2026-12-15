@@ -25,15 +25,20 @@
  * @brief The export route's pure rules (2026-11-06, store and forward):
  *        where in a stream's file list a GET /api/logger/export request
  *        starts for its `since` value (and, since 2026-11-21, how that
- *        value is read off the query string), which lines of a file window go
+ *        value is read off the query string), which of a card's files a
+ *        request lists (2026-12-15: the 64 from its `since` on, in the order
+ *        of the names), which lines of a file window go
  *        out (the name filter, the clock-step marker) and how a window is
- *        walked against the page's budgets. Host-tested with the file-name
+ *        walked against the page's budgets, and how an answered request is
+ *        shown in `GET /api/logger`. Host-tested with the file-name
  *        rules; data_logger_export.c applies them. Kept apart from
  *        data_logger_files.c, which sits at the 700-line rule.
  */
 #include <stdint.h>
+#include <stdio.h>
 #include <string.h>
 
+#include "data_logger_export.h"
 #include "data_logger_private.h"
 
 /* A query value as a client sends it. A browser's encodeURIComponent and a
@@ -131,6 +136,115 @@ int dl_export_start(const int64_t *epochs, int n, int64_t since_epoch,
 
     *off = 0;
     return idx;
+}
+
+/* ---- the files one request walks (2026-12-15) ------------------------------- */
+
+void dl_export_files_init(dl_export_files_t *f, int64_t *epochs, int cap,
+                          int64_t since_epoch, bool exact)
+{
+    memset(f, 0, sizeof(*f));
+    f->epochs = epochs;
+    f->cap = (cap > 0) ? cap : 0;
+    f->since = (since_epoch > 0) ? since_epoch : 0;
+    f->exact = exact;
+}
+
+/* into the ascending list; a full list keeps its oldest entries */
+static void files_insert(dl_export_files_t *f, int64_t epoch)
+{
+    if (f->n == f->cap)
+    {
+        f->more = true; /* one file will not be in the list */
+
+        if (f->cap == 0 || epoch >= f->epochs[f->n - 1])
+        {
+            return;
+        }
+
+        f->n--; /* the newest listed makes room */
+    }
+
+    int i = f->n;
+
+    while (i > 0 && f->epochs[i - 1] > epoch)
+    {
+        f->epochs[i] = f->epochs[i - 1];
+        i--;
+    }
+
+    f->epochs[i] = epoch;
+    f->n++;
+}
+
+void dl_export_files_add(dl_export_files_t *f, int64_t epoch)
+{
+    f->seen++;
+
+    if (f->since > 0)
+    {
+        if (f->exact && epoch < f->since)
+        {
+            return; /* older than the cursor's file: read already */
+        }
+
+        if (!f->exact && epoch <= f->since)
+        {
+            /* a moment in time: of the files opened at or before it only
+               the newest can hold rows from then on */
+            if (epoch > f->before)
+            {
+                f->before = epoch;
+            }
+
+            return;
+        }
+    }
+
+    files_insert(f, epoch);
+}
+
+int dl_export_files_done(dl_export_files_t *f)
+{
+    if (f->before > 0)
+    {
+        /* older than every entry: it goes in front, and it is the file a
+           request for that moment starts at */
+        files_insert(f, f->before);
+        f->before = 0;
+    }
+
+    return f->n;
+}
+
+int dl_export_read_json(const dl_export_read_t *r, uint32_t now_ms, char *out,
+                        size_t cap)
+{
+    char since[40] = "";
+
+    if (r->since_exact)
+    {
+        snprintf(since, sizeof(since), "%lld:%ld", (long long)r->since_epoch,
+                 r->since_off);
+    }
+    else if (r->since_epoch > 0)
+    {
+        snprintf(since, sizeof(since), "%lld", (long long)r->since_epoch);
+    }
+
+    int n = snprintf(out, cap,
+                     "{\"age_s\":%lu,\"route\":\"%s\",\"since\":\"%s\","
+                     "\"rows\":%lu,\"bytes\":%lu,\"files\":%u,"
+                     "\"cursor\":\"%lld:%ld\",\"more\":%s,\"gone\":%s,"
+                     "\"peer\":\"%s\"}",
+                     (unsigned long)((now_ms - r->mono_ms) / 1000u),
+                     r->track ? "gpx" : "export", since,
+                     (unsigned long)r->rows, (unsigned long)r->bytes,
+                     (unsigned)r->files, (long long)r->end_epoch, r->end_off,
+                     r->more ? "true" : "false", r->gone ? "true" : "false",
+                     r->peer);
+
+    return (n > 0 && (size_t)n < cap) ? n : -1;
 }
 
 /* one run of decimal digits at *p (at most 18: no int64 overflow);

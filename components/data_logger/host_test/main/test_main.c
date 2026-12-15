@@ -14,6 +14,7 @@
 
 #include "unity.h"
 
+#include "data_logger_export.h"
 #include "data_logger_private.h"
 
 /* test_recover.c */
@@ -36,6 +37,7 @@ void test_corrupt_is_no_verdict_under_the_floor(void);
 /* test_export.c */
 void test_export_since_parse(void);
 void test_export_since_encoded_cursor_resumes(void);
+void run_export_files_tests(void);
 
 /* test_clock.c */
 void test_record_layout_is_32_bytes_with_the_stamps_in_the_padding(void);
@@ -641,6 +643,7 @@ void app_main(void)
     RUN_TEST(test_export_start_rule);
     RUN_TEST(test_export_since_parse);
     RUN_TEST(test_export_since_encoded_cursor_resumes);
+    run_export_files_tests(); /* test_export.c: the files a request lists */
     RUN_TEST(test_export_walk_budget);
     RUN_TEST(test_export_query_values_are_decoded);
     RUN_TEST(test_scan_tracks_oldest_newest_count);

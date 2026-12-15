@@ -42,6 +42,7 @@
 #include "cmdline_manager.h"
 
 #include "data_logger.h"
+#include "data_logger_export.h"
 #include "data_logger_private.h"
 
 /* `logger test <rows> [<source> <name> [<age_s> [<step_ms>]]]`: synthetic
@@ -286,6 +287,15 @@ static int cmd_logger(int argc, char **argv)
     {
         cmdline_printf(", the last %ld s ago at %s\n", (long)st.export_age_s,
                        st.export_cursor);
+    }
+
+    /* the last requests the export routes answered, the oldest first
+       (`export.recent[]` of /api/logger, 2026-12-15) */
+    char read[DL_EXPORT_READ_JSON_MAX];
+
+    for (int i = 0; dl_export_recent_json(i, read, sizeof(read)); i++)
+    {
+        cmdline_printf("    %s\n", read);
     }
 
     return 0;

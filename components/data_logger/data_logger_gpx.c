@@ -55,6 +55,7 @@
 #include "esp_log.h"
 
 #include "data_logger.h"
+#include "data_logger_export.h"
 #include "data_logger_private.h"
 
 static const char *TAG = "data_logger";
@@ -337,13 +338,26 @@ esp_err_t dl_gpx_get_handler(struct httpd_req *req)
         }
     }
 
+    /* the request as asked, for the record of it; the files it walks are
+       the export's (dl_export_list_files: the 64 from `since` on, in the
+       order of their names, since 2026-12-15) */
+    dl_export_read_t read =
+    {
+        .since_epoch = since_epoch,
+        .since_off = since_off,
+        .since_exact = exact,
+        .track = true,
+    };
+    dl_export_files_t files;
     int64_t epochs[DL_GPX_MAX_FILES];
-    int nfiles = dl_export_list_epochs(epochs, DL_GPX_MAX_FILES, ext);
+    int nfiles = dl_export_list_files(&files, epochs, DL_GPX_MAX_FILES, ext,
+                                      since_epoch, exact);
     int idx = dl_export_start(epochs, nfiles, since_epoch, exact, &since_off);
     long off = since_off;
     int scan_left = DL_GPX_SCAN_CAP;
     bool more = false;
     bool full = false;
+    bool through = false;
     bool gated_here = false;
     int64_t cur_epoch = (idx < nfiles) ? epochs[idx] : since_epoch;
 
@@ -449,20 +463,34 @@ esp_err_t dl_gpx_get_handler(struct httpd_req *req)
             break;
         }
 
-        if (idx + 1 < nfiles)
+        if (idx + 1 >= nfiles)
         {
-            idx++;
-            off = 0;
-        }
-        else
-        {
+            through = true; /* the newest file of the list is read */
             break;
         }
+
+        idx++;
+        off = 0;
+        cur_epoch = epochs[idx]; /* the cursor names the file to read next */
     }
 
     if (gated_here)
     {
         dl_runtime_gate(true);
+    }
+
+    if (through || idx >= nfiles)
+    {
+        /* the list is through: the card may hold newer files than it had
+           room for, and the next request lists them from the cursor */
+        more = more || files.more;
+    }
+    else if (!more)
+    {
+        /* a budget ran out exactly at a file's end: the next file opens the
+           next request (until 2026-12-15 the cursor named the file just
+           read, from its start) */
+        more = true;
     }
 
     /* the document */
@@ -571,7 +599,12 @@ esp_err_t dl_gpx_get_handler(struct httpd_req *req)
     gpx_send(req, line);
     httpd_resp_send_chunk(req, NULL, 0);
 
-    dl_export_note_read((uint32_t)points, 0, cur_epoch, off);
+    read.rows = (uint32_t)points;
+    read.files = (uint16_t)files.seen;
+    read.end_epoch = cur_epoch;
+    read.end_off = off;
+    read.more = more || full;
+    dl_export_note_read(&read, req);
 
     if (points > 0)
     {

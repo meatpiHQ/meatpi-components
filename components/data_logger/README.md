@@ -34,7 +34,11 @@ the two streams and their engine binding, the batches, the gate, the
 clock hooks) and `data_logger_store.c` the card side (open or resume a
 stream's file, rotate, retention, the set-aside of a corrupt file, the
 faults). The writer decides when, the store decides how; the envelope
-never touches a file.
+never touches a file. The two routes that read the files back
+(`data_logger_export.c`, `data_logger_gpx.c`) share the pure rules of
+`data_logger_cursor.c` and the record of what they served
+(`data_logger_reads.c`, 2026-12-15); their declarations are in
+`data_logger_export.h`.
 
 ## The name table (2026-11-29, issue #1107)
 
@@ -224,6 +228,28 @@ Actions:
   whose first line did not fit went out raw, about one page in sixteen,
   its cut tail row glued to the cursor line, and a client stopped paging
   there; the walk is the pure `dl_export_walk()`, host-tested).
+  **The files a request walks (2026-12-15).** A request lists up to 64 of
+  the stream's files: the oldest ones from its `since` on, in the order of
+  their names, wherever they sit in the card's folder (the pure
+  `dl_export_files_t` in `data_logger_cursor.c`, host-tested;
+  `dl_export_list_files()` reads the whole folder into it). When its list
+  is through and the card holds newer files it says `more: true`: the
+  reader comes again from the cursor and that request lists the next
+  ones. Until then a request took the first 64 entries the folder handed
+  over, which is the order the files were made in, while the card keeps
+  up to `max_files` of them (100 unless set, 500 at most). From the 65th
+  file on, the file being written was not in the list, and the route
+  answered every pull with no rows, `more: false` and the cursor at the
+  end of the 64th file, with no error anywhere: a user's Store and forward
+  filled in the drives for a few days and then stopped, and the web
+  dashboard's charts and the GPS track read the same list. Once retention
+  deleted the oldest files, new ones took the freed places at the start of
+  the folder and were served again, with the files in between passed
+  over. Fixed with it: a page whose line or byte budget ran out exactly
+  at a file's end answered with that file's start and `more: false` (the
+  reader read the file again, and one whose page was as long as the file
+  stood still); the cursor now names the next file and `more` is true.
+  Bench: `.\test.ps1 logexport` (`LOG EXPORT PASS`).
 - **Store and forward (2026-11-06).** A car away from home logs its
   parameters here (`autopid_log` on, `format` jsonl or csv); once it is
   back, the Home Assistant integration (`meatpi-multi-device` branch)
@@ -246,6 +272,22 @@ Actions:
   Bench:
   `tools/testbench/ha/ha_history_backfill_bench.py` (`.\test.ps1
   habackfill`, `HA BACKFILL PASS`) against the bench Home Assistant.
+  **What the unit says about its readers (2026-12-15).** `export{}` also
+  carries `recent[]`: the last 8 requests the two routes answered since
+  the boot, the oldest first, each `{age_s, route ("export" or "gpx"),
+  since (as asked: a cursor, an epoch, or "" for the oldest file), rows
+  (points for a track), bytes (0 for a track: that route does not count
+  them), files (the stream's files of the format on the card), cursor
+  (where the answer ended), more, gone (the reader went away before the
+  end), peer}` (`data_logger_reads.c`; RAM only: a
+  restart, and so a wake from sleep, starts it empty). The `logger`
+  command prints the same entries. A read that carries rows after five
+  minutes without one is one I line (`<peer> reads the recorded rows
+  again: {...}`): a reader starts to catch up. Every other request is a D
+  line. With it "Home Assistant did not fill in the drive" can be read off
+  the unit: was it asked at all, from which address, from which cursor,
+  and what did it answer. The integration keeps its own record of every
+  catch-up, which outlasts the unit's restart (its diagnostics).
 - `GET /api/logger/gpx?since=<cursor|epoch>&until=<epoch>&limit=<points>`
   (2026-11-06, `data_logger_gpx.c`): **the GPS track.** The fix is published
   as the AutoPID parameters `gps_latitude`, `gps_longitude`, `gps_altitude`,
@@ -260,15 +302,20 @@ Actions:
   fix, and a trailing comment `<!-- cursor="<file-epoch>:<offset>"
   more="true|false" points="N" -->` to continue from (`limit` default 2000,
   max 4000; 3 MB read per request). jsonl or csv only (400); one request
-  at a time (409). It counts as an export read (the counters, the reader
-  hook). Home Assistant's own history cannot hold a position (no past
+  at a time (409). It walks the files the export does (since 2026-12-15:
+  the 64 from `since` on in the order of their names, `more="true"` when
+  the card holds newer ones or the next file is not read yet; until then
+  the first 64 of the folder, see the export). It counts as an export read
+  (the counters, the list of the last requests as `route: "gpx"`, the
+  reader hook). Home Assistant's own history cannot hold a position (no past
   state, no statistics for a location): the time series lives in this
   file. The Logger page's GPS track card downloads it for a window; the
   HA integration's `wican.save_gpx` service saves it under `www/wican/`.
 - `POST /api/logger/gate` `{"enabled":bool}`: runtime (non-persisted)
   gate for BOTH streams; the HTTP twin of the `logger.enable`/
   `logger.disable` event actions. Resets on reboot.
-- CLI `logger`: both streams' status, the clock line and the export line;
+- CLI `logger`: both streams' status, the clock line, the export line and
+  the last requests of the export routes (one JSON object a line);
   `logger test <rows> [<source> <name> [<age_s>|@<epoch_s> [<step_ms>]]]`
   queues synthetic records (`i * 0.5`; the default `test.value` stamped
   now, or any `source.name` starting `age_s` ago, or at the absolute
@@ -561,7 +608,11 @@ no longer depends on the flash worker (`filesystem`, the stream helpers).
 
 ## Testing
 
-- Host: `host_test/` (59 tests: file-name/prefix rules, the export's start, `since` parse, line and window rules, hex filter
+- Host: `host_test/` (64 tests: file-name/prefix rules, the export's start, `since` parse, line and window rules,
+  the files a request lists (2026-12-15: from the request on, the same
+  list in any folder order, a walk over 500 files that reaches every one
+  in 8 requests, the edges, the record of a request as JSON and its
+  longest form), hex filter
   parse, `.wdl` + csv frame-encoder golden vectors, the recovery
   helpers (torn text/.wdl tails, set-aside names, salvage sanity, CRC,
   the floor under an open, the fault's detail, no corrupt verdict under
@@ -586,6 +637,17 @@ no longer depends on the flash worker (`filesystem`, the stream helpers).
   restart with the queue full (the count on `/api/logger` and in the log,
   ONE marker row with the number of rows missing, in front of the first row
   kept, as large as the hole is long). TESTING.md.
+- A card with many files: `tools/testbench/system/log_export_bench.py`
+  (`.\test.ps1 logexport`, `LOG EXPORT PASS`, 2026-12-15): 80 parameter
+  log files uploaded beside the logger's own (81 on the card, the file
+  being written is entry 82 of the folder); the export walked from the
+  start and from a kept cursor, the track route document by document:
+  every file served in the order of the names, every seeded row and fix
+  exactly once, the walk ends in the file being written and the next pull
+  gets the rows written since; a page as long as a file goes on with the
+  next file; the same after the ten oldest files were removed and ten
+  newer ones took their places at the start of the folder; `export.recent[]`
+  names the requests. TESTING.md.
 - The name table: `tools/testbench/system/log_names_bench.py` (`.\test.ps1
   lognames`, `LOG NAMES PASS`, issue #1107): 400 new names from the
   console (`logger names`) all held and in the file with their records,

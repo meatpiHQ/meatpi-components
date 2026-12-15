@@ -19,6 +19,7 @@ idf_component_register(
          "data_logger_events.c"
          "data_logger_http.c"
          "data_logger_export.c"
+         "data_logger_reads.c"
          "data_logger_gpx.c"
          "data_logger_cli.c"
          "data_logger_recover.c"

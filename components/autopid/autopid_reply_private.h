@@ -94,6 +94,11 @@ typedef struct
     size_t got;     /* ... and how many of them its frames carried         */
 } ap_resp_end_t;
 
+#define AP_RESP_EA_AUTO (-1)
+
+/** The receive address set by the row's init chains, or AP_RESP_EA_AUTO. */
+int ap_chain_rx_ea(const char *type_init, const char *row_init);
+
 /** A row's reply: the frames its expressions index (the layout of
  *  ap_resp_frames) from the responder @p pick names, and whether that
  *  reply answers @p request (ap_payload_matches_cmd; NULL = nothing to
@@ -105,9 +110,11 @@ typedef struct
  *  pick changes nothing there. @p end (NULL = not asked) says how the
  *  reply came short of whole, if it did (ap_cut_short): what came back is
  *  then the front of the reply, and it is good. PURE.
+ *  A configured @p rx_ea selects the extended-address byte on CAN frames;
+ *  AP_RESP_EA_AUTO uses the legacy unambiguous-address heuristic.
  *  @return as ap_resp_frames. */
 esp_err_t ap_resp_row_frames(const char *resp, const char *request,
-                             ap_resp_pick_t pick, uint8_t *out,
+                             ap_resp_pick_t pick, int rx_ea, uint8_t *out,
                              size_t out_max, size_t *out_len, bool *answered,
                              ap_resp_end_t *end);
 

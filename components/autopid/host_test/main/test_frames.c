@@ -341,10 +341,48 @@ static size_t row(const char *resp, const char *request, ap_resp_pick_t pick,
     size_t n = 0;
 
     TEST_ASSERT_EQUAL_MESSAGE(ESP_OK,
-                              ap_resp_row_frames(resp, request, pick, out,
-                                                 cap, &n, answered, NULL),
+                              ap_resp_row_frames(resp, request, pick,
+                                                 AP_RESP_EA_AUTO, out, cap, &n, answered, NULL),
                               resp);
     return n;
+}
+
+static void test_frames_lexus_tpms_extended_addressing(void)
+{
+    const char *init = "ATSH750;ATCEA2A;ATTA2A;ATCER2A;ATFCSH750;"
+                       "ATFCSD2A300000;ATFCSM1;";
+    const char *reply = "758 2A 10 07 61 30 B0 AA B1\r"
+                        "758 2A 21 AD 00 00 00 00 00\r";
+    const uint8_t expected[] = {0x2A, 0x10, 0x07, 0x61, 0x30, 0xB0, 0xAA, 0xB1,
+                                0x2A, 0x21, 0xAD, 0x00, 0x00, 0x00, 0x00, 0x00};
+    const char *requests[] = {"2130", "21302", "2131", "2230"};
+    int address = ap_chain_rx_ea(NULL, init);
+    uint8_t out[sizeof(expected)];
+    size_t n;
+    bool answered;
+    ap_resp_end_t end;
+
+    TEST_ASSERT_EQUAL_HEX8(0x2A, address);
+    TEST_ASSERT_EQUAL_INT(0, ap_chain_rx_ea(init, " at cer 00 "));
+    TEST_ASSERT_EQUAL_INT(AP_RESP_EA_AUTO, ap_chain_rx_ea(init, "ATCEA"));
+    TEST_ASSERT_EQUAL_INT(AP_RESP_EA_AUTO, ap_chain_rx_ea(NULL, NULL));
+
+    for (size_t i = 0; i < sizeof(requests) / sizeof(requests[0]); i++)
+    {
+        TEST_ASSERT_EQUAL(ESP_OK, ap_resp_row_frames(
+            reply, requests[i], AP_RESP_PICK_FIRST, address, out,
+            sizeof(out), &n, &answered, &end));
+        TEST_ASSERT_EQUAL(i < 2, answered);
+        TEST_ASSERT_EQUAL_size_t(sizeof(expected), n);
+        TEST_ASSERT_EQUAL_HEX8_ARRAY(expected, out, n);
+        TEST_ASSERT_EQUAL_size_t(7, end.owed);
+        TEST_ASSERT_EQUAL_size_t(7, end.got);
+    }
+
+    TEST_ASSERT_EQUAL(ESP_ERR_NOT_FOUND, ap_resp_row_frames(
+        reply, "2130", AP_RESP_PICK_FIRST, 0x2B, out, sizeof(out), &n,
+        &answered, NULL));
+    TEST_ASSERT_FALSE(answered);
 }
 
 void test_frames_row_reads_the_first_answer(void)
@@ -509,16 +547,17 @@ void test_frames_row_keeps_one_ecus_frames(void)
     answered = true;
     TEST_ASSERT_EQUAL(ESP_FAIL,
                       ap_resp_row_frames("NO DATA\r", "222006",
-                                         AP_RESP_PICK_FIRST, f, sizeof(f),
-                                         &m, &answered, NULL));
+                                         AP_RESP_PICK_FIRST, AP_RESP_EA_AUTO,
+                                         f, sizeof(f), &m, &answered, NULL));
     TEST_ASSERT_FALSE(answered);
     TEST_ASSERT_EQUAL_size_t(0, m);
     TEST_ASSERT_EQUAL(ESP_ERR_NOT_FOUND,
                       ap_resp_row_frames("\r", "222006", AP_RESP_PICK_FIRST,
-                                         f, sizeof(f), &m, &answered, NULL));
+                                         AP_RESP_EA_AUTO, f, sizeof(f), &m,
+                                         &answered, NULL));
     TEST_ASSERT_EQUAL(ESP_ERR_INVALID_ARG,
                       ap_resp_row_frames("\r", "222006", AP_RESP_PICK_FIRST,
-                                         f, sizeof(f), &m, NULL, NULL));
+                                         AP_RESP_EA_AUTO, f, sizeof(f), &m, NULL, NULL));
 }
 
 void test_chain_strip_print_and_cra(void)
@@ -639,6 +678,7 @@ void run_frames_tests(void)
 {
     RUN_TEST(test_frames_std_rows_refreshed);
     RUN_TEST(test_frames_bmw_extended_addressing);
+    RUN_TEST(test_frames_lexus_tpms_extended_addressing);
     RUN_TEST(test_frames_hyundai_bms_nine_frames);
     RUN_TEST(test_frames_leaf_aze0_padding_kept);
     RUN_TEST(test_frames_29bit_id_with_hint);

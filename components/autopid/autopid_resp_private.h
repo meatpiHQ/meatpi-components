@@ -60,7 +60,8 @@ typedef struct
  *  @return line count; error lines set @p saw_error, a bare length line
  *  sets @p iso_total. PURE. */
 int ap_resp_collect_lines(const char *resp, ap_line_t *lines, int max,
-                          bool *saw_error, long *iso_total, int *dropped);
+                          bool *saw_error, long *iso_total, int *dropped,
+                          int rx_ea);
 
 /* ---- the frames view's helpers (autopid_resp_frames.c) ------------------- */
 

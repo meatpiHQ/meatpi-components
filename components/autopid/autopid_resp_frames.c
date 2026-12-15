@@ -114,12 +114,12 @@ void ap_resp_owed(const ap_line_t *lines, int n_lines, uint32_t id,
 
         if ((b[0] >> 4) == 0x1 && bn >= 2)
         {
-            /* a first frame: the message it announces (eight bytes at
-               least, or it is no first frame), and the bytes it carries */
+            /* A first frame announces more than fits in a single frame.
+               An extended address leaves one fewer byte for data. */
             want = ((size_t)(b[0] & 0x0F) << 8) | b[1];
             have = bn - 2;
 
-            if (want < 8)
+            if (want < (size_t)(8 - lines[i].ea))
             {
                 want = 0;
             }

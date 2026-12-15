@@ -521,8 +521,12 @@ static bool row_ask(const ap_pid_t *pid, int pid_index,
     size_t n_frames = 0;
     bool answered = false;
 
+    int rx_ea = pid->bus == AP_BUS_OBD
+                    ? ap_chain_rx_ea(s_type_init[pid->type], pid->init)
+                    : AP_RESP_EA_AUTO;
+
     if (ap_resp_row_frames(resp, request, ap_resp_pick_for(pid->type),
-                           s_frames, sizeof(s_frames), &n_frames,
+                           rx_ea, s_frames, sizeof(s_frames), &n_frames,
                            &answered, &end) != ESP_OK)
     {
         ESP_LOGD(TAG, "%s: no frames in response", pid->name);

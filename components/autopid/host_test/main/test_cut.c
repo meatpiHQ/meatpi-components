@@ -115,6 +115,7 @@ static size_t read_row(size_t cap, bool *cut)
     memset(&s_end, 0xEE, sizeof(s_end));
     TEST_ASSERT_EQUAL(ESP_OK,
                       ap_resp_row_frames(s_text, "220123", AP_RESP_PICK_FIRST,
+                                         AP_RESP_EA_AUTO,
                                          s_got, cap, &n, &answered,
                                          (cut != NULL) ? &s_end : NULL));
     TEST_ASSERT_TRUE(answered);
@@ -211,7 +212,7 @@ static void test_cut_the_line_table_says_so(void)
     TEST_ASSERT_EQUAL_INT(AP_MAX_LINES,
                           ap_resp_collect_lines(s_text, lines, AP_MAX_LINES,
                                                 &saw_error, &iso_total,
-                                                &dropped));
+                                                &dropped, AP_RESP_EA_AUTO));
     TEST_ASSERT_EQUAL_INT(10, dropped);
     TEST_ASSERT_FALSE(saw_error);
 
@@ -221,7 +222,7 @@ static void test_cut_the_line_table_says_so(void)
     TEST_ASSERT_EQUAL_INT(AP_MAX_LINES,
                           ap_resp_collect_lines(s_text, lines, AP_MAX_LINES,
                                                 &saw_error, &iso_total,
-                                                NULL));
+                                                NULL, AP_RESP_EA_AUTO));
     TEST_ASSERT_TRUE(saw_error);
 }
 

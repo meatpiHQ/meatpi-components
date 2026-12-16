@@ -53,6 +53,10 @@ static const settings_field_t HW_FIELDS[] =
        (Settings > WiFi) the pushes go out on, names separated by commas;
        an added key with a default, no version bump */
     SETTINGS_STR ("networks",          HW_NETS_LEN - 1, ""),
+    /* the connection stays open between two pushes (2026-12-16, GitHub issue
+       1042), for an interval of HTTP_CLIENT_KEEP_PERIOD_MAX_S at most; an
+       added key with a default, no version bump */
+    SETTINGS_BOOL("keep_open",         true),
     /* the revision Home Assistant gave the webhook settings above and the
        fingerprint of the settings it was given for (2026-11-14, settings in
        the push reply): written by a registration or a push reply, never by
@@ -99,6 +103,9 @@ static void config_from_json(const cJSON *s, hw_config_t *c)
         cJSON_GetObjectItemCaseSensitive(s, "manual_override"));
     copy_str(c->cert_set, sizeof(c->cert_set), s, "cert_set");
     copy_str(c->networks, sizeof(c->networks), s, "networks");
+    /* on unless it was switched off */
+    c->keep_open = !cJSON_IsFalse(
+        cJSON_GetObjectItemCaseSensitive(s, "keep_open"));
     copy_str(c->rev, sizeof(c->rev), s, "rev");
     copy_str(c->rev_sum, sizeof(c->rev_sum), s, "rev_sum");
 }

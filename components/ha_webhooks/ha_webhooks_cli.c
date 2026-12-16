@@ -75,6 +75,15 @@ static int cmd_webhook(int argc, char **argv)
                        s.last_error_time);
     }
 
+    /* the connection that stays open between two pushes (2026-12-16) */
+    hw_conn_t k;
+
+    hw_conn_get(&k);
+    cmdline_printf("keep_open: %s  (now %s, opened %u, reused %u, resent %u)\n",
+                   c.keep_open ? "yes" : "no", k.open ? "open" : "closed",
+                   (unsigned)k.opened, (unsigned)k.reused,
+                   (unsigned)k.resent);
+
     /* why each address failed in the last push (2026-11-22) */
     for (int i = 0; i < s.fail_n && i < HW_URLS; i++)
     {

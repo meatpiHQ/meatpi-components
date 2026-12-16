@@ -154,7 +154,8 @@ void hw_config_store(const hw_config_t *cfg)
 
 /** Build the persist doc for a URL push. The push OWNS url/url2/enabled/
  *  interval/manual_override and the revision (rev, rev_sum); the user-owned
- *  fields (data_mode, cert_set, cli) are preserved from the CURRENTLY
+ *  fields (data_mode, gzip, cert_set, networks, keep_open, cli) are
+ *  preserved from the CURRENTLY
  *  STORED settings so a discovery push never clobbers a user's
  *  /api/settings choice (settings_manager_set is a full replace). */
 static cJSON *config_to_json(const hw_config_t *c)
@@ -171,6 +172,7 @@ static cJSON *config_to_json(const hw_config_t *c)
     const char *cert_set = c->cert_set;
     const char *networks = c->networks;
     bool gzip = c->gzip;
+    bool keep_open = c->keep_open;
     bool cli = true;
     cJSON *cur = NULL;
 
@@ -180,6 +182,7 @@ static cJSON *config_to_json(const hw_config_t *c)
         const cJSON *cs = cJSON_GetObjectItemCaseSensitive(cur, "cert_set");
         const cJSON *nw = cJSON_GetObjectItemCaseSensitive(cur, "networks");
         const cJSON *gz = cJSON_GetObjectItemCaseSensitive(cur, "gzip");
+        const cJSON *ko = cJSON_GetObjectItemCaseSensitive(cur, "keep_open");
         const cJSON *cl = cJSON_GetObjectItemCaseSensitive(cur, "cli");
 
         if (cJSON_IsString(dm) && dm->valuestring != NULL)
@@ -201,6 +204,7 @@ static cJSON *config_to_json(const hw_config_t *c)
         }
 
         gzip = cJSON_IsTrue(gz);
+        keep_open = !cJSON_IsFalse(ko);
         cli = cl != NULL ? cJSON_IsTrue(cl) : true;
     }
 
@@ -219,6 +223,7 @@ static cJSON *config_to_json(const hw_config_t *c)
     cJSON_AddStringToObject(o, "cert_set", cert_set);
     cJSON_AddStringToObject(o, "networks", networks);
     cJSON_AddBoolToObject(o, "gzip", gzip);
+    cJSON_AddBoolToObject(o, "keep_open", keep_open);
     cJSON_AddBoolToObject(o, "cli", cli);
 
     if (cur != NULL)

@@ -239,6 +239,38 @@ identical on every product built from the V6 core.
   delivered. The web interface's card says an entry in plain words, one
   line per address, while the status is `failed`, and keeps the
   explanation in a bubble (`PUSH_FAIL` in `web_ui_v2/web/index.html`).
+- **Keep connection open (2026-12-16, GitHub issue 1042).** A webhook set to
+  one second arrived every 2.9 s over https: every push opened a connection
+  (about 1.9 s with the handshake), and the poster waited a whole second
+  after it. With `keep_open` (a setting, ON by default) the connection stays
+  open between two pushes while the interval is 60 s or less: measured on the
+  bench unit a push every second now arrives every 1.000 s over https as over
+  http. Whether the connection is still good, and the second try when it is
+  not, is `http_client_manager`'s (its README, "A connection that stays
+  open"). What is the poster's:
+  - **One open at a time.** Each address has a slot (`ha_webhooks_conn.c`);
+    after a push only the one that delivered stays open. With the first
+    address not answering, every push still tries it first, as before.
+  - **It closes when the pushes stop**: the webhook switched off, removed or
+    paused, the network gone, the station on a network the pushes are not for,
+    a push that failed, the sleep entry (after its last push, while the radios
+    are still up).
+  - **The period counts in milliseconds** from when a push was due
+    (`ha_webhooks_pace.c`, pure), so what a push takes does not add up. Only
+    after a push that went out on a connection already open (`info.lasting`):
+    with the switch off, at a server that closes it before the next push, and
+    after a failure or a push that had to open one it is as it was, whole
+    seconds and a second's pause after the push. A push that comes late by
+    half an interval or more starts a new count, so that no two go out on
+    each other's heels. The wait and the question "is it due" share one
+    interval, the one set now (`pace.interval_s`, every lap): with the last
+    push's in the wait the task ran a lap every 20 ms for as long as a
+    longer one lasted.
+  - **A push may arrive twice** in one case: the server took it and closed
+    without an answer. The integration takes the same values again.
+  - A registration from Home Assistant leaves the switch as the user set it.
+  `GET /api/webhook` carries `keep_open` and `connection`, the `webhook`
+  command prints them. Bench: `.\test.ps1 keepopen`.
 - **Not the generic path.** For routing individual PIDs to arbitrary
   endpoints, use `event_manager` rules (`autopid.param → http.post`). This
   component is the fixed, always-on HA telemetry channel: different shape,
@@ -247,9 +279,11 @@ identical on every product built from the V6 core.
 
 ## Testing
 
-- `host_test/` (`.\test.ps1 host ha_webhooks`, 11 tests; the two of
+- `host_test/` (`.\test.ps1 host ha_webhooks`, 17 tests; the two of
   2026-11-15: what a 410 means, with and without the marker, pinned,
-  untrusted, and what clearing the webhook leaves): the pure rules of
+  untrusted, and what clearing the webhook leaves; the six of 2026-12-16 in
+  `test_pace.c`: when the next push goes out, with and without a connection
+  that stays open, and when the interval changes while one runs): the pure rules of
   `ha_webhooks_reg.c`. The revision's alphabet and length, the fingerprint
   (each of the four settings breaks it, the user's own settings do not),
   the registration object without a revision (the older rules and their
@@ -282,6 +316,14 @@ identical on every product built from the V6 core.
   (`push_fail_page.mjs`). The record: `testing/pushfail.md` in the firmware
   repo. The words themselves over the mock: `probe_push_reason.mjs`
   (`testing/probe_push_reason.md`).
+- `tools/testbench/ha/keep_open_bench.py` (`.\test.ps1 keepopen`, prints
+  `KEEP OPEN PASS`): the connection that stays open, on the device. One far
+  end on the Pi per way a server or the network can treat it: kept, chunked
+  replies, closed when idle, `Connection: close`, a push taken and not
+  answered, late answers, a connection the network forgets (`tc` drops its
+  packets), nothing for 12 s, the failover, another address, a replaced CA;
+  two data destinations beside it with the internal memory; switched off as
+  before. The record: `testing/keepopen.md` in the firmware repo.
 - `tools/testbench/ha_webhook_bench.py` (live-suite stage `ha_webhook`): a
   mock HA receiver on the Pi → register via `POST /api/webhook` → assert
   `{status+device_id, autopid_data?, config}` telemetry, failover to
@@ -339,7 +381,9 @@ identical on every product built from the V6 core.
   and gps sections as text), the ROM deflate's state when gzip is on
   (about 166 KB, once), a push's body and its reply (at most 2 KB) while
   it is under way.
-- **Internal RAM**: the task's TCB and the mutex.
+- **Internal RAM**: the task's TCB and the mutex; while a connection is kept
+  open between two pushes 1.2 KB for https and 0.85 KB for http (measured
+  2026-12-16; 36 KB of PSRAM with https), one at most.
 - **Flash**: a registration or a reply that changes the settings writes
   the `ha_webhooks` settings document once; the same settings again are
   not written (the Settings Manager's dedup; the bench asserts it).
@@ -349,7 +393,8 @@ identical on every product built from the V6 core.
 See `HTTP_API.md` in this directory. Routes: `GET/POST/DELETE
 /api/webhook`. Settings: `/api/settings/ha_webhooks` (version 2: `enabled`,
 `url`, `url2`, `interval_s`, `data_mode`, `gzip`, `manual_override`,
-`cert_set`, `networks`, `rev`, `rev_sum`, `cli`). The two addresses carry
+`cert_set`, `networks`, `keep_open`, `rev`, `rev_sum`, `cli`). The two
+addresses carry
 the webhook id and are served as `""` by the settings route since
 2026-12-03 (`HTTP_API.md`, "Settings"); `GET /api/webhook` still returns
 them.

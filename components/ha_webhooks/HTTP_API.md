@@ -59,6 +59,8 @@ Current config + runtime stats.
   "urls": ["…", "…"],
   "enabled": true, "interval": 15, "manual_override": false,
   "data_mode": "changed", "gzip": false,
+  "keep_open": true,
+  "connection": { "open": true, "opened": 1, "reused": 41, "resent": 0 },
   "networks": "", "on_network": true,
   "status": "ok", "last_post": "2026-07-09T12:00:00Z", "retries": 0,
   "success_count": 42, "fail_count": 1,
@@ -68,6 +70,12 @@ Current config + runtime stats.
   "reply": { "applied": 1, "ignored": 0, "last": "applied" }
 }
 ```
+- **`keep_open`**, **`connection`** (2026-12-16): the setting of that name,
+  and the connection that stays open between two pushes. `open`: one is open
+  now. Since the start: `opened` connections opened, `reused` pushes that went
+  out on one that was already open, `resent` pushes sent again on a new one
+  because the open one turned out dead (not failures). With the setting off,
+  or an interval over 60 s, the counters do not move.
 - **`failures`** (2026-11-22): why the last push did not go through, one
   entry per address that did not take it, in the order they were tried:
   ```json
@@ -449,7 +457,8 @@ without the address (it carries the webhook id).
 
 `enabled`, `url`, `url2`, `interval_s` (1..3600), `data_mode`
 (changed/full), `gzip` (v2, default false), `manual_override`,
-`cert_set`, `networks`, `rev`, `rev_sum`, `cli`. Reboot-to-apply EXCEPT the
+`cert_set`, `networks`, `keep_open`, `rev`, `rev_sum`, `cli`. Reboot-to-apply
+EXCEPT the
 URL/enable/interval, which the discovery push (`POST /api/webhook`) and a
 push's reply apply live. Passwords: none. v1→v2 migration adds `gzip:false`.
 
@@ -466,6 +475,12 @@ reads only the status of the answer; the web page prints it under "Webhook
 stats"), but the route is the cross-product contract and the benches put a
 unit's registration back from it, so hiding the id there is a contract
 change of its own, not made here.
+
+`keep_open` (2026-12-16, an added key with a default: no version bump;
+default true): the connection to Home Assistant stays open between two pushes
+while `interval_s` is 60 or less, so that a push every second arrives every
+second over https too. false = a connection for each push, as before that
+day. A registration and a push's reply never change it.
 
 `rev` and `rev_sum` (2026-11-14, added keys with a default: no version
 bump): the revision Home Assistant gave the webhook settings and the

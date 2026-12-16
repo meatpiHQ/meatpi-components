@@ -29,6 +29,10 @@
  *        rejection) pauses posting after HW_REJECT_LIMIT consecutive
  *        cycles until the next registration.
  *
+ * The connection stays open between two pushes (`keep_open`, 2026-12-16):
+ * over https the handshake took longer than a one second interval. It
+ * closes whenever the pushes stop for a reason of the device's own.
+ *
  * PSRAM stack is safe because the payload is built from RAM only and the
  * outbound HTTP goes through http_client_manager (its own task). Stats
  * updates are cache-only (no flash): §2 corollary.
@@ -40,11 +44,10 @@
 #include <string.h>
 
 #include "esp_attr.h"
-#include "esp_heap_caps.h"
 #include "esp_log.h"
+#include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
-#include "miniz.h" /* the ROM deflate compressor (tdefl_* are ROM symbols) */
 
 #include "dev_status_manager.h"
 #include "ha_webhooks.h"
@@ -92,79 +95,6 @@ void hw_poster_resync(void)
 {
     hw_payload_resync();  /* next build = full snapshot for the new HA */
     s_reject_streak = 0;  /* a (re-)registration ends the rejected pause */
-}
-
-/* ---- gzip (ask #9 item 4: LTE data saver, JSON compresses 5-10x) ---------- */
-
-/**
- * gzip @p in via the ROM miniz compressor (zero flash cost; the ~166 KB
- * compressor state is a lazy one-time PSRAM alloc, reused: the poster
- * is the only caller). Returns a PSRAM buffer (caller frees) or NULL:
- * the caller then falls back to the uncompressed body.
- */
-static uint8_t *hw_gzip(const char *in, size_t in_len, size_t *out_len)
-{
-    static tdefl_compressor *s_comp;
-
-    if (s_comp == NULL)
-    {
-        s_comp = heap_caps_malloc(sizeof(tdefl_compressor),
-                                  MALLOC_CAP_SPIRAM);
-    }
-
-    if (s_comp == NULL || in_len == 0)
-    {
-        return NULL;
-    }
-
-    /* 10 B gzip header + raw deflate (worst case ~in_len + 5 B / 32 KB
-       block + slack) + 8 B trailer (CRC32 + ISIZE) */
-    size_t deflate_cap = in_len + in_len / 16 + 64;
-    uint8_t *out = heap_caps_malloc(10 + deflate_cap + 8,
-                                    MALLOC_CAP_SPIRAM);
-
-    if (out == NULL)
-    {
-        return NULL;
-    }
-
-    static const uint8_t GZ_HDR[10] =
-    { 0x1f, 0x8b, 8, 0, 0, 0, 0, 0, 0, 0xff }; /* deflate, no name, OS=unknown */
-
-    memcpy(out, GZ_HDR, sizeof(GZ_HDR));
-
-    /* no TDEFL_WRITE_ZLIB_HEADER -> raw deflate (what gzip framing wants) */
-    if (tdefl_init(s_comp, NULL, NULL, TDEFL_DEFAULT_MAX_PROBES)
-            != TDEFL_STATUS_OKAY)
-    {
-        free(out);
-        return NULL;
-    }
-
-    size_t in_sz = in_len;
-    size_t out_sz = deflate_cap;
-    tdefl_status st = tdefl_compress(s_comp, in, &in_sz, out + 10,
-                                     &out_sz, TDEFL_FINISH);
-
-    if (st != TDEFL_STATUS_DONE || in_sz != in_len)
-    {
-        free(out);
-        return NULL;
-    }
-
-    uint32_t crc = (uint32_t)mz_crc32(MZ_CRC32_INIT,
-                                      (const unsigned char *)in, in_len);
-    uint32_t isize = (uint32_t)in_len;
-    uint8_t *tr = out + 10 + out_sz;
-
-    for (int i = 0; i < 4; i++)
-    {
-        tr[i] = (uint8_t)(crc >> (8 * i));
-        tr[4 + i] = (uint8_t)(isize >> (8 * i));
-    }
-
-    *out_len = 10 + out_sz + 8;
-    return out;
 }
 
 /* ---- POST with failover --------------------------------------------------- */
@@ -382,6 +312,7 @@ static bool post_failover(const hw_config_t *c, const void *body,
             /* a reply is empty, or a small settings object: one byte past
                the limit is enough to know a body is too long */
             .max_response = HW_REPLY_MAX + 1,
+            .keep = hw_conn_slot(c, i),
         };
         http_client_response_t resp = { 0 };
         esp_err_t r = http_client_manager_request(&req, &resp);
@@ -391,6 +322,7 @@ static bool post_failover(const hw_config_t *c, const void *body,
         if (ok)
         {
             snprintf(okstatus, HW_STATUS_LEN, "ok");
+            hw_conn_close_but(i);
             *reply = reply_process(c, urls[i], &resp);
             http_client_manager_free(&resp);
             return true;
@@ -446,11 +378,74 @@ static bool post_failover(const hw_config_t *c, const void *body,
 
 /* ---- the task ------------------------------------------------------------- */
 
+/** Whether a push may go out at all now; the interval is another question.
+ *  @p flush = the sleep entry asked for this one. */
+static bool may_push(const hw_config_t *c, bool flush)
+{
+    /* the sleep entry has begun: only the push it asks for goes out (one
+       caught by the radios going down ends in IDF's own E lines) */
+    if (!flush && (dev_status_manager_get() & DEV_STATUS_BIT_SLEEP) != 0)
+    {
+        return false;
+    }
+
+    if (!c->enabled || c->url[0] == '\0')
+    {
+        return false;
+    }
+
+    if (!dev_status_manager_any_set(DEV_STATUS_NETWORK_CONNECTED_MASK))
+    {
+        hw_conn_close_but(-1); /* before the wait, not after it */
+
+        if (!flush) /* the sleep entry does not wait for a network */
+        {
+            dev_status_manager_wait_any(DEV_STATUS_NETWORK_CONNECTED_MASK,
+                                        pdMS_TO_TICKS(3000));
+        }
+
+        return false;
+    }
+
+    /* "active on these networks" (2026-11-08): the pushes wait while the
+       station is not on one of the named WiFi networks (or on no WiFi at
+       all); one I line per transition, nothing counted as a failure, the
+       interval not consumed */
+    static bool s_net_paused;
+
+    if (!wifi_manager_sta_on_network(c->networks))
+    {
+        if (!s_net_paused)
+        {
+            ESP_LOGI(TAG, "not on a selected network: pushes wait");
+            s_net_paused = true;
+        }
+
+        return false;
+    }
+
+    if (s_net_paused)
+    {
+        ESP_LOGI(TAG, "on a selected network again: pushes resume");
+        s_net_paused = false;
+    }
+
+    /* NO autopid gate here: status (+config) goes out whenever the link is
+       enabled and the network is up; autopid_data is simply omitted while
+       autopid is off or has no values (contract: a status-only push is
+       valid). The gate that used to sit here silenced every FRESH device:
+       autopid ships disabled, HA's registration returned 201 and not one
+       push ever left the device (bench 2026-09-08, ha_webhook_gate_bench.py).
+
+       identity rejected: paused until the next registration */
+    return s_reject_streak < HW_REJECT_LIMIT;
+}
+
 static void poster_task(void *arg)
 {
     (void)arg;
 
-    uint32_t last_attempt = 0;
+    hw_pace_t pace = { 0 };
     bool flush = false; /* this lap pushes now: hw_poster_flush() asked */
 
     vTaskDelay(pdMS_TO_TICKS(5000)); /* let the system settle */
@@ -459,87 +454,44 @@ static void poster_task(void *arg)
     {
         if (flush)
         {
-            /* the lap that took the request is over, pushed or not */
+            /* the lap that took the request is over, pushed or not. The
+               radios go next: the connection closes while they are up */
             flush = false;
+            hw_conn_close_but(-1);
+            pace.kept = false;
             hw_flush_answer();
         }
 
-        flush = hw_flush_asked(1000); /* a second, or less when asked */
-
-        /* the sleep entry has begun: only the push it asks for goes out (one
-           caught by the radios going down ends in IDF's own E lines) */
-        if (!flush && (dev_status_manager_get() & DEV_STATUS_BIT_SLEEP) != 0)
-        {
-            continue;
-        }
+        /* until the next lap, or less when a push is asked for */
+        flush = hw_flush_asked(
+            hw_pace_wait_ms(&pace, esp_timer_get_time() / 1000));
 
         hw_config_t c;
 
-        if (!hw_config_get(&c) || !c.enabled || c.url[0] == '\0')
+        if (!hw_config_get(&c) || !may_push(&c, flush))
         {
+            hw_conn_close_but(-1); /* no push to come: nothing to hold it for */
+            pace.kept = false;
             continue;
         }
 
-        if (!dev_status_manager_any_set(DEV_STATUS_NETWORK_CONNECTED_MASK))
-        {
-            if (!flush) /* the sleep entry does not wait for a network */
-            {
-                dev_status_manager_wait_any(DEV_STATUS_NETWORK_CONNECTED_MASK,
-                                            pdMS_TO_TICKS(3000));
-            }
+        hw_conn_tidy();
+        pace.interval_s = c.interval_s;
 
-            continue;
-        }
-
-        /* "active on these networks" (2026-11-08): the pushes wait while
-           the station is not on one of the named WiFi networks (or on no
-           WiFi at all); one I line per transition, nothing counted as a
-           failure, the interval not consumed */
-        static bool s_net_paused;
-
-        if (!wifi_manager_sta_on_network(c.networks))
-        {
-            if (!s_net_paused)
-            {
-                ESP_LOGI(TAG, "not on a selected network: pushes wait");
-                s_net_paused = true;
-            }
-
-            continue;
-        }
-
-        if (s_net_paused)
-        {
-            ESP_LOGI(TAG, "on a selected network again: pushes resume");
-            s_net_paused = false;
-        }
-
-        /* NO autopid gate here: status (+config) goes out whenever the
-           link is enabled and the network is up; autopid_data is simply
-           omitted while autopid is off or has no values (contract: a
-           status-only push is valid). The gate that used to sit here
-           silenced every FRESH device - autopid ships disabled, HA's
-           registration returned 201 and not one push ever left the
-           device (bench 2026-09-08, ha_webhook_gate_bench.py). */
-
-        if (s_reject_streak >= HW_REJECT_LIMIT)
-        {
-            continue; /* identity rejected: paused until re-registration */
-        }
-
-        uint32_t now = xTaskGetTickCount() / configTICK_RATE_HZ;
+        int64_t now_ms = esp_timer_get_time() / 1000;
 
         /* a push that was on its way when the sleep entry asked may have
            used the wait up: nothing is started that the radios would cut */
         if (flush ? hw_flush_left_ms() < HW_FLUSH_MIN_MS
-                  : (!hw_soon_take() && (now - last_attempt) < c.interval_s))
+                  : (!hw_soon_take() &&
+                     !hw_pace_due(&pace, now_ms)))
         {
             continue;
         }
 
         /* schedule on ATTEMPT, not success: a down endpoint must not be
            retried every second (legacy lesson) */
-        last_attempt = now;
+        hw_pace_started(&pace, now_ms);
 
         char *body = hw_payload_build(c.data_mode_full);
 
@@ -585,6 +537,13 @@ static void poster_task(void *arg)
         free(gz);
         free(body);
         hw_push_over(ok);
+
+        if (!ok || hw_conn_slot(&c, 0) == NULL)
+        {
+            hw_conn_close_but(-1); /* the next push finds its own way */
+        }
+
+        pace.kept = hw_conn_lasting();
 
         /* update stats (cache only: no flash) */
         hw_stats_t st;
@@ -660,6 +619,8 @@ static void poster_task(void *arg)
 
         hw_stats_set(&st);
     }
+
+    hw_conn_close_but(-1);
 
     if (flush)
     {

@@ -90,6 +90,8 @@ typedef struct
     char     networks[HW_NETS_LEN];  /* "active on" (2026-11-08): "" =
                                         every network, else the WiFi
                                         networks' names, comma-separated  */
+    bool     keep_open;              /* the connection stays open between
+                                        two pushes (2026-12-16)           */
     char     rev[HW_REV_LEN];        /* the revision Home Assistant gave
                                         the webhook settings (2026-11-14);
                                         "" = none                         */
@@ -120,6 +122,39 @@ typedef struct
                                         nothing did                       */
     hw_fail_t fails[HW_URLS];        /* why, in the order they were tried */
 } hw_stats_t;
+
+/** The connection that stays open, for `GET /api/webhook`: whether one is
+ *  open now, and since boot the connections opened, the pushes an open one
+ *  took, and the pushes sent again because it was dead. */
+typedef struct
+{
+    bool     open;
+    uint32_t opened;
+    uint32_t reused;
+    uint32_t resent;
+} hw_conn_t;
+
+/* ---- when the next push goes out (ha_webhooks_pace.c): pure, host tested -- */
+
+#define HW_LAP_MS     1000 /* the poster's lap, and the pause after a push  */
+#define HW_LAP_MIN_MS 20   /* ... which is this with a connection kept open */
+
+typedef struct
+{
+    int64_t  base_ms;    /* the period counts from here                     */
+    uint32_t interval_s; /* as it is set now, not as of the last push       */
+    bool     kept;       /* the last push needed no new connection, and the
+                            one it used is open still                       */
+} hw_pace_t;
+
+/** How long the poster waits before it looks again. */
+uint32_t hw_pace_wait_ms(const hw_pace_t *p, int64_t now_ms);
+
+/** Is the next push due? */
+bool hw_pace_due(const hw_pace_t *p, int64_t now_ms);
+
+/** A push starts now. */
+void hw_pace_started(hw_pace_t *p, int64_t now_ms);
 
 /* ---- the registration object, the revision, the reply (ha_webhooks_reg.c) -
  * Pure: strings and cJSON only, no IDF glue (host tested). */
@@ -274,6 +309,31 @@ char *hw_payload_build(bool full_mode);
 
 /** Make the NEXT build a full snapshot (drop the diff caches). */
 void  hw_payload_resync(void);
+
+/* ---- gzip (ha_webhooks_gzip.c) -------------------------------------------- */
+
+uint8_t *hw_gzip(const char *in, size_t in_len, size_t *out_len);
+
+/* ---- the connection that stays open (ha_webhooks_conn.c) ------------------ */
+
+struct http_client_keep;
+
+/** Address @p i's slot for a request's `keep`; NULL = switched off, or the
+ *  interval is too long to keep one. */
+struct http_client_keep *hw_conn_slot(const hw_config_t *c, int i);
+
+/** Close every one but address @p i's (-1 = all of them). The poster only,
+ *  like the next one. */
+void hw_conn_close_but(int i);
+
+/** Close what is of no more use (http_client_manager_keep_tidy()). */
+void hw_conn_tidy(void);
+
+/** Is one open that took the last push already open? */
+bool hw_conn_lasting(void);
+
+/** Its state and counters since boot. Any task. */
+void hw_conn_get(hw_conn_t *out);
 
 /* ---- poster (ha_webhooks_post.c) ------------------------------------------ */
 

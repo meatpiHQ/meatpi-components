@@ -4,7 +4,8 @@
  *        revision and its fingerprint, the registration object with and
  *        without a revision, the trust rule for a push's reply and the
  *        decision on a reply body (2026-11-14, settings in the push reply).
- *        Expected: 9 Tests 0 Failures 0 Ignored.
+ *        When the next push goes out: test_pace.c.
+ *        Expected: 15 Tests 0 Failures 0 Ignored.
  */
 #include <stdio.h>
 #include <string.h>
@@ -15,6 +16,13 @@
 
 #define URL_A "http://192.168.1.10:8123/api/webhook/abc"
 #define URL_B "https://ha.example.org/api/webhook/abc"
+
+void test_pace_without_a_kept_connection(void);
+void test_pace_with_a_kept_connection(void);
+void test_pace_slower_than_the_interval(void);
+void test_pace_after_a_slow_push(void);
+void test_pace_asked_for_early(void);
+void test_pace_interval_changed(void);
 
 void setUp(void)
 {
@@ -562,5 +570,11 @@ void app_main(void)
     RUN_TEST(test_reply_refused);
     RUN_TEST(test_gone_clears_the_webhook);
     RUN_TEST(test_gone_left_alone);
+    RUN_TEST(test_pace_without_a_kept_connection);
+    RUN_TEST(test_pace_with_a_kept_connection);
+    RUN_TEST(test_pace_slower_than_the_interval);
+    RUN_TEST(test_pace_after_a_slow_push);
+    RUN_TEST(test_pace_asked_for_early);
+    RUN_TEST(test_pace_interval_changed);
     UNITY_END();
 }

@@ -91,6 +91,22 @@ static cJSON *response_obj(void)
     cJSON_AddStringToObject(o, "data_mode",
                             c.data_mode_full ? "full" : "changed");
     cJSON_AddBoolToObject(o, "gzip", c.gzip);
+    /* the connection that stays open between two pushes (2026-12-16) */
+    cJSON_AddBoolToObject(o, "keep_open", c.keep_open);
+
+    cJSON *conn = cJSON_AddObjectToObject(o, "connection");
+
+    if (conn != NULL)
+    {
+        hw_conn_t k;
+
+        hw_conn_get(&k);
+        cJSON_AddBoolToObject(conn, "open", k.open);
+        cJSON_AddNumberToObject(conn, "opened", (double)k.opened);
+        cJSON_AddNumberToObject(conn, "reused", (double)k.reused);
+        cJSON_AddNumberToObject(conn, "resent", (double)k.resent);
+    }
+
     /* "active on" (2026-11-08): the list and whether the station is on
        one of its networks now (true with an empty list) */
     cJSON_AddStringToObject(o, "networks", c.networks);

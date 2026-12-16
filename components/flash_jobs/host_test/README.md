@@ -6,7 +6,8 @@ worker needs no spawn, a failed spawn withdraws the job, a pending job runs
 on the signal and still runs when the worker's wait ran out first, an idle
 period ends the worker and the next caller creates the next one, the exit
 keeps the lowest watermark, the counters tell the two paths apart, refusals
-are counted and logged once per period on a wrapping clock.
+are counted and logged once per period on a wrapping clock, and the worker's
+priority is that of the job's own caller plus one, whoever came before.
 
 Run on the bench Pi with the IDF linux target:
 
@@ -35,8 +36,9 @@ test_main.c:...:test_an_idle_period_ends_the_worker:PASS
 test_main.c:...:test_the_exit_keeps_the_lowest_watermark:PASS
 test_main.c:...:test_the_counters_tell_the_two_paths_apart:PASS
 test_main.c:...:test_refusals_are_counted_and_logged_once_per_period:PASS
+test_main.c:...:test_every_job_runs_one_above_its_own_caller:PASS
 
 -----------------------
-10 Tests 0 Failures 0 Ignored
+11 Tests 0 Failures 0 Ignored
 OK
 ```

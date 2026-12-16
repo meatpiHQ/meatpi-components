@@ -85,6 +85,18 @@ void fj_done(fj_state_t *st, fj_route_t how)
     }
 }
 
+unsigned fj_priority(unsigned caller, unsigned least, unsigned most)
+{
+    unsigned p = caller + 1;
+
+    if (p < least)
+    {
+        p = least;
+    }
+
+    return (p > most) ? most : p;
+}
+
 void fj_worker_exit(fj_state_t *st, uint32_t stack_hw)
 {
     st->exits++;

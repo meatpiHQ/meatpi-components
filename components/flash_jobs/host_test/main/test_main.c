@@ -146,6 +146,19 @@ static void test_refusals_are_counted_and_logged_once_per_period(void)
     TEST_ASSERT_TRUE(fj_refused(&s_st, FLASH_JOBS_LOG_PERIOD_MS));
 }
 
+static void test_every_job_runs_one_above_its_own_caller(void)
+{
+    /* the Bluetooth host (21) stores a bond, the settings copies (3) come
+       next on the same worker: until 2026-12-16 they ran at 22 as well */
+    TEST_ASSERT_EQUAL_UINT(22, fj_priority(21, 6, 24));
+    TEST_ASSERT_EQUAL_UINT(6, fj_priority(3, 6, 24));
+    TEST_ASSERT_EQUAL_UINT(6, fj_priority(5, 6, 24));
+    TEST_ASSERT_EQUAL_UINT(7, fj_priority(6, 6, 24));
+    /* nothing lies above the highest there is */
+    TEST_ASSERT_EQUAL_UINT(24, fj_priority(23, 6, 24));
+    TEST_ASSERT_EQUAL_UINT(24, fj_priority(24, 6, 24));
+}
+
 void app_main(void)
 {
     UNITY_BEGIN();
@@ -159,5 +172,6 @@ void app_main(void)
     RUN_TEST(test_the_exit_keeps_the_lowest_watermark);
     RUN_TEST(test_the_counters_tell_the_two_paths_apart);
     RUN_TEST(test_refusals_are_counted_and_logged_once_per_period);
+    RUN_TEST(test_every_job_runs_one_above_its_own_caller);
     UNITY_END();
 }

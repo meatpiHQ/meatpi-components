@@ -107,6 +107,13 @@ fj_worker_step_t fj_worker_wake(fj_state_t *st, bool signalled);
 /** A job returned: count it by how it ran. */
 void fj_done(fj_state_t *st, fj_route_t how);
 
+/** The worker's priority for one job: one above @p caller, so that the job
+ *  never waits behind the task that waits for it, and within @p least to
+ *  @p most. Per job: until 2026-12-16 it was only ever raised, and one job
+ *  of the Bluetooth host (21) left the settings copies of a task of 3
+ *  running at 22, over nearly everything, for as long as the worker lived. */
+unsigned fj_priority(unsigned caller, unsigned least, unsigned most);
+
 /** The worker leaves: record its stack watermark (bytes, 0 = unknown). */
 void fj_worker_exit(fj_state_t *st, uint32_t stack_hw);
 

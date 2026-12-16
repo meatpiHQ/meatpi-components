@@ -21,8 +21,9 @@ the worker itself inside a job), otherwise on the worker task with the
 caller blocked until the job returns (a mutex serializes callers, so one
 job is published at a time and its argument, wherever it lives, stays
 valid). The worker is created at the first marshalled job (`xTaskCreate`,
-a 4 KB stack from the internal heap, priority at least 6 and one above its
-caller so a job never waits behind the task waiting for it) and leaves
+a 4 KB stack from the internal heap; its priority is set for every job, one
+above the caller's own, so a job never waits behind the task waiting for it,
+and at least 6) and leaves
 after 5 s without a job (`vTaskDelete(NULL)`; the idle task returns the
 stack), so a device that is not writing pays nothing at idle. The lifetime
 decisions are pure (`flash_jobs_core.c`, host-tested): a job published a
@@ -30,6 +31,27 @@ moment after the worker's wait ran out is still run (the worker checks for
 a pending job before it leaves), and a caller that arrives after the
 worker decided to leave creates the next one. A job may call
 `flash_jobs_run()` itself (in line: the worker's stack is internal).
+
+**The priority is the job's, not the worker's** (2026-12-16). It was only
+ever raised: the Bluetooth host (21) stored a bond or a subscription, and
+whatever came next on the same worker, the settings copies of a task of 3 or
+a backup read by the web server, ran at 22 for as long as the worker lived.
+Measured with the motion sensor's sampler (8, 200 a second) as the witness,
+the settings backup read over WiFi one second after a subscribe: steps of 94
+to 167 ms while the other core was idle, 22 ms with no subscribe before it.
+With the priority set for every job: 25 ms at most in eight tries, one late
+step for each erase and none besides. `.\test.ps1 bleimu`, B8.
+
+It is the caller's OWN priority, not one it has inherited. FreeRTOS takes an
+inherited priority back only when the task has let go of its last mutex, and
+the sweep of the backup copies (3) holds one for two seconds: a web socket
+task (10) waited for a lock once, and every job of the rest of the sweep ran
+at 11, the sampler held for up to 136 ms with no erase at all. With the own
+priority: the same case again (20 jobs of a task at "own 3, now 10", all run
+at 6), 21 ms at most. The price: a task that waits for a lock whose holder
+waits for a job does not speed that job up. Without
+`CONFIG_FREERTOS_USE_TRACE_FACILITY` (our builds have it) the kernel does not
+tell the two apart, and the inherited one counts.
 
 **What a job may do.** Anything that touches the flash. Its argument may
 live in PSRAM (the caller's stack included): the flash driver copies
@@ -121,8 +143,8 @@ matters for the first PSRAM-stack caller, which comes much later.
 
 - `host_test/`: Unity tests of the pure core (`flash_jobs_core.c`): where a
   call runs, the worker's creation and exit, the publish-at-the-timeout
-  race, the counters, the refusal log rate limit (`.\test.ps1 host
-  flash_jobs`).
+  race, the counters, the refusal log rate limit, the priority of a job
+  (`.\test.ps1 host flash_jobs`).
 - Bench: every stage that writes settings, uploads a file or an image, or
   reads the crash report over HTTP exercises the worker from the HTTP
   server's PSRAM stack; IDF's assertion turns any missed path into an

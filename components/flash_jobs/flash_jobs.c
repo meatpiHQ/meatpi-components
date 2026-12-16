@@ -182,6 +182,22 @@ static esp_err_t spawn_worker(void)
     return ESP_ERR_NO_MEM;
 }
 
+/** The calling task's own priority, not one it has inherited: a task that
+ *  holds a lock over many jobs (the sweep of the backup copies) keeps what
+ *  it once inherited until it lets the last of its locks go, and the worker
+ *  would follow it up there job after job. */
+static UBaseType_t own_priority(void)
+{
+#if configUSE_TRACE_FACILITY == 1
+    TaskStatus_t st;
+
+    vTaskGetInfo(NULL, &st, pdFALSE, eRunning);
+    return st.uxBasePriority;
+#else
+    return uxTaskPriorityGet(NULL);
+#endif
+}
+
 esp_err_t flash_jobs_run(flash_job_fn_t fn, void *arg)
 {
     if (fn == NULL)
@@ -239,13 +255,13 @@ esp_err_t flash_jobs_run(flash_job_fn_t fn, void *arg)
         portEXIT_CRITICAL(&s_mux);
     }
 
-    /* the worker never waits behind its own caller: at least one above */
-    UBaseType_t mine = uxTaskPriorityGet(NULL);
+    /* for this job, up or down: the worker is idle here (s_lock is held) */
+    UBaseType_t prio = fj_priority(own_priority(), FJ_PRIO_MIN,
+                                   configMAX_PRIORITIES - 1);
 
-    if (worker != NULL && mine + 1 < configMAX_PRIORITIES &&
-        uxTaskPriorityGet(worker) <= mine)
+    if (worker != NULL && uxTaskPriorityGet(worker) != prio)
     {
-        vTaskPrioritySet(worker, mine + 1);
+        vTaskPrioritySet(worker, prio);
     }
 
     xSemaphoreGive(s_wake);

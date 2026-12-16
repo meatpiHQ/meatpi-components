@@ -458,14 +458,16 @@ green afterwards). What changed, and what to keep doing:
   Motion card hides the threshold while it is off and the SMD knobs while
   SMD is off; the help text no longer claims a knock wakes the device.
   Probe: `probe_power_flag.mjs`.
-- Gyro and live data (2026-12-16, mock-up option A, Ali): one switch on the
-  Motion card, off as shipped. With it on the card shows the row "Level and
-  direction" (text at the left, a small button at the right edge, no status
-  pill) and, under Show advanced, the samples a second and the two ranges.
-  The button opens a dialog of three steps (find level, find forward,
-  check) that asks `GET /api/imu` while it is open and sends
-  `POST /api/imu/level`; it stages no setting. The numbers themselves are
-  for apps: the page shows no graph. Probe: `probe_imu.mjs`.
+- Live motion data (2026-12-16, mock-up option A, Ali): one switch on the
+  Motion card, off as shipped. With it on the card shows the row "Live
+  values" (acceleration and rotation, X, Y and Z in columns, about once a
+  second from `GET /api/imu`; the bubble says which way the axes point), the
+  row "Level and direction" (text at the left, a small button at the right
+  edge, no status pill) and, under Show advanced, the samples a second and
+  the two ranges. The button opens a dialog of three steps (find level, find
+  forward, check) that asks `GET /api/imu` while it is open and sends
+  `POST /api/imu/level`; it stages no setting. The stream itself is for
+  apps: the page shows no graph. Probe: `probe_imu.mjs`.
 - Last wake-up on Status (meatpi 2026-09-07): the System card names this
   boot's cause in plain words from `/api/restart/history`: "Battery
   voltage recovered, woke from sleep", "Periodic check-in, woke from

@@ -14,10 +14,10 @@ Bluetooth.
 | Rights | as for the web page: with an admin password the WebSocket asks for the login (`websocket_manager` README) | a paired phone |
 
 **It is off by default.** Switch it on in the web UI (the page Advanced,
-the card "Motion (IMU)": "Gyro and live data") or with the settings key
-`live` of `imu_manager`, then restart. While it is off the WebSocket is open but
-silent, `FFF9` / `FFFA` do not exist, and `GET /api/imu` says
-`"live":false`.
+the card "Motion (IMU)": "Live motion data") or with the settings key
+`live` of `imu_manager`, then restart. The row "Live values" there shows the
+newest sample in numbers. While it is off the WebSocket is open but silent,
+`FFF9` / `FFFA` do not exist, and `GET /api/imu` says `"live":false`.
 
 A single reading without a stream: `GET /api/imu` (`HTTP_API.md`
 section 6e), over Bluetooth through `ble_http`.

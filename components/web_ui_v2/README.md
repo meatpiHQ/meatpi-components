@@ -468,6 +468,10 @@ green afterwards). What changed, and what to keep doing:
   forward, check) that asks `GET /api/imu` while it is open and sends
   `POST /api/imu/level`; it stages no setting. The stream itself is for
   apps: the page shows no graph. Probe: `probe_imu.mjs`.
+- A settings row with a help text on a phone (2026-12-16): `.frow` is one
+  column under 860 px, but the help text asked for column 2, which made one,
+  and the label was squeezed beside the switch. It asks for column 1 there.
+  The panels of Destinations keep their two columns on every width.
 - Last wake-up on Status (meatpi 2026-09-07): the System card names this
   boot's cause in plain words from `/api/restart/history`: "Battery
   voltage recovered, woke from sleep", "Periodic check-in, woke from

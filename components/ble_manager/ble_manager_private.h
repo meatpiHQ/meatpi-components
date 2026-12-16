@@ -534,6 +534,10 @@ void        blm_channel_on_subscribe(uint16_t attr_handle, bool notify,
  *  (indications need no CCCD on this stack: the pre-2026-09-22 contract). */
 uint8_t     blm_channel_pick_out(uint8_t allowed, bool sub_notify,
                                  bool sub_indicate);
+/** Pure (ble_manager_pack.c, host-tested): where channel @p idx of the
+ *  @p n registered ones goes in the GATT table: by its OUT UUID, whatever
+ *  the order its owner started in. */
+int         blm_channel_place(const uint16_t *uuid_out, int n, int idx);
 /** Host-task RX: true when every byte was accepted. */
 bool        blm_channel_on_rx(int idx, const uint8_t *data, size_t len);
 /** Host-task link events, fanned to every channel. */

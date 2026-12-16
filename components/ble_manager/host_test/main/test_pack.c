@@ -170,6 +170,23 @@ static void test_channel_out_pick(void)
                       blm_channel_pick_out(BLE_MANAGER_CH_OUT_NOTIFY, true, false));
 }
 
+static void test_channels_go_into_the_table_by_uuid(void)
+{
+    /* as main starts them with live data and J2534 on: the motion sensor
+       first. The HTTP pair has to stay where it is without it */
+    const uint16_t started[] = { 0xFFF9, 0xFFF3, 0xFFF5 };
+    const uint16_t plain[] = { 0xFFF3, 0xFFF5 };
+
+    TEST_ASSERT_EQUAL(2, blm_channel_place(started, 3, 0));
+    TEST_ASSERT_EQUAL(0, blm_channel_place(started, 3, 1));
+    TEST_ASSERT_EQUAL(1, blm_channel_place(started, 3, 2));
+    TEST_ASSERT_EQUAL(blm_channel_place(plain, 2, 0),
+                      blm_channel_place(started, 3, 1));
+    TEST_ASSERT_EQUAL(blm_channel_place(plain, 2, 1),
+                      blm_channel_place(started, 3, 2));
+    TEST_ASSERT_EQUAL(0, blm_channel_place(plain, 1, 0));
+}
+
 void run_pack_tests(void)
 {
     RUN_TEST(test_packets_needed_rounds_up);
@@ -183,4 +200,5 @@ void run_pack_tests(void)
     RUN_TEST(test_phy_mask_mapping);
     RUN_TEST(test_adv_mode_mapping);
     RUN_TEST(test_channel_out_pick);
+    RUN_TEST(test_channels_go_into_the_table_by_uuid);
 }

@@ -29,6 +29,8 @@
  *        keeps the legacy attribute handles stable, so an app that cached
  *        the GATT database from an older firmware keeps working (it just
  *        does not see the new characteristics until it re-discovers).
+ *        The pairs go in by UUID, not in the order their owners started:
+ *        a channel that is switched on moves no channel with a lower one.
  *        GAP, security, advertising and the notify path live in
  *        ble_manager_gatt_nimble.c.
  */
@@ -345,22 +347,33 @@ static void build_tables(void)
     };
 
     int n = blm_channel_count();
+    uint16_t uuid_out[BLE_MANAGER_CHANNEL_MAX];
+
+    for (int i = 0; i < n; i++)
+    {
+        uuid_out[i] = blm_channel_desc(i)->uuid_out;
+    }
 
     for (int i = 0; i < n; i++)
     {
         const ble_manager_channel_desc_t *d = blm_channel_desc(i);
+        /* a bonded phone keeps the handles it saw. The motion sensor
+         * starts before ble_http, and its pair (FFF9) in front of FFF3
+         * moved the HTTP channel away from under such a phone
+         * (2026-12-16, `blehttp` behind `bleimu`: Invalid Handle) */
+        const int at = FFF0_FIXED + 2 * blm_channel_place(uuid_out, n, i);
 
         s_ch_uuid[i][0].u.type = BLE_UUID_TYPE_16;
         s_ch_uuid[i][0].value = d->uuid_out;
         s_ch_uuid[i][1].u.type = BLE_UUID_TYPE_16;
         s_ch_uuid[i][1].value = d->uuid_in;
 
-        s_fff0_chrs[FFF0_FIXED + 2 * i] = (struct ble_gatt_chr_def)
+        s_fff0_chrs[at] = (struct ble_gatt_chr_def)
         {
             .uuid = &s_ch_uuid[i][0].u, .access_cb = fff0_access,
             .val_handle = &s_ch_handle[i][0], .flags = ch_out_flags(i),
         };
-        s_fff0_chrs[FFF0_FIXED + 2 * i + 1] = (struct ble_gatt_chr_def)
+        s_fff0_chrs[at + 1] = (struct ble_gatt_chr_def)
         {
             .uuid = &s_ch_uuid[i][1].u, .access_cb = fff0_access,
             .val_handle = &s_ch_handle[i][1], .flags = IN_FLAGS,

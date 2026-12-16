@@ -142,6 +142,13 @@ enumerates the FFF0 service and uses what it finds instead of assuming.
   (the cache held FFF3 as "notify" from an older build and StartNotify
   then failed with NotSupported, 2026-09-21). The device does not send a
   Service Changed indication across reboots in this version.
+- **What a setting moves (2026-12-16)**: the stream channels lie behind the
+  legacy four in the order of their UUIDs, and only those that are switched
+  on are there. Switching one on or off leaves every characteristic with a
+  lower UUID where it was and moves those with a higher one: FFF3 / FFF4 stay
+  where they are whatever the live data of the motion sensor is set to, while
+  FFF9 moves when `ble_http` or `j2534_server` is switched. An app that gets
+  "invalid handle" from a channel discovers the services again (as above).
 
 ## 3. GATT services
 
@@ -621,4 +628,5 @@ registry table in 3.2. A component that registers a channel or changes
 the bytes on one updates 3.2 and its own protocol document in the same
 commit (`MEATPI_COMPONENT_STANDARD.md` 6c). Characteristics are only ever
 appended within the FFF0 service so bonded clients' cached handles stay
-valid.
+valid: a new channel takes the next free UUID pair above the ones in use,
+and the table is in the order of the UUIDs (2).

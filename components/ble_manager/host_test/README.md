@@ -3,7 +3,7 @@
 Compiles ONLY the pure layer (`ble_manager_pack.c`, `ble_manager_diag.c`,
 `ble_manager_pairguard.c`: no BT stack) on the IDF **linux** target. Runs on the bench Pi via `.\test.ps1 host ble_manager`.
 
-## What is covered (36 tests)
+## What is covered (37 tests)
 
 - Legacy TX packing math: packets-needed round-up (partial packet costs
   one), zero-max guard.
@@ -16,6 +16,9 @@ Compiles ONLY the pure layer (`ble_manager_pack.c`, `ble_manager_diag.c`,
 - The settings words of v4: the connection profile, the PHY mask, the
   advertising mode; the stream channel's OUT-mode picker. The address
   words of v6 (unknown = public, the default).
+- The place of a stream channel in the GATT table (2026-12-16): by its UUID,
+  whatever the order the owners registered in, so a channel that is switched
+  on moves none with a lower UUID.
 - The session log lines (`test_diag.c`): the names of the disconnect
   reasons, the address and the connection window as text, the summary of a
   full session and of one in which nothing happened.
@@ -57,7 +60,7 @@ Compiles ONLY the pure layer (`ble_manager_pack.c`, `ble_manager_diag.c`,
 ## Expected result
 
 ```
-36 Tests 0 Failures 0 Ignored
+37 Tests 0 Failures 0 Ignored
 OK
 ```
 

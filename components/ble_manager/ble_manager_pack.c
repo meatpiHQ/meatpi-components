@@ -191,6 +191,18 @@ uint8_t blm_channel_pick_out(uint8_t allowed, bool sub_notify, bool sub_indicate
     return BLE_MANAGER_CH_OUT_INDICATE;
 }
 
+int blm_channel_place(const uint16_t *uuid_out, int n, int idx)
+{
+    int place = 0;
+
+    for (int i = 0; i < n; i++)
+    {
+        place += (uuid_out[i] < uuid_out[idx]) ? 1 : 0;
+    }
+
+    return place;
+}
+
 /* ---- Bluetooth memory profile (v5) ------------------------------------------------- */
 
 blm_ram_profile_t blm_ident_ram_profile(const char *word)

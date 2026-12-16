@@ -173,7 +173,8 @@ esp_err_t ble_manager_cli_write(const char *data, size_t len);
 /* ---- stream channels (ble_http, ble_j2534, ...) ------------------------------
  * A channel = one IN characteristic (write + write-no-rsp, ENC|AUTHEN) and
  * one OUT characteristic (indicate and/or notify, the owner decides which
- * it allows) appended to the FFF0 service, 16-bit UUIDs on the FFF0 base
+ * it allows) appended to the FFF0 service in the order of the UUIDs (not of
+ * the registrations: BLE_API.md 2), 16-bit UUIDs on the FFF0 base
  * (odd = device -> app, even = app -> device, like FFF1/FFF2). Byte-stream
  * semantics: BLE adds no framing, the owner's protocol does. Registration
  * is PRE-START only (the GATT table is built at ble_manager_start()); the

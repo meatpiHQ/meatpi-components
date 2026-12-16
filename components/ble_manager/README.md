@@ -592,7 +592,12 @@ rx_size, on_event}` BEFORE `ble_manager_start()` (the GATT table is built
 from the registry at start; `ble_manager_channel_lock()` freezes it) and
 gets one notify + one write characteristic APPENDED to the FFF0 service
 (handles of the legacy four stay stable for apps with a cached GATT
-database). Semantics: a reliable in-order byte stream, no framing here.
+database). The pairs go into the table in the order of their UUIDs, not of
+the registrations (`blm_channel_place()`, 2026-12-16): the motion sensor
+starts before `ble_http`, and in the order of the starts its FFF9 moved FFF3
+away from under every paired phone the moment live data was switched on
+(found by `blehttp` behind `bleimu`: Invalid Handle at the subscribe).
+Semantics: a reliable in-order byte stream, no framing here.
 
 | Function | Contract |
 |---|---|

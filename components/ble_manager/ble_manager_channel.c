@@ -58,7 +58,7 @@ typedef struct
     ble_manager_channel_stats_t stats;
 } blm_channel_t;
 
-/* small (~4 x 180 B) and holds FreeRTOS objects: internal .bss */
+/* small (~6 x 180 B) and holds FreeRTOS objects: internal .bss */
 static blm_channel_t s_ch[BLE_MANAGER_CHANNEL_MAX];
 static int s_count;
 static bool s_locked;

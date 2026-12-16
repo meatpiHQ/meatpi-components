@@ -28,6 +28,8 @@
  *        on_migrate (delegates to the pure imu_settings_migrate:
  *        imu_manager_migrate.c, host-tested).
  */
+#include <stdlib.h>
+
 #include "settings_manager.h"
 
 #include "imu_manager.h" /* imu_manager_register_cli (settings-gated) */
@@ -48,6 +50,14 @@ static const settings_field_t FIELDS[] =
     SETTINGS_INT("wom_threshold", 1, 255, 32),/* 1 LSB ~= 3.9 mg; 32 ~ 125 mg */
     SETTINGS_INT("stationary_s", 1, 3600, 3),
     SETTINGS_BOOL("cli", true),
+    /* the live data (2026-12-16): the gyro, samples at a fixed rate, the
+       streams /ws/imu and Bluetooth FFF9. Keys with defaults, so a stored
+       document of version 3 is filled up and no version moves. The numbers
+       are the steps the chip has, hence lists */
+    SETTINGS_BOOL("live", false),
+    SETTINGS_STR_ENUM("live_rate", "25,50,100,200", "50"),       /* per s */
+    SETTINGS_STR_ENUM("gyro_range", "250,500,1000,2000", "500"), /* deg/s */
+    SETTINGS_STR_ENUM("accel_range", "2,4,8,16", "2"),           /* g     */
 };
 
 static imu_settings_t s_config; /* boot-applied settings */
@@ -61,6 +71,14 @@ const imu_settings_t *imu_settings_config(void)
 bool imu_settings_is_configured(void)
 {
     return s_configured;
+}
+
+/** A list setting's number; @p def when it is not there. */
+static int list_number(const cJSON *settings, const char *key, int def)
+{
+    const cJSON *item = cJSON_GetObjectItemCaseSensitive(settings, key);
+
+    return cJSON_IsString(item) ? atoi(item->valuestring) : def;
 }
 
 static esp_err_t on_apply(const cJSON *settings)
@@ -82,6 +100,11 @@ static esp_err_t on_apply(const cJSON *settings)
     item = cJSON_GetObjectItemCaseSensitive(settings, "stationary_s");
     c->stationary_ms =
         1000u * (uint32_t)(cJSON_IsNumber(item) ? item->valueint : 3);
+    item = cJSON_GetObjectItemCaseSensitive(settings, "live");
+    c->live = cJSON_IsTrue(item);
+    c->live_rate = (uint8_t)list_number(settings, "live_rate", 50);
+    c->gyro_range = (uint16_t)list_number(settings, "gyro_range", 500);
+    c->accel_range = (uint8_t)list_number(settings, "accel_range", 2);
 
     /* CLI ownership: settings-gated self-registration (reboot-to-apply) */
     if (!cJSON_IsFalse(cJSON_GetObjectItemCaseSensitive(settings, "cli")))

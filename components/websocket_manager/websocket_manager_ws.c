@@ -540,6 +540,11 @@ esp_err_t wsm_ws_register_routes(void)
 
 esp_err_t wsm_ws_subscribe(int idx, void *queue)
 {
+    if (wsm_lock == NULL)
+    {
+        return ESP_ERR_INVALID_STATE; /* asked before the first start */
+    }
+
     xSemaphoreTake(wsm_lock, portMAX_DELAY);
 
     esp_err_t err = ESP_OK;
@@ -559,6 +564,11 @@ esp_err_t wsm_ws_subscribe(int idx, void *queue)
 
 esp_err_t wsm_ws_unsubscribe(int idx, void *queue)
 {
+    if (wsm_lock == NULL)
+    {
+        return ESP_ERR_INVALID_STATE; /* asked before the first start */
+    }
+
     xSemaphoreTake(wsm_lock, portMAX_DELAY);
 
     esp_err_t err = ESP_ERR_NOT_FOUND;
@@ -576,6 +586,11 @@ esp_err_t wsm_ws_unsubscribe(int idx, void *queue)
 
 esp_err_t wsm_ws_stats(int idx, void *stats_out)
 {
+    if (wsm_lock == NULL)
+    {
+        return ESP_ERR_INVALID_STATE; /* asked before the first start */
+    }
+
     xSemaphoreTake(wsm_lock, portMAX_DELAY);
     *(websocket_stats_t *)stats_out = wsm_ch[idx].stats;
     xSemaphoreGive(wsm_lock);

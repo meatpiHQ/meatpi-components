@@ -87,23 +87,15 @@ esp_err_t wsm_parse_channel(const cJSON *item, wsm_channel_cfg_t *out)
     return ESP_OK;
 }
 
-esp_err_t wsm_migrate_channels(uint32_t from_version, cJSON *settings)
+/** A channel that joined the defaults, into a stored array (stored arrays
+ *  don't schema-fill, so a migration appends it), unless the user already
+ *  claimed the name or the path, or the table is full. Ships ENABLED: the
+ *  route is just registered; nothing flows until its consumer's own gate
+ *  opens. */
+static esp_err_t append_default(cJSON *channels, const char *name,
+                                const char *path, const char *mode)
 {
-    if (from_version >= 2)
-    {
-        return ESP_OK;
-    }
-
-    /* v1 -> v2: the ws_log channel (log_sinks' live log stream) joins
-     * the defaults. Stored arrays don't schema-fill, so migration
-     * appends it, unless the user already claimed the name or the
-     * table is full. Ships ENABLED: the route is just registered; no
-     * log line flows until log_sinks' ws gate (default false) opens. */
-    cJSON *channels = cJSON_GetObjectItemCaseSensitive(settings,
-                                                       "channels");
-
-    if (!cJSON_IsArray(channels) ||
-        cJSON_GetArraySize(channels) >= WEBSOCKET_MANAGER_MAX_CHANNELS)
+    if (cJSON_GetArraySize(channels) >= WEBSOCKET_MANAGER_MAX_CHANNELS)
     {
         return ESP_OK;
     }
@@ -112,13 +104,11 @@ esp_err_t wsm_migrate_channels(uint32_t from_version, cJSON *settings)
 
     cJSON_ArrayForEach(item, channels)
     {
-        const cJSON *name = cJSON_GetObjectItemCaseSensitive(item, "name");
-        const cJSON *path = cJSON_GetObjectItemCaseSensitive(item, "path");
+        const cJSON *n = cJSON_GetObjectItemCaseSensitive(item, "name");
+        const cJSON *p = cJSON_GetObjectItemCaseSensitive(item, "path");
 
-        if ((cJSON_IsString(name) &&
-             strcmp(name->valuestring, "ws_log") == 0) ||
-            (cJSON_IsString(path) &&
-             strcmp(path->valuestring, "/ws/log") == 0))
+        if ((cJSON_IsString(n) && strcmp(n->valuestring, name) == 0) ||
+            (cJSON_IsString(p) && strcmp(p->valuestring, path) == 0))
         {
             return ESP_OK; /* user already owns the name/path: keep it */
         }
@@ -131,12 +121,38 @@ esp_err_t wsm_migrate_channels(uint32_t from_version, cJSON *settings)
         return ESP_ERR_NO_MEM;
     }
 
-    cJSON_AddStringToObject(entry, "name", "ws_log");
-    cJSON_AddStringToObject(entry, "path", "/ws/log");
-    cJSON_AddStringToObject(entry, "mode", "text");
+    cJSON_AddStringToObject(entry, "name", name);
+    cJSON_AddStringToObject(entry, "path", path);
+    cJSON_AddStringToObject(entry, "mode", mode);
     cJSON_AddBoolToObject(entry, "enabled", true);
     cJSON_AddItemToArray(channels, entry);
     return ESP_OK;
+}
+
+esp_err_t wsm_migrate_channels(uint32_t from_version, cJSON *settings)
+{
+    cJSON *channels = cJSON_GetObjectItemCaseSensitive(settings,
+                                                       "channels");
+    esp_err_t err = ESP_OK;
+
+    if (!cJSON_IsArray(channels))
+    {
+        return ESP_OK;
+    }
+
+    /* v1 -> v2: log_sinks' live log stream */
+    if (from_version < 2)
+    {
+        err = append_default(channels, "ws_log", "/ws/log", "text");
+    }
+
+    /* v2 -> v3: the live data of the motion sensor (2026-12-16) */
+    if (err == ESP_OK && from_version < 3)
+    {
+        err = append_default(channels, "ws_imu", "/ws/imu", "binary");
+    }
+
+    return err;
 }
 
 esp_err_t wsm_validate_channels(const cJSON *channels, char *err,

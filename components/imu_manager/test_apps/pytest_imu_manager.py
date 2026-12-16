@@ -57,4 +57,20 @@ def test_imu_manager(dut):
     dut.expect("IMU START returned=1 ok=1 ms=\\d+")
     dut.expect_exact("RUN read ok=1")
     dut.expect_exact("IMU STEP 3 passed")
+
+    # Step 4: live data on at 200 a second from a chip in low power (until
+    # 2026-12-16 the accelerometer stopped measuring there and the start
+    # failed), with the WebSocket component never started (the stream task's
+    # question stopped the boot that day). Then the line low and the chip
+    # switched off: the live data comes back by itself. Then the way to sleep.
+    dut.expect_exact("IMU STEP 4 live_data")
+    dut.expect("IMU START returned=1 ok=1 ms=\\d+")
+    dut.expect("LIVE start samples=\\d+ differ=\\d+ of \\d+ g=\\d\\.\\d+ ")
+    dut.expect_exact("LIVE held stale=1")
+    dut.expect("LIVE back=1 modes=0x0f after_ms=\\d+", timeout=40)
+    dut.expect("LIVE back samples=\\d+ differ=\\d+ of \\d+ g=\\d\\.\\d+ ")
+    dut.expect("LIVE stopped=1 modes=0x02 apex_config1=0x[0-9a-f]{2} ")
+    for task in ("imu_detector", "imu_live", "imu_ws"):
+        dut.expect(f"STACK {task} free=\\d+")
+    dut.expect_exact("IMU STEP 4 passed")
     dut.expect_exact("TEST DONE")

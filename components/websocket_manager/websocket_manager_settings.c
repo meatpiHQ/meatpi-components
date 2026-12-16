@@ -48,8 +48,9 @@ static const settings_field_t CHANNEL_ITEMS[] =
 /* Default channels for the known consumers. ws_obd ships ENABLED (paired
    with bridge_manager's default obd<->ws_obd bridge = OBD over WebSocket
    out of the box); ws_log ships enabled too: the ROUTE only: nothing
-   flows until log_sinks' ws gate (default false) opens. The rest stay
-   parked (disabled) until the UI/product enables them. */
+   flows until log_sinks' ws gate (default false) opens. ws_imu the same:
+   nothing flows until imu_manager's live data (default off) is switched on.
+   The rest stay parked (disabled) until the UI/product enables them. */
 static const settings_field_t FIELDS[] =
 {
     SETTINGS_ARRAY("channels", WEBSOCKET_MANAGER_MAX_CHANNELS, CHANNEL_ITEMS,
@@ -57,7 +58,8 @@ static const settings_field_t FIELDS[] =
             {"name":"ws_obd","path":"/ws/obd","mode":"binary","enabled":true},
             {"name":"ws_can","path":"/ws/can","mode":"binary","enabled":false},
             {"name":"ws_cli","path":"/ws/cli","mode":"text",  "enabled":false},
-            {"name":"ws_log","path":"/ws/log","mode":"text",  "enabled":true}
+            {"name":"ws_log","path":"/ws/log","mode":"text",  "enabled":true},
+            {"name":"ws_imu","path":"/ws/imu","mode":"binary","enabled":true}
         ])),
 };
 /* clang-format on */
@@ -130,7 +132,8 @@ esp_err_t wsm_settings_register(void)
     static const settings_descriptor_t DESC =
     {
         .name = "websocket_manager",
-        .version = 2, /* v2 2026-07-26: +ws_log default channel */
+        .version = 3, /* v2 2026-07-26: +ws_log default channel;
+                         v3 2026-12-16: +ws_imu */
         .fields = FIELDS,
         .field_count = sizeof(FIELDS) / sizeof(FIELDS[0]),
         .on_apply = on_apply,

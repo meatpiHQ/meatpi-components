@@ -1,7 +1,7 @@
 # imu_manager: on-target test app
 
-The unit's own motion sensor with the I2C bus lines forced low by the app
-itself: nothing is wired. Builds against the main partition table and
+The unit's own motion sensor, its live data, and the I2C bus lines forced
+low by the app itself: nothing is wired. Builds against the main partition table and
 reads the unit's own `imu_manager` settings (the sensor must be enabled
 there, which is the default). Run:
 
@@ -9,8 +9,7 @@ there, which is the default). Run:
 .\test.ps1 target imu_manager
 ```
 
-About 45 s after the flash (64 s with an incremental build and the
-flash). The app covers `i2c_bus` too (its start-up check, its bus clear
+About 80 s after the flash (132 s with the build and the flash). The app covers `i2c_bus` too (its start-up check, its bus clear
 and its fault code), which has no app of its own.
 
 ## Why it exists
@@ -21,6 +20,11 @@ limit. With SDA or SCL held low the first transfer of
 there: no LED, no WiFi, no access point. This app holds each line low and
 requires the start to RETURN. On the driver without the limit it prints
 `IMU START returned=0` and `TEST FAILED`.
+
+Step 4 (2026-12-16) guards a second start that failed: a chip that was
+running in low power and is told to run at 200 samples a second with the
+gyro. The chip keeps running over a restart of the ESP32, so this is every
+first start after the setting was changed.
 
 ## What is covered
 
@@ -33,6 +37,7 @@ step number and the failed steps ride in RTC memory):
 | 1 `sda_low_at_start` | SDA is driven low and frozen before the bus exists. | `i2c_bus_start()` answers `ESP_FAIL`, names SDA, the fault code is latched with `SDA low (GPIO 5)`. `imu_manager_start()` returns within 2 s with an error. |
 | 2 `scl_low_at_start` | The same with SCL. | The same, with `SCL low (GPIO 6)`. |
 | 3 `chip_cut_off_in_a_transfer` | The app clocks a read of the LED controller (address 0x45, register 0x00) by hand up to the first bit of its answer and stops: the chip holds SDA low, as after a reset in the middle of a read. The line must still be low 60 ms later (`sda_later=0`), or the step proves nothing. | `i2c_bus_start()` answers `ESP_OK` after its bus clear (it says so in one I line and takes 35 ms or more: its full look at the lines, which only a held line costs), no fault code, the IMU's start succeeds and a read works. |
+| 4 `live_data` | The live data switched on in RAM only (200 samples a second, 2000 degrees a second, 16 g) on a chip that step 3 left in low power. After a second of samples SDA is held low for 4 s and both sensors are switched off behind the manager's back (as after a dip of the supply). Then `imu_manager_live_stop()`, the way to sleep. | The start succeeds. 180 to 220 samples in a second, the readings change (a chip that stopped measuring repeats its last one), 1 g at rest. With the line held no old sample is served. Within 36 s after the line is free the live data is back with both sensors in low noise (`modes=0x0f`). After the stop: no gyro, low power (`modes=0x02`), the detectors set up, an accelerometer that measures. The tasks `imu_detector`, `imu_live` and `imu_ws` keep 256 bytes of their stacks. |
 
 How the lines are forced: before the bus exists a pad is driven low and
 frozen with `gpio_hold_en()`; once the bus exists a pad's output is
@@ -74,6 +79,19 @@ BUS start=ESP_OK held=0 fault=0 detail="" ms=<n>
 IMU START returned=1 ok=1 ms=<n>
 RUN read ok=1
 IMU STEP 3 passed
+IMU STEP 4 live_data
+BUS start=ESP_OK held=0 fault=0 detail="" ms=<n>
+IMU START returned=1 ok=1 ms=<n>
+LIVE start samples=<n> differ=<n> of <n> g=<g> gyro=<x> <y> <z> errors=0
+LIVE held stale=1
+LIVE chip off=1 modes=0x00
+LIVE back=1 modes=0x0f after_ms=<n>
+LIVE back samples=<n> differ=<n> of <n> g=<g> gyro=<x> <y> <z> errors=0
+LIVE stopped=1 modes=0x02 apex_config1=0x42 differ=<n> y=<g> z=<g>
+STACK imu_detector free=<n>
+STACK imu_live free=<n>
+STACK imu_ws free=<n>
+IMU STEP 4 passed
 TEST DONE
 ```
 
@@ -89,20 +107,24 @@ freed by a bus clear`.
 ## Error lines
 
 This app provokes real faults, so its console carries E lines and the
-runner's verdict shows `errors=11 warnings=1` (2026-12-14). They are the
-genuine reports of a held line:
+runner's verdict shows `errors=13 warnings=7` (2026-12-16; 11 and 1 before
+step 4; five of the warnings are `dev_status_manager` finding the fault
+code of the step before). They are the genuine reports of a held line:
 
 | Step | Lines |
 |---|---|
 | 0, once SDA is pulled | E `i2c_bus: a bus line is held low: SDA low (GPIO 5); ...`, E `dev_status_manager: FAULT i2c_bus_stuck: ...`, W `imu_manager: the IMU stopped answering (..., an I2C line is held low): no motion events, asking again every 30 s`, E `ICM42670: ... Get sensitivity error!` (the app's own read with the line held) |
 | 1 and 2, each | E `i2c_bus: a bus line is held low: ...`, E `dev_status_manager: FAULT i2c_bus_stuck: ...`, E `ICM42670: icm42670_create(...): Incorrect Device ID (0x00).`, E `imu_manager: ICM-42670 not found: ESP_ERR_NOT_FOUND` |
 
-Step 0 before the line is pulled and step 3 must show none.
+| 4, once SDA is pulled | the first two E lines and the W line of step 0 |
+
+Step 0 and step 4 before the line is pulled, and step 3, must show none.
 
 ## What it leaves on the unit
 
 Nothing: no pad stays frozen, and the fault code `i2c_bus_stuck` is
 cleared at the end of every step (a code latched before the run is
 cleared too: the code is this test's for the length of the run). It
-writes no setting and no file. The serial flash itself replaces the
+writes no setting and no file (step 4 switches the live data on in RAM,
+for its own boot). The serial flash itself replaces the
 firmware: flash the main firmware back afterwards.

@@ -40,6 +40,8 @@
 #include "log_manager.h"
 #include "settings_manager.h"
 
+#include "test_imu.h"
+
 #define SDA CONFIG_WICAN_I2C_SDA_GPIO
 #define SCL CONFIG_WICAN_I2C_SCL_GPIO
 
@@ -61,13 +63,14 @@ enum
     STEP_SDA_START,   /* SDA low from before the bus exists              */
     STEP_SCL_START,   /* SCL low from before the bus exists              */
     STEP_CUT,         /* a chip cut off in the middle of a read          */
+    STEP_LIVE,        /* live data on (test_imu_live.c)                  */
     STEP_COUNT,
 };
 
 static const char *const STEP_NAMES[STEP_COUNT] =
 {
     "line_low_while_running", "sda_low_at_start", "scl_low_at_start",
-    "chip_cut_off_in_a_transfer",
+    "chip_cut_off_in_a_transfer", "live_data",
 };
 
 #define STATE_MAGIC 0x494D5531u
@@ -82,7 +85,7 @@ typedef struct
 static RTC_NOINIT_ATTR test_state_t s_state;
 static bool s_step_ok = true;
 
-static void check(bool ok, const char *what)
+void check(bool ok, const char *what)
 {
     if (!ok)
     {
@@ -91,7 +94,7 @@ static void check(bool ok, const char *what)
     }
 }
 
-static uint32_t ms_since(int64_t t0_us)
+uint32_t ms_since(int64_t t0_us)
 {
     return (uint32_t)((esp_timer_get_time() - t0_us) / 1000);
 }
@@ -178,14 +181,14 @@ static void pad_hold_low(int pin)
 }
 
 /** The bus exists: the GPIO register drives the pad (open drain). */
-static void pad_force(int pin, int level)
+void pad_force(int pin, int level)
 {
     gpio_set_level(pin, level);
     esp_rom_gpio_connect_out_signal(pin, SIG_GPIO_OUT_IDX, false, false);
 }
 
 /** Both pads released and back with the I2C controller (port 0). */
-static void pads_to_i2c(void)
+void pads_to_i2c(void)
 {
     gpio_set_level(SDA, 1);
     gpio_set_level(SCL, 1);
@@ -278,7 +281,7 @@ static void bring_up(void)
 }
 
 /** imu_manager_start() must come back, in time, with the wanted verdict. */
-static void imu_start(bool want_ok)
+void imu_start(bool want_ok)
 {
     esp_err_t err = ESP_FAIL;
     uint32_t ms = 0;
@@ -298,7 +301,7 @@ static void imu_start(bool want_ok)
 }
 
 /** i2c_bus_start() with its verdict checked; returns how long it took. */
-static uint32_t bus_start(esp_err_t want, uint8_t want_held, const char *line)
+uint32_t bus_start(esp_err_t want, uint8_t want_held, const char *line)
 {
     char detail[48];
     int64_t t0 = esp_timer_get_time();
@@ -508,9 +511,13 @@ void app_main(void)
     {
         step_held_at_start(SCL, I2C_BUS_LINE_SCL, "SCL low");
     }
-    else
+    else if (step == STEP_CUT)
     {
         step_cut();
+    }
+    else
+    {
+        step_live();
     }
 
     /* leave the unit as found: no pad frozen, no fault code of this test */

@@ -315,6 +315,20 @@ esp_err_t icm42670_complimentory_filter(icm42670_handle_t sensor, const icm42670
 esp_err_t icm42670_read_register(icm42670_handle_t sensor, uint8_t reg, uint8_t *val);
 
 /**
+ * @brief Read registers that follow each other in one transfer (MeatPi, PROVENANCE.md)
+ *
+ * @param[in]  sensor object handle of icm42670
+ * @param[in]  reg    the first register
+ * @param[out] buf    where the bytes go
+ * @param[in]  len    how many
+ *
+ * @return
+ *     - ESP_OK Success
+ *     - Others Error from underlying I2C driver
+ */
+esp_err_t icm42670_read_registers(icm42670_handle_t sensor, uint8_t reg, uint8_t *buf, uint8_t len);
+
+/**
  * @brief Write to a register
  *
  * @param sensor object handle of icm42670

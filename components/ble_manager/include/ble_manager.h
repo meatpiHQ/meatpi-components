@@ -191,10 +191,16 @@ esp_err_t ble_manager_cli_write(const char *data, size_t len);
  * reliable, but a stack can drop a PDU it already accepted (measured: the
  * controller dropped notifications when its heap-allocated ACL TX buffer
  * failed, fixed with CONFIG_BT_CTRL_BLE_STATIC_ACL_TX_BUF_NB=12; a phone
- * stack can drop when it is slow). A channel registered with out_modes 0
- * or INDICATE only keeps today's contract. */
+ * stack can drop when it is slow). A protocol of measurements that are
+ * worth nothing late (imu_manager's live data, 2026-12-16) needs the
+ * counter but no credits: a lost frame shows in it and in the samples'
+ * times. A channel registered with out_modes 0 or INDICATE only keeps
+ * today's contract. */
 
-#define BLE_MANAGER_CHANNEL_MAX       4    /* bounded registry            */
+#define BLE_MANAGER_CHANNEL_MAX       6    /* bounded registry: 4 until the
+                                              third channel ("imu", FFF9 /
+                                              FFFA) left one place free; a
+                                              registry keeps two (§12)     */
 #define BLE_MANAGER_CHANNEL_WRITE_MAX 490  /* one ATT write from the app  */
 #define BLE_MANAGER_CHANNEL_RX_MIN    2048 /* smallest accepted rx_size   */
 

@@ -23,8 +23,9 @@
 /**
  * @file imu_manager_events.c
  * @brief event_manager glue: `imu.motion {state}` (active/stationary)
- *        and `imu.bump {axes}` from the subscriber queue.
+ *        and `imu.bump {axes, g}` from the subscriber queue.
  */
+#include <math.h>
 #include <stdio.h>
 
 #include "esp_attr.h"
@@ -67,6 +68,14 @@ static void drain_task(void *arg)
                 snprintf(ev.name, sizeof(ev.name), "bump");
                 ev.kv[0] = em_kv_i64("axes", ie.wom_axes);
                 ev.n = 1;
+
+                if (ie.strength_g > 0.0f) /* only the live data knows it */
+                {
+                    ev.kv[1] = em_kv_f64("g",
+                        roundf(ie.strength_g * 100.0f) / 100.0);
+                    ev.n = 2;
+                }
+
                 break;
             case IMU_MANAGER_EVENT_ACTIVE:
             case IMU_MANAGER_EVENT_STATIONARY:
@@ -100,13 +109,15 @@ void imu_events_register(void)
     static const em_key_decl_t BUMP_KEYS[] =
     {
         { "axes", EM_VAL_I64 },
+        { "g", EM_VAL_F64 },
     };
     static const em_source_decl_t BUMP =
     {
         .source = "imu", .name = "bump",
         .description = "wake-on-motion pulse (door slam, knock; "
-                       "axes bit0=Z bit1=Y bit2=X)",
-        .keys = BUMP_KEYS, .n_keys = 1,
+                       "axes bit0=Z bit1=Y bit2=X; g: how hard, only with "
+                       "the live data on)",
+        .keys = BUMP_KEYS, .n_keys = 2,
     };
 
     (void)event_manager_declare_source(&MOTION);

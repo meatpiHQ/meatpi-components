@@ -117,7 +117,8 @@ static void test_migrate_v1_appends_ws_log(void)
 
     cJSON *channels = cJSON_GetObjectItem(settings, "channels");
 
-    TEST_ASSERT_EQUAL(2, cJSON_GetArraySize(channels));
+    /* ws_log (v2), and ws_imu behind it (v3) */
+    TEST_ASSERT_EQUAL(3, cJSON_GetArraySize(channels));
 
     cJSON *added = cJSON_GetArrayItem(channels, 1);
 
@@ -137,21 +138,79 @@ static void test_migrate_v1_appends_ws_log(void)
     cJSON_Delete(settings);
 }
 
+/* v2 -> v3 (2026-12-16): the live data of the motion sensor joins a stored
+ * table */
+static void test_migrate_v2_appends_ws_imu(void)
+{
+    cJSON *settings = settings_with(
+        "[{\"name\":\"ws_obd\",\"path\":\"/ws/obd\",\"enabled\":true},"
+        "{\"name\":\"ws_log\",\"path\":\"/ws/log\",\"mode\":\"text\"}]");
+
+    TEST_ASSERT_EQUAL(ESP_OK, wsm_migrate_channels(2, settings));
+
+    cJSON *channels = cJSON_GetObjectItem(settings, "channels");
+
+    TEST_ASSERT_EQUAL_MESSAGE(3, cJSON_GetArraySize(channels),
+                              "ws_imu and nothing else: ws_log was there");
+
+    cJSON *added = cJSON_GetArrayItem(channels, 2);
+    char err[96] = "";
+    wsm_channel_cfg_t cfg;
+
+    TEST_ASSERT_EQUAL_STRING("ws_imu",
+        cJSON_GetObjectItem(added, "name")->valuestring);
+    TEST_ASSERT_EQUAL_STRING("/ws/imu",
+        cJSON_GetObjectItem(added, "path")->valuestring);
+    TEST_ASSERT_EQUAL(ESP_OK,
+                      wsm_validate_channels(channels, err, sizeof(err)));
+    TEST_ASSERT_EQUAL(ESP_OK, wsm_parse_channel(added, &cfg));
+    TEST_ASSERT_FALSE(cfg.text_mode);
+    TEST_ASSERT_TRUE(cfg.enabled);
+    TEST_ASSERT_EQUAL(2, cfg.max_clients);
+
+    /* what the owner stored is as it was */
+    TEST_ASSERT_EQUAL_STRING("ws_obd", cJSON_GetObjectItem(
+        cJSON_GetArrayItem(channels, 0), "name")->valuestring);
+    cJSON_Delete(settings);
+
+    /* a table that was full while the limit was 6 has room for it now */
+    cJSON *six = settings_with(
+        "[{\"name\":\"a\",\"path\":\"/ws/a\"},{\"name\":\"b\",\"path\":\"/ws/b\"},"
+        "{\"name\":\"c\",\"path\":\"/ws/c\"},{\"name\":\"d\",\"path\":\"/ws/d\"},"
+        "{\"name\":\"e\",\"path\":\"/ws/e\"},{\"name\":\"f\",\"path\":\"/ws/f\"}]");
+
+    TEST_ASSERT_EQUAL(ESP_OK, wsm_migrate_channels(2, six));
+    TEST_ASSERT_EQUAL(7, cJSON_GetArraySize(
+        cJSON_GetObjectItem(six, "channels")));
+    cJSON_Delete(six);
+}
+
 static void test_migrate_skips_when_name_or_path_taken(void)
 {
     cJSON *a = settings_with(
-        "[{\"name\":\"ws_log\",\"path\":\"/ws/mylog\"}]");
+        "[{\"name\":\"ws_log\",\"path\":\"/ws/mylog\"},"
+        "{\"name\":\"ws_imu\",\"path\":\"/ws/mine\"}]");
     cJSON *b = settings_with(
-        "[{\"name\":\"mine\",\"path\":\"/ws/log\"}]");
+        "[{\"name\":\"mine\",\"path\":\"/ws/log\"},"
+        "{\"name\":\"other\",\"path\":\"/ws/imu\"}]");
 
     TEST_ASSERT_EQUAL(ESP_OK, wsm_migrate_channels(1, a));
     TEST_ASSERT_EQUAL(ESP_OK, wsm_migrate_channels(1, b));
-    TEST_ASSERT_EQUAL(1, cJSON_GetArraySize(
+    TEST_ASSERT_EQUAL(2, cJSON_GetArraySize(
         cJSON_GetObjectItem(a, "channels")));
-    TEST_ASSERT_EQUAL(1, cJSON_GetArraySize(
+    TEST_ASSERT_EQUAL(2, cJSON_GetArraySize(
         cJSON_GetObjectItem(b, "channels")));
     cJSON_Delete(a);
     cJSON_Delete(b);
+
+    /* each of the two is judged by itself: ws_log taken, ws_imu is not */
+    cJSON *c = settings_with("[{\"name\":\"ws_log\",\"path\":\"/ws/mylog\"}]");
+
+    TEST_ASSERT_EQUAL(ESP_OK, wsm_migrate_channels(1, c));
+    TEST_ASSERT_EQUAL(2, cJSON_GetArraySize(cJSON_GetObjectItem(c, "channels")));
+    TEST_ASSERT_EQUAL_STRING("ws_imu", cJSON_GetObjectItem(cJSON_GetArrayItem(
+        cJSON_GetObjectItem(c, "channels"), 1), "name")->valuestring);
+    cJSON_Delete(c);
 }
 
 /* the header of a frame the server sends (2026-11-18: the send side builds
@@ -195,7 +254,7 @@ static void test_frame_header_lengths(void)
     TEST_ASSERT_EQUAL_HEX8(0, h[1] & 0x80);
 }
 
-static void test_migrate_skips_full_table_and_v2(void)
+static void test_migrate_skips_full_table_and_v3(void)
 {
     /* full table: MAX_CHANNELS entries already */
     char json[512] = "[";
@@ -219,14 +278,28 @@ static void test_migrate_skips_full_table_and_v2(void)
         cJSON_GetObjectItem(full, "channels")));
     cJSON_Delete(full);
 
-    /* already v2: untouched */
-    cJSON *v2 = settings_with(
+    /* ... and from v2 the same: no room is no room */
+    full = settings_with(json);
+    TEST_ASSERT_EQUAL(ESP_OK, wsm_migrate_channels(2, full));
+    TEST_ASSERT_EQUAL(WEBSOCKET_MANAGER_MAX_CHANNELS, cJSON_GetArraySize(
+        cJSON_GetObjectItem(full, "channels")));
+    cJSON_Delete(full);
+
+    /* already v3: untouched (an owner who took ws_imu out keeps it out) */
+    cJSON *v3 = settings_with(
         "[{\"name\":\"ws_obd\",\"path\":\"/ws/obd\"}]");
 
-    TEST_ASSERT_EQUAL(ESP_OK, wsm_migrate_channels(2, v2));
+    TEST_ASSERT_EQUAL(ESP_OK, wsm_migrate_channels(3, v3));
     TEST_ASSERT_EQUAL(1, cJSON_GetArraySize(
-        cJSON_GetObjectItem(v2, "channels")));
-    cJSON_Delete(v2);
+        cJSON_GetObjectItem(v3, "channels")));
+    cJSON_Delete(v3);
+
+    /* no array at all: nothing to append to, and no fault */
+    cJSON *none = cJSON_CreateObject();
+
+    TEST_ASSERT_EQUAL(ESP_OK, wsm_migrate_channels(1, none));
+    TEST_ASSERT_NULL(cJSON_GetObjectItem(none, "channels"));
+    cJSON_Delete(none);
 }
 
 void app_main(void)
@@ -238,8 +311,9 @@ void app_main(void)
     RUN_TEST(test_valid_set_and_duplicates);
     RUN_TEST(test_max_clients_bounds);
     RUN_TEST(test_migrate_v1_appends_ws_log);
+    RUN_TEST(test_migrate_v2_appends_ws_imu);
     RUN_TEST(test_migrate_skips_when_name_or_path_taken);
-    RUN_TEST(test_migrate_skips_full_table_and_v2);
+    RUN_TEST(test_migrate_skips_full_table_and_v3);
     RUN_TEST(test_frame_header_lengths);
     UNITY_END();
 }

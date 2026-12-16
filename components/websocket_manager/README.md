@@ -1,6 +1,6 @@
 # websocket_manager: WebSocket channel owner (service)
 
-Owns WiCAN's WebSocket CHANNELS: up to 6 named `/ws/...` endpoints
+Owns WiCAN's WebSocket CHANNELS: up to 8 named `/ws/...` endpoints
 (settings-defined) served by THE one httpd: the component registers routes
 with `http_server_manager` (ownership inversion; it never starts a server).
 Each channel presents the firmware's standard chunk-stream face (queue RX
@@ -21,6 +21,12 @@ about what flows through it.
 | `websocket_manager_send(channel, data, len)` | One WS frame (channel's binary/text mode) fanned out to ALL connected clients. |
 | `websocket_manager_stats(channel, *out)` | clients, frames/bytes in/out, rx/tx drops, refused. |
 | `websocket_manager_channel_name(idx)` | configured channel name per slot (NULL past end): bridge_endpoints registers a jack per configured name. |
+
+Before the first `websocket_manager_start()` the calls that name a channel
+(`_subscribe`, `_unsubscribe`, `_send`, `_stats`) answer
+`ESP_ERR_INVALID_STATE` (2026-12-16). A component that starts earlier may
+have a task that already asks: `imu_manager`'s did, and `_stats()` on the
+lock that did not exist yet restarted the unit three times in a row.
 
 ## Decided semantics (mirroring socket_manager)
 
@@ -87,10 +93,10 @@ handler is dead code: that was this component's first (broken) attempt:
 clients connected fine but the client table stayed empty and fan-out went
 to nobody.
 
-## Settings (`"websocket_manager"`, version 2)
+## Settings (`"websocket_manager"`, version 3)
 
 Field-table bounded-array schema (`websocket_manager_settings.c`, standard
-§4.1): `channels`, array (maxItems 6) of `{name (a-z0-9_ ≤15), path (must start
+§4.1): `channels`, array (maxItems 8) of `{name (a-z0-9_ ≤15), path (must start
 "/ws/", ≤31), max_clients 1..4 (default 2), mode binary|text (default
 binary), enabled (default false)}`. Cross-item rules (on_validate → pure
 `wsm_validate_channels`): unique names, unique paths.
@@ -99,7 +105,10 @@ Defaults: the known consumers: `ws_obd` `/ws/obd` binary **enabled**
 (ships live, paired with bridge_manager's default `obd<->ws_obd` bridge =
 OBD over WebSocket out of the box, 2026-07-05); `ws_log` `/ws/log` text
 **enabled** (the log_sinks live log stream: the route only: no line
-flows until log_sinks' `ws_enabled` gate, default false, opens); `ws_can`
+flows until log_sinks' `ws_enabled` gate, default false, opens); `ws_imu`
+`/ws/imu` binary **enabled** (the motion sensor's live data since
+2026-12-16: the route only, silent while `imu_manager.live`, default false,
+is off; the bytes: `imu_manager/IMU_STREAM_PROTOCOL.md`); `ws_can`
 `/ws/can` binary and `ws_cli` `/ws/cli` text parked (disabled) until
 enabled from the UI/API.
 
@@ -108,6 +117,11 @@ host-tested): appends the `ws_log` entry to a stored v1 channel array,
 skipped when the user already claimed the name/path or the table is full.
 maxItems went 4→6 in the same change (`WEBSOCKET_MANAGER_MAX_CHANNELS`,
 §12 headroom).
+
+**v2→v3 migration** (2026-12-16, the same function): appends `ws_imu` by
+the same rules. maxItems went 6→8. An older firmware takes the stored
+object as it is (the entry is an ordinary channel of its array), but
+refuses a backup made with this version.
 
 ## Files
 
@@ -128,10 +142,10 @@ maxItems went 4→6 in the same change (`WEBSOCKET_MANAGER_MAX_CHANNELS`,
 
 ## Tests
 
-- Host suite (`host_test/`, 9 tests on rpi001): parse defaults, text mode,
+- Host suite (`host_test/`, 10 tests on rpi001): parse defaults, text mode,
   the `/ws/` namespace rule, duplicate names/paths, max_clients bounds, the
-  v1 to v2 migration, and since 2026-11-18 the frame header (FIN, no mask,
-  the three length forms). Run: `.\test.ps1 host websocket_manager`.
+  v1 to v2 and v2 to v3 migrations, and since 2026-11-18 the frame header
+  (FIN, no mask, the three length forms). Run: `.\test.ps1 host websocket_manager`.
 - Bench (firmware repo, `.\test.ps1 slcan`, leg W): see "A client that
   stalls".
 - Bench (firmware repo, `.\test.ps1 https`, legs W1 to W4): a channel over

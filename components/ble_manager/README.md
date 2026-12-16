@@ -601,9 +601,9 @@ Semantics: a reliable in-order byte stream, no framing here.
 
 | Function | Contract |
 |---|---|
-| `ble_manager_channel_register(desc, &id)` | pre-start only; 16-bit UUIDs on the FFF0 base (odd out, even in); refuses duplicates / FFF1 / FFF2; `ESP_ERR_NO_MEM` + `E` when the registry (cap 4) is full (§12) |
+| `ble_manager_channel_register(desc, &id)` | pre-start only; 16-bit UUIDs on the FFF0 base (odd out, even in); refuses duplicates / FFF1 / FFF2; `ESP_ERR_NO_MEM` + `E` when the registry (cap 6 since 2026-12-16, 4 before) is full (§12) |
 | `ble_manager_channel_read(id, buf, n, timeout_ms)` | `>0` bytes, `0` timeout, `<0` link down or unknown id. Leftovers of a dropped link are discarded on the first read after it (a link generation counter; the reader resets its own StreamBuffer, which is the only legal place). 100 ms slices bound link-down detection. This is the `j2534_transport_t.read` contract verbatim |
-| `ble_manager_channel_write(id, buf, n)` | MTU-chunked PDUs in the OUT mode the central selected with its CCCD among the owner's `out_modes` (`ble_manager_channel_out_mode`): **indications** (`blm_gatt_indicate_handle`: one in flight per link, each confirmed within `BLM_CHANNEL_TX_WAIT_MS` 30 s = the ATT indication timeout; a phone confirms only after the writes it already queued went out, so a 2 s budget stalled uploads) or **notifications** (`blm_gatt_notify_handle`, bounded ENOMEM retry inside the same 30 s, VHCI ingress gate; 2026-09-22, opt-in per channel because a notification has no end-to-end acknowledgement, so the owner's protocol must carry credits + a frame counter: ble_http v2 does, ble_j2534 stays indicate-only); `n`, `-1` no secured link, `-2` timeout. Never from the BT host task. Counters `tx_notifications` / `tx_indications`, the live mode in `GET /api/ble` `channels[].out` |
+| `ble_manager_channel_write(id, buf, n)` | MTU-chunked PDUs in the OUT mode the central selected with its CCCD among the owner's `out_modes` (`ble_manager_channel_out_mode`): **indications** (`blm_gatt_indicate_handle`: one in flight per link, each confirmed within `BLM_CHANNEL_TX_WAIT_MS` 30 s = the ATT indication timeout; a phone confirms only after the writes it already queued went out, so a 2 s budget stalled uploads) or **notifications** (`blm_gatt_notify_handle`, bounded ENOMEM retry inside the same 30 s, VHCI ingress gate; 2026-09-22, opt-in per channel because a notification has no end-to-end acknowledgement, so the owner's protocol must carry credits + a frame counter: ble_http v2 does, ble_j2534 stays indicate-only, and imu_manager's live data is notify-only with a counter and no credits, because a measurement that comes late is worth nothing); `n`, `-1` no secured link, `-2` timeout. Never from the BT host task. Counters `tx_notifications` / `tx_indications`, the live mode in `GET /api/ble` `channels[].out` |
 | `ble_manager_channel_stats/capacity` | counters (`rx_overflow`, `tx_timeouts`, ...) and the `WICAN CAPS ble_ch=used/cap` line |
 
 Events (`on_event`, BT host task, flag-and-wake only): `CONNECTED`
@@ -645,11 +645,12 @@ split out of `ble_manager_gatt_nimble.c` which keeps GAP/SM/adv/notify;
 since 2026-12-05 the host's sync, its task and the stack's bring-up are
 `ble_manager_host_nimble.c`, and that file keeps GAP and the security).
 NimBLE only: the Bluedroid A/B backend stubs `blm_gatt_notify_handle()`
-with `ESP_ERR_NOT_SUPPORTED`. `CONFIG_BT_NIMBLE_MAX_CCCDS` is 16 (5
-notify characteristics x 3 bonds; the Kconfig default 8 would lose
-subscriptions).
+with `ESP_ERR_NOT_SUPPORTED`. `CONFIG_BT_NIMBLE_MAX_CCCDS` is 27 since
+2026-12-16 (9 characteristics that can be subscribed x 3 bonds: the data
+pipe, the CLI, Service Changed and the registry's 6; 16 before, which the
+sixth would have passed; the Kconfig default 8 lost subscriptions).
 
-Memory (estimated): registry + 4 `StaticStreamBuffer_t` ~0.7 KB internal
+Memory (estimated): registry + 6 `StaticStreamBuffer_t` ~1.1 KB internal
 `.bss`, two indication semaphores ~180 B internal; the mutable FFF0 table
 + UUIDs + a 490 B RX scratch in PSRAM; the RX storage belongs to the
 consumer (PSRAM). `GET /api/ble` (`ble_manager_http.c`) reports the link

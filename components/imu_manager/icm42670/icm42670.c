@@ -157,7 +157,9 @@ esp_err_t icm42670_acce_set_pwr(icm42670_handle_t sensor, icm42670_acce_pwr_t st
 
     ret = icm42670_read(sensor, ICM42670_PWR_MGMT0, &data, 1);
     if (ret == ESP_OK) {
-        data |= (state & 0x03);
+        /* MeatPi (PROVENANCE.md): the field is cleared first. Upstream only
+           sets bits, so "low power" after "low noise" wrote nothing */
+        data = (data & ~0x03) | (state & 0x03);
 
         ret = icm42670_write(sensor, ICM42670_PWR_MGMT0, &data, sizeof(data));
     }
@@ -172,7 +174,8 @@ esp_err_t icm42670_gyro_set_pwr(icm42670_handle_t sensor, icm42670_gyro_pwr_t st
 
     ret = icm42670_read(sensor, ICM42670_PWR_MGMT0, &data, 1);
     if (ret == ESP_OK) {
-        data |= ((state & 0x03) << 2);
+        /* MeatPi (PROVENANCE.md): as above, so "off" switches the gyro off */
+        data = (data & ~(0x03 << 2)) | ((state & 0x03) << 2);
 
         ret = icm42670_write(sensor, ICM42670_PWR_MGMT0, &data, sizeof(data));
     }
@@ -430,6 +433,12 @@ esp_err_t icm42670_complimentory_filter(icm42670_handle_t sensor, const icm42670
 esp_err_t icm42670_read_register(icm42670_handle_t sensor, uint8_t reg, uint8_t *val)
 {
     return icm42670_read(sensor, reg, val, 1);
+}
+
+/* MeatPi (PROVENANCE.md): registers that follow each other in one transfer */
+esp_err_t icm42670_read_registers(icm42670_handle_t sensor, uint8_t reg, uint8_t *buf, uint8_t len)
+{
+    return icm42670_read(sensor, reg, buf, len);
 }
 
 esp_err_t icm42670_write_register(icm42670_handle_t sensor, uint8_t reg, uint8_t val)

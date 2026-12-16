@@ -227,6 +227,11 @@ static void test_migrate_bad_input(void)
 /* the shaker firmware's pure layers: test_shaker.c */
 void run_shaker_tests(void);
 
+/* the live data: level, forward, the car's values (test_car.c) and the
+ * frames (test_frame.c) */
+void run_car_tests(void);
+void run_frame_tests(void);
+
 void app_main(void)
 {
     UNITY_BEGIN();
@@ -245,6 +250,8 @@ void app_main(void)
     RUN_TEST(test_link_does_not_touch_the_activity_state);
     RUN_TEST(test_migrate_v1_v2_keys_survive);
     RUN_TEST(test_migrate_bad_input);
+    run_car_tests();
+    run_frame_tests();
     run_shaker_tests();
     UNITY_END();
 }

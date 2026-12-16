@@ -134,7 +134,7 @@ enumerates the FFF0 service and uses what it finds instead of assuming.
 - **GATT table growth (2026-09-21)**: the stream channels are appended
   after the four legacy characteristics, so FFF1/FFF2/CLI keep their
   attribute handles and an app with a cached database keeps working. It
-  will not SEE FFF3..FFF6 until it re-discovers. iOS caches aggressively:
+  will not SEE FFF3..FFF6, FFF9 and FFFA until it re-discovers. iOS caches aggressively:
   if discovery shows only the old table after a firmware update, Forget
   This Device and pair again. Android: clear the app's cached
   characteristics (a fresh `connectGatt` after `createBond`, or call the
@@ -185,19 +185,24 @@ even = app to device (write).
 | **HTTP IN** | `0xFFF4` | write, write-without-response | app to device | `ble_http.enabled` |
 | **J2534 OUT** | `0xFFF5` | **indicate** (read = dummy) | device to app | `j2534_server.enabled` (default false) |
 | **J2534 IN** | `0xFFF6` | write, write-without-response | app to device | `j2534_server.enabled` |
+| **IMU OUT** | `0xFFF9` | **notify** (read = dummy) | device to app | `imu_manager.live` (default false) |
+| **IMU IN** | `0xFFFA` | write, write-without-response (nothing defined yet: what is written is dropped) | app to device | `imu_manager.live` |
+
+`0xFFF7` and `0xFFF8` are free and kept for a channel that is planned.
 
 Subscribe (write the CCCD, i.e. `setNotifyValue` / `enableNotifications`)
 to an OUT characteristic before expecting anything back on it. On a
 stream channel the CCCD value is a choice (since 2026-09-22): **`0x0002`
 indications** = every PDU confirmed by your stack before the next one,
-no client-side flow control, slow; **`0x0001` notifications** (FFF3 only)
+no client-side flow control, slow; **`0x0001` notifications** (FFF3, FFF9)
 = the radio's full rate, and the channel's protocol then requires you to
-send credits and to check its frame counter (`BLE_HTTP_PROTOCOL.md` 4b).
+check its frame counter and, on FFF3, to send credits
+(`BLE_HTTP_PROTOCOL.md` 4b).
 `ENABLE_INDICATION_VALUE` / `ENABLE_NOTIFICATION_VALUE` on Android; iOS
 `setNotifyValue(true)` and BlueZ pick notifications when the property is
 offered, so on FFF3 they are in notify mode. FFF5 (J2534) stays
-indicate-only. `GET /api/ble` `channels[].out` shows which mode the device
-is in. The legacy data pipe (FFF1) keeps plain notifications for the ELM
+indicate-only, FFF9 (the motion sensor) is notify-only. `GET /api/ble`
+`channels[].out` shows which mode the device is in. The legacy data pipe (FFF1) keeps plain notifications for the ELM
 dialect, which tolerates a drop. All writes carry `WRITE_ENC |
 WRITE_AUTHEN`; the device additionally refuses writes in software until
 the link is secured.
@@ -312,10 +317,10 @@ the timestamped layout's run is in `TESTING.md` (row `blecanraw`). The record fo
 with this version (`can_manager/include/can_frame_wire.h`); any change
 would be a new translator name, never a silent edit.
 
-### 4.3 Stream channels: shared conventions (FFF3..FFF6)
+### 4.3 Stream channels: shared conventions (FFF3..FFF6, FFF9, FFFA)
 
-The HTTP and J2534 characteristics are **stream channels**: each pair is
-one reliable, in-order byte stream in each direction and nothing more.
+The HTTP, J2534 and IMU characteristics are **stream channels**: each pair
+is one in-order byte stream in each direction and nothing more.
 The protocol carried on it (documented by its owner) frames itself with a
 length-prefixed header.
 
@@ -327,7 +332,7 @@ length-prefixed header.
   at a time (your stack confirms each before the next arrives; the device
   waits up to the ATT indication timeout, 30 s, because a stack confirms
   only after the writes it has already queued went out). On
-  **notifications** (FFF3 with CCCD `0x0001`) the controller packs
+  **notifications** (FFF3 with CCCD `0x0001`, FFF9) the controller packs
   several PDUs per connection event and the owner protocol carries the
   flow control and a per-frame counter, because a stack CAN drop a PDU it
   already accepted: measured 2026-09-21/22 on the device (the host counted
@@ -339,7 +344,7 @@ length-prefixed header.
   counter, so the app repeats the request.
 - Write-without-response is fastest but has no acknowledgement; the
   device's receive buffer per channel is finite (HTTP 16 KB, J2534
-  9 KB). Either use write-with-response, or honour the owner protocol's
+  9 KB, IMU 2 KB). Either use write-with-response, or honour the owner protocol's
   flow-control rule (HTTP: `CREDIT` frames; J2534: at most one request
   pipelined beyond the outstanding one).
 - Bytes written before the link is secured are rejected; bytes left over
@@ -399,6 +404,28 @@ gate went on 2026-10-27: every write is forwarded, `reflash_seen` counts
 the memory-transfer services). Full specification: `j2534_server/J2534_WIRE_PROTOCOL.md`
 (section 8.3 = the BLE binding). Reference client:
 `tools/testbench/ble/ble_j2534_pi.py`.
+
+### 4.6 The motion sensor's live data over BLE (FFF9 out, FFFA in; 2026-12-16)
+
+Acceleration, rotation and temperature, 25 to 200 times a second, and the
+car's yaw rate, braking, cornering, pitch and roll once WiCAN knows how it
+hangs in the car. Present only while `imu_manager.live` is true.
+
+1. Pair, then subscribe to `FFF9` (CCCD `0x0001`; indications are not
+   offered). Frames start with the next sample, never with the past, about
+   25 a second, and end when you unsubscribe or the link goes.
+2. Ask for a large MTU first: the device fits one whole frame into a
+   notification when it can (an MTU of 51 is enough for one sample).
+3. There are no credits. A notification your stack drops is gone: the
+   frame counter shows it, and every sample carries its time, so go on
+   with the next one.
+
+The first bytes of every frame are `4C 01 20`. The frame, the units, the
+axes, an example byte for byte and a reader in Python:
+`imu_manager/IMU_STREAM_PROTOCOL.md`. The same frames go out on the
+WebSocket `/ws/imu`. One reading without a stream: `GET /api/imu` through
+the HTTP channel (4.4). Reference client:
+`tools/testbench/ble/ble_imu_pi.py`.
 
 ## 5. The CLI pipe (CLI IN to device to CLI OUT)
 
@@ -509,7 +536,7 @@ The full WiCAN command line (same registry as UART/WebSocket; commands in
   characteristic first to trigger it deliberately.
 - `setNotifyValue(true, for:)` on the OUT characteristics.
 - iOS caches the GATT database per bond: Forget This Device after a
-  firmware update if FFF3..FFF6 do not appear.
+  firmware update if FFF3..FFF6, FFF9 or FFFA do not appear.
 
 **Linux / BlueZ (bleak, desktop tools)**
 
@@ -539,7 +566,8 @@ repository).
 - **Windows remembers the layout it saw when the device was paired**, and
   this device sends no Service Changed across a restart (section 2). A
   characteristic that appears later (FFF5 / FFF6 with `j2534_server`,
-  FFF3 / FFF4 with `ble_http`) is not there for that PC until the pairing
+  FFF3 / FFF4 with `ble_http`, FFF9 / FFFA with the live data of
+  `imu_manager`) is not there for that PC until the pairing
   is removed and made again. So: switch the feature on, then pair.
 - Read the layout with `BluetoothCacheMode.Cached`. For a paired WiCAN,
   `GetGattServicesForUuidAsync(..., Uncached)` and the uncached lookup of
@@ -607,7 +635,9 @@ migrates to `full`; every other device takes `lean`. `GET /api/ble` echoes
 `/api/settings/ble_http`: `enabled` (true), `cli`.
 `/api/settings/j2534_server`: `enabled` (false) gates the J2534 channel,
 `exclusive`, `allow_lan` (the TCP listener only; `allow_reflash` was removed
-2026-10-27). `/api/settings/interface_manager`
+2026-10-27). `/api/settings/imu_manager`: `live` (false) gates the IMU
+channel, `live_rate`, `gyro_range`, `accel_range`.
+`/api/settings/interface_manager`
 (`sta_ble_handover`, `ap_ble_exclusive`) for the WiFi behaviour in 6.
 
 ## 8. Reference clients
@@ -616,7 +646,8 @@ migrates to `full`; every other device takes `lean`. `GET /api/ble` echoes
 `ble_ab.py` (device info + CLI RTT + pipes), `ble_blast.py` (throughput
 counting), `ble_slcan_bridge_test.py` (slcan over the data pipe),
 `ble_http_pi.py` (the HTTP tunnel incl. storage and UDS legs),
-`ble_j2534_pi.py` (PassThru): bench-proven Python/bleak implementations
+`ble_j2534_pi.py` (PassThru), `ble_imu_pi.py` (the motion sensor's live
+data): bench-proven Python/bleak implementations
 of everything above, including the passkey agent, identity-address
 reconnects and frame reassembly.
 

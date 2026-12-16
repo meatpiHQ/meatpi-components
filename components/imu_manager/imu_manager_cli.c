@@ -65,6 +65,8 @@ static int imu_regs(void)
                    (r.pwr_mgmt0 & 0x80) ? "rc" : "wuosc");
     cmdline_printf("ACCEL_CONFIG0 0x%02X  INT_CONFIG 0x%02X  INT_SOURCE1 0x%02X\n",
                    r.accel_config0, r.int_config, r.int_source1);
+    cmdline_printf("GYRO_CONFIG0 0x%02X  GYRO_CONFIG1 0x%02X  ACCEL_CONFIG1 0x%02X\n",
+                   r.gyro_config0, r.gyro_config1, r.accel_config1);
     cmdline_printf("APEX_CONFIG0 0x%02X  APEX_CONFIG1 0x%02X  WOM_CONFIG 0x%02X\n",
                    r.apex_config0, r.apex_config1, r.wom_config);
     cmdline_printf("MREG1: WOM_THR X %u Y %u Z %u (x3.9 mg)  APEX_CONFIG9 0x%02X "
@@ -74,6 +76,37 @@ static int imu_regs(void)
                    (r.mclk_rdy & 0x08) ? "" : "  [MCLK off: MREG1 values stale]");
     cmdline_printf("OK\n");
     return 0;
+}
+
+/** The live data's part of the summary; nothing while it is off. */
+static void imu_read_live(void)
+{
+    static const char *const LEVEL[] =
+        { "not set", "being measured", "level found, forward not yet", "set" };
+    imu_manager_reading_t r;
+    imu_manager_level_t v;
+
+    if (imu_manager_read_live(&r) != ESP_OK)
+    {
+        return;
+    }
+
+    imu_manager_level_status(&v);
+    cmdline_printf("Gyro: %.2f %.2f %.2f deg/s\n", r.gyro[0], r.gyro[1],
+                   r.gyro[2]);
+    cmdline_printf("Level and direction: %s\n", LEVEL[v.state]);
+
+    if (r.yaw_valid)
+    {
+        cmdline_printf("Yaw rate: %.2f deg/s (left positive)\n", r.yaw_rate);
+    }
+
+    if (r.car_valid)
+    {
+        cmdline_printf("Acceleration: %.3f g  Cornering: %.3f g  "
+                       "Pitch: %.2f  Roll: %.2f deg\n", r.push, r.corner,
+                       r.pitch, r.roll);
+    }
 }
 
 static int imu_read(void)
@@ -98,6 +131,8 @@ static int imu_read(void)
     {
         cmdline_printf("Temperature: %.1f C\n", temp);
     }
+
+    imu_read_live();
 
     cmdline_printf("OK\n");
     return 0;
@@ -148,7 +183,7 @@ esp_err_t imu_manager_register_cli(void)
     };
 
     s_args.id = arg_lit0("i", "id", "Get IMU device ID");
-    s_args.read = arg_lit0("r", "read", "Read activity, accel, temperature");
+    s_args.read = arg_lit0("r", "read", "Read activity, accel, temperature, gyro");
     s_args.regs = arg_lit0("x", "regs", "Dump the detector registers");
     s_args.end = arg_end(3);
     return cmdline_manager_register(&CMD);

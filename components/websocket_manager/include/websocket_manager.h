@@ -24,7 +24,7 @@
  * @file websocket_manager.h
  * @brief WiCAN WebSocket channel owner (service component).
  *
- * Owns N named WebSocket CHANNELS (settings-defined, up to 4) served by
+ * Owns N named WebSocket CHANNELS (settings-defined, up to 8) served by
  * THE one httpd: it registers `/ws/...` routes with http_server_manager
  * (ownership inversion; it never starts a server). Each channel presents
  * the firmware's standard chunk-stream face (queue RX via subscribe,
@@ -61,8 +61,9 @@
 extern "C" {
 #endif
 
-#define WEBSOCKET_MANAGER_MAX_CHANNELS 6 /* was 4; +ws_log with headroom
-                                            (§12) since settings v2 */
+#define WEBSOCKET_MANAGER_MAX_CHANNELS 8 /* 4, then 6 with ws_log (settings
+                                            v2), 8 with ws_imu (v3): five
+                                            defaults and headroom (§12) */
 #define WEBSOCKET_MANAGER_MAX_CLIENTS  4 /* per channel */
 
 /* Chunk layout shared with the firmware-wide endpoint convention. */
@@ -96,7 +97,10 @@ esp_err_t websocket_manager_start(void);
 esp_err_t websocket_manager_stop(void);
 
 /** Attach the ONE subscriber queue of @p channel (items
- *  websocket_chunk_t). ESP_ERR_INVALID_STATE if taken. */
+ *  websocket_chunk_t). ESP_ERR_INVALID_STATE if taken, and for this call,
+ *  the next one, _send() and _stats() before the first
+ *  websocket_manager_start(): a task of a component that starts earlier
+ *  may ask, it gets the error and asks again. */
 esp_err_t websocket_manager_subscribe(const char *channel, QueueHandle_t q);
 esp_err_t websocket_manager_unsubscribe(const char *channel,
                                         QueueHandle_t q);
@@ -106,7 +110,8 @@ esp_err_t websocket_manager_unsubscribe(const char *channel,
 esp_err_t websocket_manager_send(const char *channel, const uint8_t *data,
                                  size_t len);
 
-/** Per-channel counters. ESP_ERR_NOT_FOUND for unknown names. */
+/** Per-channel counters. ESP_ERR_NOT_FOUND for unknown names,
+ *  ESP_ERR_INVALID_STATE before the first start. */
 esp_err_t websocket_manager_stats(const char *channel,
                                   websocket_stats_t *out);
 

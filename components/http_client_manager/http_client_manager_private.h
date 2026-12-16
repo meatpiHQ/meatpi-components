@@ -31,6 +31,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "http_client_manager.h"
+
 /** "http://host..." or "https://host..." with a non-empty host. */
 bool hc_url_valid(const char *url);
 bool hc_url_is_tls(const char *url);
@@ -93,6 +95,70 @@ bool hc_ip6_private(const uint8_t a[16]);
 #define HC_CERT_NAME           0x0004u /* issued for another name            */
 #define HC_CERT_NOT_TRUSTED    0x0008u /* the chain ends at no trusted CA    */
 #define HC_CERT_FUTURE         0x0200u /* a certificate is not valid yet     */
+
+/* ---- a connection that stays open (2026-12-16) -------------------------------
+ * PURE, http_client_manager_keep_core.c. The slot (http_client_keep_t) is the
+ * caller's; these decide, http_client_manager_keep.c does. */
+
+/* an idle connection older than this is not used again: a period of
+   HTTP_CLIENT_KEEP_PERIOD_MAX_S and what a caller's lap adds to it */
+#define HC_KEEP_IDLE_MS     65000
+/* how long a request on a held connection may go without the far end's TCP
+   having taken it, before it is sent again on a new one. One lost segment is
+   sent again by lwIP well inside it */
+#define HC_KEEP_ACK_MS      2000
+#define HC_KEEP_LEFT_MIN_MS 500     /* a second try gets at least this */
+/* so many held connections in a row that were dead without a word (a mobile
+   network that drops idle ones): none is held for the pause */
+#define HC_KEEP_STRIKES     2
+#define HC_KEEP_PAUSE_MS    600000
+
+/** What a connection is for: address, method, certificates and headers of
+ *  @p req as one number. @p trust = what verifies the server now (the set's
+ *  parsed CA): it changes when the set's files do. */
+uint64_t hc_keep_print(const http_client_request_t *req, uintptr_t trust);
+
+/** True when @p k's connection has been idle for longer than HC_KEEP_IDLE_MS. */
+bool hc_keep_idle_over(const http_client_keep_t *k, int64_t now_us);
+
+/** May the connection of @p k carry a request with this @p print over the
+ *  network @p net (0 = it cannot: the connection's own address is gone)? The
+ *  socket is looked at apart from this. */
+bool hc_keep_usable(const http_client_keep_t *k, uint64_t print,
+                    uint32_t net, int64_t now_us);
+
+/** Is the connection held after a reply: it came, it was read to its end
+ *  (@p whole), the server keeps the connection open (@p persistent), and no
+ *  pause runs. */
+bool hc_keep_holds(const http_client_keep_t *k, int64_t now_us, int status,
+                   bool whole, bool persistent);
+
+/** A held connection took a request. */
+void hc_keep_note_reused(http_client_keep_t *k);
+
+/** A connection was opened. */
+void hc_keep_note_opened(http_client_keep_t *k);
+
+/** A request to @p print over the network @p net got its reply. Not where the
+ *  last connection was held: what the dead ones there taught does not count
+ *  here (a mobile network that drops them, and then the WiFi at home). */
+void hc_keep_note_where(http_client_keep_t *k, uint64_t print, uint32_t net);
+
+/** One is held, and the last request went out on it without a new one: the
+ *  server keeps it from one request to the next. Not so for a server that
+ *  closes an idle one sooner than the next request comes. */
+bool hc_keep_lasting(const http_client_keep_t *k);
+
+/** A held connection was dead without a word. True when that starts the
+ *  pause. */
+bool hc_keep_note_silent(http_client_keep_t *k, int64_t now_us);
+
+/** The wait for the far end's TCP on a held connection, for a request with
+ *  @p timeout_ms: a third of it, HC_KEEP_ACK_MS at most. */
+int hc_keep_ack_ms(int timeout_ms);
+
+/** What is left of @p timeout_ms for a second try. */
+int hc_keep_left_ms(int timeout_ms, int64_t spent_us);
 
 /* event_manager glue (http_client_manager_events.c) */
 void hcm_events_register(void);

@@ -41,6 +41,8 @@
 
 #define HC_TAG "http_client_manager"
 
+#define HC_DEFAULT_TIMEOUT_MS 10000 /* a request that names none */
+
 /** The response headers a caller may want back (the stream's info). */
 typedef struct
 {
@@ -80,6 +82,36 @@ void hc_conn_read(esp_http_client_handle_t client, hc_conn_t *out);
  *  clears esp-tls's record. */
 void hc_fail_read(esp_http_client_handle_t client, esp_err_t err,
                   http_client_fail_t *out);
+
+/* ---- a connection that stays open (http_client_manager_keep.c) ----------------- */
+
+/** What a connection of a request is for. Taken ONCE, before the request: a
+ *  certificate or a network that changes while it is under way must not end
+ *  up on the connection the old one let in (the bench's leg k12). */
+typedef struct
+{
+    uint64_t print; /* hc_keep_print(), the certificates as they are now */
+    uint32_t net;   /* the default network                               */
+} hc_keep_for_t;
+
+void hc_keep_for(const http_client_request_t *req, hc_keep_for_t *out);
+
+/** Try @p req on the connection its `keep` holds. True = the request is over
+ *  there: @p client (the caller's again) and @p status are the reply's, -1
+ *  when none came in time. False = send it on a new connection: none was
+ *  held, or it was no good; @p timeout_ms is what is left of the time. */
+bool hc_keep_request(const http_client_request_t *req,
+                     const hc_keep_for_t *now, int *timeout_ms,
+                     esp_http_client_handle_t *client, int *status);
+
+/** Count a connection opened for `keep`'s owner. */
+void hc_keep_opened(const http_client_request_t *req);
+
+/** Hold @p client for the next request; false = not this one, clean it up.
+ *  @p whole = the reply was read to its end. */
+bool hc_keep_hold(const http_client_request_t *req,
+                  const hc_keep_for_t *now, esp_http_client_handle_t client,
+                  int status, bool whole, uint32_t local_ip4);
 
 /** The concurrency limiter (4 requests device-wide). */
 void hc_limiter_take(void);

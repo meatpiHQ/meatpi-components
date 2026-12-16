@@ -12,6 +12,10 @@ task (zero shared mutable state between requests) and a counting
 semaphore caps concurrency at 4 so many tasks can't exhaust sockets/TLS
 heap (excess callers briefly block). Any task may call any API.
 
+The one exception is a connection that stays open (2026-12-16, below): it
+belongs to ONE task, the caller whose requests carry it. The limiter counts
+requests under way, not connections held.
+
 **Caller contract** (each clause was earned on the bench):
 
 - Calls are SYNCHRONOUS (seconds under bad networks): ordinary tasks
@@ -49,6 +53,7 @@ heap (excess callers briefly block). Any task may call any API.
 | `_download(url, save_path, progress_cb)` | **STREAMED, no size limit** beyond free space: the caller receives into a PSRAM buffer and feeds filesystem's ASYNC PIPE (2×32 KB slots + its internal-stack writer task), network RX and media writes overlap (meatpi's "fast writing while continuously reading"). Atomic via the temp+rename stream: a broken download never leaves a torn file. One at a time. **Measured: 8 MB → /sd in 16.2 s (505 KB/s, WiFi-bound; SD writes fully hidden), md5-identical round trip.** |
 | `_stream(req, cb, ctx, *info)` | 2026-10-18 (fw_update's manifest and image): a GET whose body goes to `cb->on_data` chunk by chunk (4 KB PSRAM, no cap); `cb->on_headers(status, content_length)` may stop it before a byte (`ESP_ERR_INVALID_RESPONSE`); `info` carries the final status, the Content-Length, the bytes received, `complete` (the body ended where the server said), the hops and the `ETag`. `extra_headers` carries an `If-None-Match`; a 304 is ESP_OK with no body. |
 | `_upload(req, chunk, progress, ctx, *info)` | 2026-10-19 (the firmware image fw_update pushes into the ESPNetLink dongle): a POST (or PUT) of a memory body in pieces of `chunk` bytes (0 = 8 KB) with the Content-Length announced at the open, `progress(ctx, sent, total)` after every piece (return false to stop: `info->aborted`), the answer read into `info->body` (255 bytes). No redirect. The request's timeout bounds every write and the wait for the answer (a peer that verifies the image before answering needs tens of seconds). |
+| `_keep_close(keep)` / `_keep_tidy(keep)` / `_keep_info(keep, *out)` | 2026-12-16: the connection a caller keeps open between its requests (the request field `keep`, "A connection that stays open"): close it; close it when it is of no more use; is it open, and the counters. The first two from the owner's task only. |
 | `_free(resp)` | Release the PSRAM response buffer. |
 | `_fail_reason(err, *fail)` / `_fail_reason_str(reason)` / `_fail_code(*fail, out, cap)` | 2026-11-22: what a request that failed came down to, from the response's `fail` (below): the reason, its word for an API field or a log line, and a code for support. Pure. |
 | `_stats(*out)` | requests / failures / bytes_rx. |
@@ -71,6 +76,80 @@ where it would take a registration, and asks with these (its
 pure (`hc_ip4_private()`, `hc_ip6_private()`, host tested); the socket read
 is `http_client_manager_conn.c`. The streamed GET, the download and the
 upload do not fill them.
+
+## A connection that stays open (2026-12-16)
+
+A request opens a connection, sends, reads the reply and closes it. Over
+https the handshake that comes with that is most of the time a small request
+takes: a Home Assistant webhook set to one second arrived every 2.9 s
+(GitHub issue 1042; measured on the bench unit against a P-256 certificate
+under two P-384 authorities: about 1.9 s a push, and the poster's pause of a
+second). A caller that sends to the same place again and again can keep the
+connection: it gives the request a `keep`, an `http_client_keep_t` in static
+storage (PSRAM is fine), zeroed. `ha_webhooks` and `data_destinations` do.
+
+```c
+static http_client_keep_t s_keep EXT_RAM_BSS_ATTR;
+
+http_client_request_t req = { .url = url, .method = HTTP_CLIENT_POST,
+                              .body = body, .body_len = len, .keep = &s_keep };
+http_client_manager_request(&req, &resp);   /* the same task every time */
+...
+http_client_manager_keep_tidy(&s_keep);     /* now and then in between    */
+http_client_manager_keep_close(&s_keep);    /* nothing more to send       */
+```
+
+What holds for it:
+
+- **`request()` only, and not for a GET** (a redirect may move a GET to
+  another host). A `NULL` `keep` is the request as it always was.
+- **A held connection is used when it is the same request again**: the same
+  address, method, headers, credentials and certificate set, over the same
+  network (the default interface and its address, and the connection's own
+  address still on an interface), idle for 65 s at most, and not closed by the
+  server. Anything else closes it and opens a new one. A certificate set whose
+  CA was replaced counts as another one. What identifies the request is a
+  64-bit print (`hc_keep_print()`), not its text. The print and the network
+  are taken once, BEFORE the request (`hc_keep_for()`): taken after the reply
+  they would put a CA that was replaced meanwhile on the connection the old
+  one had let in (found by the bench on 2026-12-16, leg k12).
+- **It is held when the server allows it** (`Connection: close` is
+  respected), the reply was read to its end (a body over `max_response`
+  closes it) and had a status.
+- **A dead connection costs no request.** A server closes an idle connection
+  sooner or later, and a router or a mobile network may forget one without a
+  word to either end. A request that meets such a connection before a byte of
+  the reply is sent again on a new one, inside the same `timeout_ms`. What
+  tells "gone" from "slow" is the far end's TCP: when it acknowledged the
+  request within 2 s (a third of the timeout when that is less), the server
+  has it and is waited for; when it did not, nobody is there. lwIP offers no
+  socket call for that, so `far_end_took_it()` reads the connection's control
+  block in lwIP's own task (`esp_netif_tcpip_exec()`).
+- **A request may arrive twice**, in one case: the server takes it and closes
+  the connection without an answer (it stopped in that moment). Nobody can
+  tell that from a request it never read.
+- **A network that drops idle connections** is learned: two held connections
+  in a row dead without a word, and none is held for ten minutes (one I line).
+  A request then costs what it did before, and no 2 s on top. That counts for
+  the network and the address it was learned on: home again on the WiFi the
+  connection is held at once.
+- **`info.lasting`** says that the last request went out on a connection that
+  was open already. A server that closes an idle connection sooner than the
+  next request comes has every request open a new one; a caller that shortens
+  its pause between requests because there is no handshake any more asks this
+  first (both posters do).
+- **Closing is the owner's business.** Nothing closes a held connection by
+  itself: call `_keep_tidy()` now and then (it closes one the server closed or
+  that was idle for too long) and `_keep_close()` when there is nothing more to
+  send, before the radios go down for sleep, when the target changes.
+
+The decisions are pure and host tested (`http_client_manager_keep_core.c`);
+the socket, lwIP and `esp_http_client` are `http_client_manager_keep.c`. The
+failures above, one far end each: `.\test.ps1 keepopen` in the firmware repo
+(`testing/keepopen.md`).
+
+TLS session resumption is not used: a connection that has to be opened again
+makes the full handshake.
 
 ## Why a request failed (2026-11-22)
 
@@ -196,7 +275,7 @@ that fails still logs its E lines (`mbedtls_ssl_handshake returned
 warnings again: `PUT /api/logs/level {"tag":"esp-tls-mbedtls","level":"warn"}`.
 Bench: `.\test.ps1 tlsbyip`.
 
-## Auth helpers (pure, host-tested: 9 tests incl. RFC vectors, the redirect rule, the address classes and why a request failed)
+## Auth helpers (pure, host-tested: 17 tests incl. RFC vectors, the redirect rule, the address classes, why a request failed and the rules of a connection that stays open)
 
 `bearer_token` → `Authorization: Bearer …`; `basic_username/password` →
 `Authorization: Basic base64(u:p)` (own tiny base64, RFC 4648 vectors);
@@ -215,10 +294,15 @@ Bench fixtures on rpi001: `wican-http-8080` (python http.server) and
 
 ## Files
 
-- `http_client_manager.c`: the request engine, the limiter, TLS, the
-  streamed GET; its internals are lent to the transfer files through
-  `http_client_manager_engine.h` (2026-10-19 split: the file had crossed
-  700 lines).
+- `http_client_manager.c`: the engine, the limiter, TLS, the
+  streamed GET; its internals are lent to the request and transfer files
+  through `http_client_manager_engine.h` (2026-10-19 split: the file had
+  crossed 700 lines).
+- `http_client_manager_request.c`: `request()`, `get()`, `post()`, `free()`
+  (2026-12-16, moved out of the engine file).
+- `http_client_manager_keep.c`: the connection that stays open between a
+  caller's requests: is it still good, the request on it, the second try.
+- `http_client_manager_keep_core.c`: PURE, its rules (2026-12-16).
 - `http_client_manager_download.c`: the atomic download to the filesystem.
 - `http_client_manager_upload.c`: the chunked upload with progress.
 - `http_client_manager_auth.c`: PURE url/base64/auth/header helpers, the
@@ -237,7 +321,15 @@ per TLS connection incl. the 16 KB/4 KB record buffers) go external via
 `CONFIG_MBEDTLS_EXTERNAL_MEM_ALLOC=y`; esp_http_client internals follow
 `CONFIG_SPIRAM_USE_MALLOC` (≥128 B → PSRAM). Internal RAM: only lwIP's
 per-socket machinery (a few KB), worst case bounded by the 4-slot
-limiter at ~10–15 KB transient, inside the §12b both-radios envelope.
+limiter at ~10 to 15 KB transient, inside the §12b both-radios envelope.
+**A connection that stays open** (2026-12-16, measured on the bench unit, at
+rest between two requests, against the same settings with a connection for
+each): https 1.2 KB of internal RAM and 36 KB of PSRAM (three of them 3.6 KB
+and 109 KB), http 0.85 KB and 4 KB. Besides that one of lwIP's 16 TCP
+connections and 24 sockets. The two callers hold three at most (`ha_webhooks`
+one, `data_destinations` two). A NEW https connection takes 5.7 KB of internal
+RAM from its handshake to the end of its first request; that is the same with
+and without this, so the lowest free memory does not move.
 One task of its own: the 4 KB internal-stack download writer (owns the
 flash/SD writes); requests run on the CALLER's stack (see the caller
 contract above).

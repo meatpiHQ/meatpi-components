@@ -4,7 +4,8 @@
  *        validation, base64 (RFC 4648 vectors), Bearer/Basic building,
  *        header splitting, the redirect rule, the class of an address a
  *        request went to, and why a request failed (the reason and the code
- *        for support). Expected: 9 Tests 0 Failures 0 Ignored.
+ *        for support). A connection that stays open: test_keep.c. Expected:
+ *        15 Tests 0 Failures 0 Ignored.
  */
 #include <string.h>
 
@@ -12,6 +13,15 @@
 
 #include "http_client_manager.h"
 #include "http_client_manager_private.h"
+
+void test_keep_print_same_for_the_next_push(void);
+void test_keep_print_tells_connections_apart(void);
+void test_keep_usable(void);
+void test_keep_holds(void);
+void test_keep_pause_after_two_silent(void);
+void test_keep_pause_stays_where_it_was_learned(void);
+void test_keep_lasting(void);
+void test_keep_times(void);
 
 void setUp(void)
 {
@@ -375,5 +385,13 @@ void app_main(void)
     RUN_TEST(test_header_split);
     RUN_TEST(test_redirect_rule);
     RUN_TEST(test_private_addresses);
+    RUN_TEST(test_keep_print_same_for_the_next_push);
+    RUN_TEST(test_keep_print_tells_connections_apart);
+    RUN_TEST(test_keep_usable);
+    RUN_TEST(test_keep_holds);
+    RUN_TEST(test_keep_pause_after_two_silent);
+    RUN_TEST(test_keep_pause_stays_where_it_was_learned);
+    RUN_TEST(test_keep_lasting);
+    RUN_TEST(test_keep_times);
     UNITY_END();
 }

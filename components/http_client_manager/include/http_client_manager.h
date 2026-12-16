@@ -31,7 +31,8 @@
  *
  * THREAD SAFETY (the point of the "manager"): every request builds its
  * own esp_http_client instance on the CALLER's task (no shared mutable
- * state between requests) and a counting semaphore caps concurrent
+ * state between requests; a connection that stays open belongs to one
+ * caller, http_client_keep_t) and a counting semaphore caps concurrent
  * requests (default 4) so many tasks can't exhaust sockets/TLS heap;
  * excess callers briefly block. Calls are SYNCHRONOUS and can take
  * seconds (network): call from ordinary tasks only, never from ISRs,
@@ -174,6 +175,48 @@ typedef struct
     const char *api_key_header;  /* NULL = "x-api-key"                  */
 } http_client_auth_t;
 
+/** The longest period between two requests a connection is worth keeping
+ *  for: servers and routers close an idle one after a minute or so. */
+#define HTTP_CLIENT_KEEP_PERIOD_MAX_S 60
+
+/**
+ * A connection that stays open between the requests of ONE caller
+ * (2026-12-16, GitHub issue 1042: over https a push every second arrived
+ * every three, the handshake came with each). Give it static storage (PSRAM
+ * is fine), zeroed, and hand it in as the request's `keep`. The members are
+ * the manager's: read them with http_client_manager_keep_info().
+ *
+ * One task owns it: its requests, http_client_manager_keep_tidy() and
+ * http_client_manager_keep_close() all come from that task. An open https
+ * connection at rest holds 1.2 KB of internal RAM and 36 KB of PSRAM
+ * (measured; http under 1 KB), and one of lwIP's 16 TCP connections.
+ */
+typedef struct http_client_keep
+{
+    void    *client;         /* the open connection; NULL = none            */
+    uint64_t print;          /* what it is for (address, certificates, ...) */
+    uint32_t net;            /* the network it was opened on                */
+    uint32_t local_ip4;      /* its own address, network order; 0 = IPv6    */
+    int64_t  used_us;        /* when its last reply was read                */
+    int64_t  pause_until_us; /* no connection is held before this           */
+    uint8_t  strikes;        /* held connections dead in a row              */
+    bool     again;          /* it took the last request already open       */
+    uint32_t opened;         /* connections opened for this caller          */
+    uint32_t reused;         /* requests a held connection took             */
+    uint32_t resent;         /* requests sent again: the held one was dead  */
+} http_client_keep_t;
+
+typedef struct
+{
+    bool     open;           /* a connection is held now */
+    bool     lasting;        /* ... and the last request went out on it
+                                without a new one: the server keeps it
+                                from one request to the next */
+    uint32_t opened;
+    uint32_t reused;
+    uint32_t resent;
+} http_client_keep_info_t;
+
 typedef struct
 {
     const char *url;             /* required; http:// or https://       */
@@ -189,6 +232,10 @@ typedef struct
     bool skip_common_name;       /* tolerate CN mismatch (rare devices) */
     int timeout_ms;              /* 0 = 10000                           */
     size_t max_response;         /* 0 = HTTP_CLIENT_MANAGER_DEFAULT_RESP*/
+    http_client_keep_t *keep;    /* request() only, not for a GET: use the
+                                    connection held here and leave it open
+                                    (NULL = a connection of its own, closed
+                                    after the reply)                    */
 } http_client_request_t;
 
 /** Register the log descriptor + the concurrency limiter. No network. */
@@ -208,6 +255,36 @@ esp_err_t http_client_manager_stop(void);
  */
 esp_err_t http_client_manager_request(const http_client_request_t *req,
                                       http_client_response_t *out);
+
+/**
+ * The rules of a request with `keep` set:
+ *
+ * - The held connection is used when it is for the same address, certificates
+ *   and headers, over the same network, idle for no longer than about a
+ *   minute, and the server has not closed it. Otherwise a new one is opened.
+ * - It stays open after the reply when the server allows it and the reply was
+ *   read to its end (a body over `max_response` closes it).
+ * - A held connection that turns out dead before any reply costs no request:
+ *   it is sent again on a new connection, inside the same `timeout_ms`. The
+ *   far end's TCP having taken the request rules that out: then the server is
+ *   slow, not gone, and is waited for. A request may still arrive twice, when
+ *   the server dies between taking it and answering.
+ * - Two held connections in a row that were dead without a word (a network
+ *   that drops idle ones): none is held for ten minutes.
+ */
+
+/** Close the held connection if there is one. The owner's task only; the
+ *  counters stay. Cheap without one. */
+void http_client_manager_keep_close(http_client_keep_t *k);
+
+/** Close the held connection when it is of no more use (the server closed
+ *  it, or nothing was sent for about a minute): it would hold its RAM until
+ *  the next request. The owner's task, about once a second. Cheap. */
+void http_client_manager_keep_tidy(http_client_keep_t *k);
+
+/** The state and counters of @p k, from any task. */
+void http_client_manager_keep_info(const http_client_keep_t *k,
+                                   http_client_keep_info_t *out);
 
 /** What a request that returned @p err failed on, from the response's
  *  `fail`. Pure (host tested). HTTP_CLIENT_FAIL_NONE for ESP_OK. */

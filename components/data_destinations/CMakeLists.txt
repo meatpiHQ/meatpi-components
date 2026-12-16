@@ -2,6 +2,8 @@ idf_component_register(
     SRCS "data_destinations.c"
          "data_destinations_core.c"
          "data_destinations_gate.c"
+         "data_destinations_keep.c"
+         "data_destinations_conn.c"
          "data_destinations_status.c"
          "data_destinations_abrp.c"
          "data_destinations_settings.c"

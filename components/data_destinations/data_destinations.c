@@ -149,6 +149,7 @@ void dd_config_store(const dd_config_t *cfg)
     dd_config_lock();
     s_cfg = *cfg;
     memset(s_state, 0, sizeof(s_state));
+    dd_conn_config(cfg);
     dd_config_unlock();
     s_configured = true;
 }
@@ -318,6 +319,7 @@ static void run_one(size_t i, const dd_dest_t *d, bool forced,
 
         dd_sched_skip(&st, d->period_s, now);
         st.have_print = false; /* the lap after the outage sends */
+        dd_conn_close(i);
 
         if (!s_offline_logged[i])
         {
@@ -354,6 +356,7 @@ static void run_one(size_t i, const dd_dest_t *d, bool forced,
 
         dd_sched_skip_network(&st, d->period_s, now);
         st.have_print = false;
+        dd_conn_close(i);
 
         if (!s_network_logged[i])
         {
@@ -410,7 +413,7 @@ static void run_one(size_t i, const dd_dest_t *d, bool forced,
 
     int prev_status = st.last_status;
     data_destinations_result_t r = { 0 };
-    bool ok = dd_post_one(d, &st, &r);
+    bool ok = dd_post_one(d, &st, dd_conn_of(i), &r);
 
     /* the period counts from the START of the delivery (`now` is the lap's
        time before dd_post_one): booked from its end, a 5 s ABRP row sent a
@@ -470,7 +473,8 @@ static void run_one(size_t i, const dd_dest_t *d, bool forced,
     }
     else
     {
-        dd_sched_after(&st, d->period_s, ok, now);
+        dd_sched_after(&st, d->period_s, ok,
+                       forced ? now : dd_conn_from(i, &st, d->period_s, now));
 
         if (!ok && st.consec_failures == DD_BACKOFF_AFTER)
         {
@@ -517,7 +521,8 @@ static void poster_task(void *arg)
     while (s_run)
     {
         /* a test request wakes the lap early */
-        (void)ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(1000));
+        (void)ulTaskNotifyTake(
+            pdTRUE, pdMS_TO_TICKS(dd_conn_wait_ms(esp_timer_get_time())));
 
         int test_idx = s_test_idx;
 
@@ -546,6 +551,7 @@ static void poster_task(void *arg)
         size_t n = s_cfg.n;
 
         dd_config_unlock();
+        dd_conn_lap(enabled);
 
         if (!enabled)
         {
@@ -561,6 +567,7 @@ static void poster_task(void *arg)
         }
     }
 
+    dd_conn_lap(false);
     ESP_LOGD(TAG, "poster stack hw %u",
              (unsigned)uxTaskGetStackHighWaterMark(NULL));
     s_task = NULL;

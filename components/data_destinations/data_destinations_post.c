@@ -216,6 +216,7 @@ static bool http_send(const dd_dest_t *d, const char *url, const void *body,
                       size_t body_len, const char *content_type,
                       const http_client_auth_t *auth,
                       const char *const *headers, size_t n_headers,
+                      http_client_keep_t *keep,
                       data_destinations_result_t *r, char **resp_body)
 {
     http_client_request_t req =
@@ -232,6 +233,7 @@ static bool http_send(const dd_dest_t *d, const char *url, const void *body,
         .skip_common_name = dd_url_host_is_ip(url),
         .timeout_ms = DD_HTTP_TIMEOUT_MS,
         .max_response = 4096,
+        .keep = keep,
     };
     http_client_response_t resp = { 0 };
     esp_err_t rc = http_client_manager_request(&req, &resp);
@@ -284,6 +286,7 @@ static bool http_send(const dd_dest_t *d, const char *url, const void *body,
 }
 
 static bool post_http(const dd_dest_t *d, dd_state_t *st,
+                      http_client_keep_t *keep,
                       data_destinations_result_t *r)
 {
     bool full = d->full_first && !st->settings_sent;
@@ -334,7 +337,7 @@ static bool post_http(const dd_dest_t *d, dd_state_t *st,
     }
 
     bool ok = http_send(d, url, body, strlen(body), "application/json",
-                        &auth, NULL, 0, r, NULL);
+                        &auth, NULL, 0, keep, r, NULL);
 
     if (ok && full)
     {
@@ -429,7 +432,7 @@ static bool post_abrp(const dd_dest_t *d, data_destinations_result_t *r)
     char *resp = NULL;
     bool http_ok = http_send(d, url, body, strlen(body),
                              "application/x-www-form-urlencoded", NULL,
-                             n_headers ? headers : NULL, n_headers, r,
+                             n_headers ? headers : NULL, n_headers, NULL, r,
                              &resp);
     bool ok = http_ok;
 
@@ -452,7 +455,7 @@ static bool post_abrp(const dd_dest_t *d, data_destinations_result_t *r)
 }
 
 bool dd_post_one(const dd_dest_t *d, dd_state_t *st,
-                 data_destinations_result_t *out)
+                 http_client_keep_t *keep, data_destinations_result_t *out)
 {
     int64_t t0 = esp_timer_get_time();
 
@@ -465,7 +468,7 @@ bool dd_post_one(const dd_dest_t *d, dd_state_t *st,
         break;
     case DD_TYPE_HTTP:
     case DD_TYPE_HTTPS:
-        out->ok = post_http(d, st, out);
+        out->ok = post_http(d, st, keep, out);
         break;
     case DD_TYPE_ABRP:
         out->ok = post_abrp(d, out);

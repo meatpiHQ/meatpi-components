@@ -4,13 +4,18 @@
  *        parse/normalize (defaults, schemes, rejections), the scheduler
  *        with backoff (fake µs clock), percent-encoding, URL composition,
  *        `~/` topic expansion and the ABRP mapping / form / response
- *        rules.
+ *        rules. Connections that stay open: test_keep.c.
  */
 #include <string.h>
 
 #include "unity.h"
 
 #include "data_destinations_private.h"
+
+void test_keep_off_by_default(void);
+void test_keep_first_two_rows(void);
+void test_keep_period_does_not_drift(void);
+void test_keep_lap(void);
 
 static dd_dest_t s_d;
 static char s_err[DD_ERR_LEN];
@@ -649,5 +654,9 @@ void app_main(void)
     RUN_TEST(test_gate_only_on_change);
     RUN_TEST(test_gate_both_rules);
     RUN_TEST(test_sched_skip_gate_counts_no_backoff);
+    RUN_TEST(test_keep_off_by_default);
+    RUN_TEST(test_keep_first_two_rows);
+    RUN_TEST(test_keep_period_does_not_drift);
+    RUN_TEST(test_keep_lap);
     UNITY_END();
 }

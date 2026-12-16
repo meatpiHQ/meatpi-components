@@ -117,6 +117,13 @@ static int cmd_destinations(int argc, char **argv)
                            (unsigned)st.skipped_same);
         }
 
+        if (d->keep_open)
+        {
+            cmdline_printf("      keep_open%s\n",
+                           dd_conn_of(i) != NULL
+                               ? "" : "  (not kept: connects each time)");
+        }
+
         if (st.last_error[0])
         {
             cmdline_printf("      last_err %s (%s)\n", st.last_error,

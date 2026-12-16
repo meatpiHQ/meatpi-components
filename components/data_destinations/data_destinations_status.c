@@ -43,7 +43,7 @@
 
 /** One destination's row; NULL when out of memory. The caller holds the
  *  config lock. */
-static cJSON *status_row(const dd_dest_t *d, const dd_state_t *st,
+static cJSON *status_row(size_t i, const dd_dest_t *d, const dd_state_t *st,
                          int64_t now)
 {
     cJSON *e = cJSON_CreateObject();
@@ -68,6 +68,17 @@ static cJSON *status_row(const dd_dest_t *d, const dd_state_t *st,
     /* the row's "when to send" rules (2026-12-14) and what they held back */
     cJSON_AddBoolToObject(e, "only_car_online", d->only_car_online);
     cJSON_AddBoolToObject(e, "only_on_change", d->only_on_change);
+    /* the connection that stays open (2026-12-16): no `connection` on a row
+       that connects for each send, `keep_open` or not */
+    cJSON_AddBoolToObject(e, "keep_open", d->keep_open);
+
+    cJSON *conn = dd_conn_json(i);
+
+    if (conn != NULL)
+    {
+        cJSON_AddItemToObject(e, "connection", conn);
+    }
+
     cJSON_AddNumberToObject(e, "success", (double)st->success);
     cJSON_AddNumberToObject(e, "fail", (double)st->fail);
     cJSON_AddNumberToObject(e, "skipped_offline",
@@ -161,7 +172,7 @@ esp_err_t data_destinations_status(cJSON **out)
 
     for (size_t i = 0; arr != NULL && i < cfg->n; i++)
     {
-        cJSON *e = status_row(&cfg->dest[i], dd_state_peek(i), now);
+        cJSON *e = status_row(i, &cfg->dest[i], dd_state_peek(i), now);
 
         if (e == NULL)
         {

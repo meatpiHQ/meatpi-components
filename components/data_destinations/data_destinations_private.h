@@ -68,6 +68,11 @@ extern "C" {
    DD_ABRP_MIN_GAP_MS apart, a fifth of the limit whatever the table says */
 #define DD_ABRP_MIN_PERIOD_S  5
 #define DD_ABRP_MIN_GAP_MS    2500
+/* a connection that stays open between two sends (2026-12-16) */
+#define DD_KEEP_MAX           2    /* rows that get one                     */
+#define DD_KEEP_PERIOD_MAX_S  60   /* a longer period is not worth one      */
+#define DD_LAP_MS             1000 /* the poster's lap                      */
+#define DD_LAP_MIN_MS         20   /* ... at least, for a row that is due   */
 
 typedef enum
 {
@@ -114,6 +119,9 @@ typedef struct
                                                only while the car answers   */
     bool      only_on_change;               /* ... and only when a value
                                                changed since the last send  */
+    bool      keep_open;                    /* http(s): the connection stays
+                                               open between two sends
+                                               (2026-12-16)                 */
 } dd_dest_t;
 
 /** The applied table. */
@@ -244,6 +252,22 @@ dd_gate_t dd_gate(const dd_dest_t *d, const dd_state_t *st, bool car_online,
 void dd_sched_skip_gate(dd_state_t *st, dd_gate_t gate, uint32_t period_s,
                         int64_t now_us);
 
+/* ---- PURE: a connection that stays open (data_destinations_keep.c) --------- */
+
+/** Row @p i's connection, 0 to DD_KEEP_MAX - 1: the first enabled http and
+ *  https rows with `keep_open` and a period of DD_KEEP_PERIOD_MAX_S at most.
+ *  -1 = the row connects for each send. */
+int dd_keep_slot(const dd_config_t *cfg, size_t i);
+
+/** Where the next period of a row with an open connection counts from: when
+ *  this send was due, so the few ms a lap comes late do not add up; @p now_us
+ *  for one that was not due, or is late by half a period or more. */
+int64_t dd_keep_from(const dd_state_t *st, uint32_t period_s, int64_t now_us);
+
+/** How long the poster may wait when a row with an open connection is due at
+ *  @p due_us: DD_LAP_MS at most, DD_LAP_MIN_MS at least. */
+uint32_t dd_keep_lap_ms(int64_t due_us, int64_t now_us);
+
 /** RFC 3986 percent-encoding (unreserved chars pass). false when @p out
  *  is too small. */
 bool dd_url_encode(const char *in, char *out, size_t cap);
@@ -335,6 +359,37 @@ bool dd_poster_running(void);
 void dd_abrp_pacer_get(int64_t *last_start_us, uint32_t *waits,
                        uint32_t *waited_ms);
 
+/* ---- connections that stay open (data_destinations_conn.c) ----------------- */
+
+struct http_client_keep;
+
+/** Give the rows of a new table their connections. */
+void dd_conn_config(const dd_config_t *cfg);
+
+/** Row @p i's, for a request's `keep`; NULL = none. The poster's, like all
+ *  of these but dd_conn_json(). */
+struct http_client_keep *dd_conn_of(size_t i);
+
+/** Close row @p i's (it waits: no link, another network). */
+void dd_conn_close(size_t i);
+
+/** Once a lap: close what is of no more use, and all of them when the table
+ *  is off (@p sending false) or the device goes to sleep. */
+void dd_conn_lap(bool sending);
+
+/** Where row @p i's next period counts from (dd_keep_from() for a row with
+ *  a connection its server keeps open, @p now_us for the others). */
+int64_t dd_conn_from(size_t i, const dd_state_t *st, uint32_t period_s,
+                     int64_t now_us);
+
+/** The wait until the next lap: DD_LAP_MS, less when a row with such a
+ *  connection is due sooner. */
+uint32_t dd_conn_wait_ms(int64_t now_us);
+
+/** Row @p i's for the status document: {open, opened, reused, resent}; NULL
+ *  for a row without one. Any task. */
+cJSON *dd_conn_json(size_t i);
+
 /* ---- transports (data_destinations_post.c) -------------------------------- */
 
 /** The flat snapshot + `timestamp` as a JSON string. Caller frees. */
@@ -343,10 +398,12 @@ char *dd_build_data_json(void);
 /**
  * Deliver @p d once: builds the payload, does the MQTT publish / HTTP
  * POST / ABRP form POST. @p st->settings_sent decides the HTTP body
- * shape and is set on success. Fills @p out (status/error/elapsed).
- * Returns @p out->ok.
+ * shape and is set on success. @p keep = the row's connection that stays
+ * open, NULL = one for this send (http(s) only, never ABRP). Fills @p out
+ * (status/error/elapsed). Returns @p out->ok.
  */
 bool dd_post_one(const dd_dest_t *d, dd_state_t *st,
+                 struct http_client_keep *keep,
                  data_destinations_result_t *out);
 
 #ifdef __cplusplus

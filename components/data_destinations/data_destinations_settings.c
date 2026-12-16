@@ -72,6 +72,10 @@ static const settings_field_t DEST_ITEMS[] =
        period, as before. Added keys with a default, no version bump */
     SETTINGS_BOOL        ("only_car_online", false),
     SETTINGS_BOOL        ("only_on_change",  false),
+    /* http(s): the connection stays open between two sends (2026-12-16),
+       for the first two rows that want it; an added key with a default, no
+       version bump */
+    SETTINGS_BOOL        ("keep_open",       false),
 };
 
 static const settings_field_t FIELDS[] =

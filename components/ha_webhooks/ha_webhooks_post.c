@@ -297,6 +297,15 @@ static bool post_failover(const hw_config_t *c, const void *body,
             continue;
         }
 
+        http_client_keep_t *keep = hw_conn_slot(c, i);
+
+        if (last && keep != NULL)
+        {
+            /* an open connection that turns out dead costs half of the
+               timeout before the push goes out again with all of it */
+            left_ms = left_ms * 2 / 3;
+        }
+
         http_client_request_t req = {
             .url = urls[i],
             .method = HTTP_CLIENT_POST,
@@ -312,7 +321,7 @@ static bool post_failover(const hw_config_t *c, const void *body,
             /* a reply is empty, or a small settings object: one byte past
                the limit is enough to know a body is too long */
             .max_response = HW_REPLY_MAX + 1,
-            .keep = hw_conn_slot(c, i),
+            .keep = keep,
         };
         http_client_response_t resp = { 0 };
         esp_err_t r = http_client_manager_request(&req, &resp);

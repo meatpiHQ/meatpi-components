@@ -321,7 +321,8 @@ identical on every product built from the V6 core.
   end on the Pi per way a server or the network can treat it: kept, chunked
   replies, closed when idle, `Connection: close`, a push taken and not
   answered, late answers, a connection the network forgets (`tc` drops its
-  packets), nothing for 12 s, the failover, another address, a replaced CA;
+  packets), nothing for 12 s, the failover, another address, a replaced CA, a
+  network as slow as LTE (`tc` holds every packet for a second);
   two data destinations beside it with the internal memory; switched off as
   before. The record: `testing/keepopen.md` in the firmware repo.
 - `tools/testbench/ha_webhook_bench.py` (live-suite stage `ha_webhook`): a

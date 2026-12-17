@@ -451,10 +451,11 @@ stored: the page asks for one, every other request is refused until it is
 set`), and `http auth` on the console says `mandatory on this firmware`.
 
 In the WiCAN PRO firmware the rule is behind the build option
-`CONFIG_WICAN_SETUP_REQUIRED`, off in a plain build (2026-12-04): a client
-that cannot give a password stops working on a unit with the rule, so the
-Home Assistant integration with app tokens is released first. Bench:
-`.\test.ps1 firstpw`.
+`CONFIG_WICAN_SETUP_REQUIRED`. Every release has it since 6.0.0-beta.19
+(`.\build.ps1 -Release`); a plain build has not, because a client that
+cannot give a password stops working on a unit with the rule, and that is
+most of the benches. The Home Assistant integration logs in since its
+version with app tokens. Bench: `.\test.ps1 firstpw`.
 
 ### The setup window (A1)
 

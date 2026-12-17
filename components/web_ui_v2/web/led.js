@@ -13,7 +13,7 @@
 (()=>{
 const CSS=`/* Status LED page (2026-12-15) */
 .led-sw{display:inline-block;flex:0 0 auto;width:22px;height:22px;border-radius:50%;background:var(--c,#888);box-shadow:0 0 8px 1px var(--c,#888);border:1px solid rgba(0,0,0,.25)}
-.led-sw.big{width:78px;height:78px;box-shadow:0 0 26px 4px var(--c,#888)}
+.led-sw.big{width:36px;height:36px;box-shadow:0 0 12px 2px var(--c,#888)}
 .led-sw.m-off{opacity:.15;box-shadow:none}
 .led-sw.m-blink_slow{animation:led-b 1s steps(1,end) infinite}
 .led-sw.m-blink_fast{animation:led-b .26s steps(1,end) infinite}
@@ -21,8 +21,8 @@ const CSS=`/* Status LED page (2026-12-15) */
 @keyframes led-b{0%{opacity:1}50%{opacity:.12}}
 @keyframes led-br{0%{opacity:.12}25%{opacity:1}50%{opacity:.12}100%{opacity:.12}}
 @media (prefers-reduced-motion:reduce){.led-sw.m-blink_slow,.led-sw.m-blink_fast,.led-sw.m-breathe{animation:none}}
-.led-live{display:flex;gap:22px;align-items:center;flex-wrap:wrap}
-.led-live .sw{width:110px;display:flex;justify-content:center}
+.led-live{display:flex;gap:14px;align-items:center;flex-wrap:wrap}
+.led-live .sw{width:52px;display:flex;justify-content:center}
 .led-live .tx{flex:1;min-width:220px}.led-live .big-t{font-size:17px;font-weight:700;margin-bottom:3px}
 .led-live .why{font-size:13.5px;color:var(--text-2)}.led-live .rgb{font-family:var(--mono);font-size:12px;color:var(--text-3);margin-top:4px}
 .led-row{border:1px solid var(--border);border-radius:10px;background:var(--surface);padding:12px 14px;margin-bottom:10px}

@@ -101,6 +101,7 @@ void usb_acm_cli_gps_cache_set(const usb_acm_gps_t *fix)
     }
     s_gps_stamp_ms = now_ms();
     xSemaphoreGive(s_gps_lock);
+    usb_acm_cli_events_changed();   /* gps_fix on an edge (2026-12-15) */
 }
 
 void usb_acm_cli_gps_publish(const usb_acm_gps_t *fix)

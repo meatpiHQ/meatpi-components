@@ -9,6 +9,9 @@ idf_component_register(
          "event_manager_defer.c"
          "event_manager_asleep.c"
          "event_manager_http.c"
+         "event_manager_status_core.c"
+         "event_manager_status.c"
+         "event_manager_whenx.c"
     INCLUDE_DIRS "include"
     PRIV_INCLUDE_DIRS "."
     # The automation engine: registries + rules + dispatcher. Depends on

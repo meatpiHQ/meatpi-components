@@ -97,7 +97,8 @@ resets the chip (2026-08-24).
 
 ## Files
 
-`usb_acm_cli.c` (the host glue, the RX task, the console), `usb_acm_cli_poll.c`
+`usb_acm_cli.c` (the host glue, the RX task, the console),
+`usb_acm_cli_events.c` (the `usb_gps` and `gps_fix` status providers), `usb_acm_cli_poll.c`
 (the fix cache and the dongle poll task), `usb_acm_cli_settings.c` (the field
 table, on_apply), `usb_acm_cli_migrate.c` (the pure v1 -> v2 migration),
 `usb_acm_cli_http.c`, `usb_acm_cli_cli.c`, `usb_acm_gps.c` (the dongle's JSON
@@ -119,7 +120,8 @@ heap.
 
 ## Testing
 
-Host suite (`host_test/`, 16 tests): the pure `usb_acm_gps_parse`, the
+Host suite (`host_test/`, 16 tests; the status providers are glue over
+`event_manager_status_changed()`, a hint, tested in event_manager): the pure `usb_acm_gps_parse`, the
 `gps -p -j` → fix mapping incl. the `"lat"` vs `"cached_lat"` quote
 disambiguation and the "valid:false → not a fix, cached position not
 adopted" rule; the NMEA reader (2026-10-07): GGA then RMC = a fix with
@@ -149,3 +151,15 @@ and the espnetlink dongle's console (`ESPNETLINK TARGET PASS`,
 `tools/testbench/usb/espnetlink_bench.py`, needs `console` on): the
 RX-settle collector, the HTTP/bridge paths, and the GPS poll → autopid
 publish path run on real hardware.
+
+## Status providers `usb_gps` and `gps_fix` (2026-12-15)
+
+`usb_gps` ("USB GPS receiver connected") is true while a device is bound and
+streams NMEA; `gps_fix` ("GPS position available") is true while any GPS source
+has a live fix, in the order of the `gps_sources` setting (what `GET /api/gps`
+serves; a cache read). Values `${status.usb_gps}` / `${status.gps_fix}`, event
+`status.changed {id, ready}` (event_manager README). Hints: attach, detach, the
+first NMEA sentence, and the fix cache's one writer; the call leaves a hint only,
+the dispatcher's pass reads both providers and announces the edge (event_manager
+README), so a fix of the link or the car that comes or goes, or one that ages
+out, is announced by the next pass too. New requirement: `event_manager`.

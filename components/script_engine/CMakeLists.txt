@@ -5,6 +5,8 @@ idf_component_register(
          "script_engine_settings.c"
          "script_engine_bind.c"
          "script_engine_bind_can.c"
+         "script_engine_led.c"
+         "script_engine_led_core.c"
          "script_engine_gpio.c"
          "script_engine_doc.c"
          "script_engine_examples.c"
@@ -26,7 +28,7 @@ idf_component_register(
     PRIV_INCLUDE_DIRS "."
     # Feature: the Berry VM (berry) with device bindings (uds/can/event/dtc).
     PRIV_REQUIRES berry uds_manager can_manager event_manager filesystem obd_gate flash_jobs
-                  autopid
+                  autopid led_manager
                   settings_manager log_manager esp_timer esp_mm
                   http_server_manager esp_http_server espressif__cjson
                   cmdline_manager console

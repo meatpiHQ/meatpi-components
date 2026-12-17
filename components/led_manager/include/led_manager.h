@@ -59,7 +59,8 @@ extern "C" {
 typedef enum
 {
     LED_MANAGER_PRIO_IDLE = 0,  /* settings-defined default (always set)  */
-    LED_MANAGER_PRIO_STATUS,    /* normal activity (connected, traffic)   */
+    LED_MANAGER_PRIO_STATUS,    /* the status table (led_manager_status)  */
+    LED_MANAGER_PRIO_NOTICE,    /* a short user-started window (pairing)  */
     LED_MANAGER_PRIO_ALERT,     /* needs attention (degraded, error)      */
     LED_MANAGER_PRIO_CRITICAL,  /* do-not-power-off (OTA flash write)     */
     LED_MANAGER_PRIO_COUNT

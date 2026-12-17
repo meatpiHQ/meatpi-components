@@ -55,6 +55,12 @@ static esp_err_t read_ssid(const char *name, char *out, size_t len)
     return ESP_OK;
 }
 
+/* the "wifi" status (2026-12-15) */
+static bool read_status(void)
+{
+    return s_connected;
+}
+
 static esp_err_t read_connected(const char *name, char *out, size_t len)
 {
     (void)name;
@@ -81,6 +87,7 @@ void wm_events_register(void)
     (void)event_manager_declare_source(&STA);
     (void)event_manager_register_value("wifi.ssid", read_ssid);
     (void)event_manager_register_value("wifi.connected", read_connected);
+    (void)event_manager_register_status("wifi", "Wi-Fi connected", read_status);
 }
 
 void wm_events_sta(bool connected, const char *ssid)
@@ -99,4 +106,6 @@ void wm_events_sta(bool connected, const char *ssid)
     ev.kv[1] = em_kv_str("ssid", connected ? s_ssid : "");
     ev.n = 2;
     (void)event_manager_publish(&ev);
+    /* a hint; the dispatcher announces the edge (2026-12-15) */
+    event_manager_status_changed("wifi");
 }

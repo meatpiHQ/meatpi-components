@@ -41,6 +41,11 @@ void test_examples_are_valid_scripts(void);
 void test_examples_only_use_documented_bindings(void);
 void test_examples_json_lists_without_sources(void);
 
+/* test_led.c: led() argument rules (2026-12-15) */
+void test_led_modes(void);
+void test_led_bounds(void);
+void test_led_refusals(void);
+
 /* test_flash.c: ISO-TP frames, the flash lock, the checksums */
 void test_tp_single_frame_padded(void);
 void test_tp_extended_address_single(void);
@@ -188,6 +193,9 @@ void app_main(void)
     RUN_TEST(test_lock_record_verdict);
     RUN_TEST(test_lock_refused_commit_keeps_a_held_locks_record);
     RUN_TEST(test_run_budget_long_only_for_async_runs);
+    RUN_TEST(test_led_modes);
+    RUN_TEST(test_led_bounds);
+    RUN_TEST(test_led_refusals);
 
     UNITY_END();
 }

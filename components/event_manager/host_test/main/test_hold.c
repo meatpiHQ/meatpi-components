@@ -493,6 +493,10 @@ static void test_an_events_no_does_not_outlive_a_good_live_value(void)
     TEST_ASSERT_FALSE(em_rule_all_live(&s_r[0]));
 }
 
+/* test_status.c: the status registry (2026-12-15); run from here because
+ * test_main.c is over the line limit and takes no new lines */
+void run_status_tests(void);
+
 void run_hold_tests(void)
 {
     RUN_TEST(test_hold_fresh_parse);
@@ -502,4 +506,5 @@ void run_hold_tests(void)
     RUN_TEST(test_let_go_for_an_old_value_takes_hold_again);
     RUN_TEST(test_let_go_for_its_value_is_not_taken_up_between_events);
     RUN_TEST(test_an_events_no_does_not_outlive_a_good_live_value);
+    run_status_tests();
 }

@@ -158,7 +158,7 @@ static int cmd_led(int argc, char **argv)
     }
 
     /* bare: what the arbiter is showing right now */
-    static const char *PRIO[] = { "idle", "status", "alert", "critical" };
+    static const char *PRIO[] = { "idle", "status", "notice", "alert", "critical" };
     static const char *MODE[] = { "off", "solid", "blink_slow",
                                   "blink_fast", "breathe" };
     led_manager_prio_t prio;

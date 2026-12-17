@@ -269,6 +269,58 @@ esp_err_t event_manager_register_value_age(const char *name,
  *  ts_us is stamped here when the caller left it 0. Any task, not ISRs. */
 esp_err_t event_manager_publish(const em_event_t *ev);
 
+/* ---- status providers (2026-12-15) ------------------------------------------- */
+
+/**
+ * A yes/no state of the device that rules, scripts and the LED can use as a
+ * condition: "Wi-Fi connected", "VPN connected", "MQTT broker connected". Any
+ * component (an add-on included) registers its own at init; the core knows
+ * none of them, so a build without the component has no entry. The reader is
+ * a cheap getter: any task, no blocking, no flash.
+ */
+typedef bool (*em_status_read_t)(void);
+
+/**
+ * Register status @p id (1..15 of [a-z0-9_], e.g. "wifi", "usb_gps", "mqtt")
+ * with a human @p label (up to 39 characters, for the UI). Init time, before
+ * the dispatcher runs; both strings are copied. Also makes the pull value
+ * `status.<id>` ("true"/"false"): `${status.wifi}` in a rule's `when` or
+ * a template. ESP_ERR_INVALID_ARG: bad id, label or
+ * reader; ESP_ERR_INVALID_STATE: the id is registered; ESP_ERR_NO_MEM: 16
+ * are registered.
+ */
+esp_err_t event_manager_register_status(const char *id, const char *label,
+                                        em_status_read_t read);
+
+/**
+ * The provider calls this on an edge, from any task or callback: it only sets a
+ * hint and returns (no read, no event, no stack to speak of). The dispatcher
+ * looks at every provider once a second, and within about half a second after
+ * a hint, compares each with what it announced last and publishes
+ * `status.changed {id, ready}` for the ones that differ: the one event a rule
+ * can trigger on for every provider. One reader, one announcer: an edge is
+ * announced once, and one whose publish failed (events stopped or asleep) is
+ * announced again at the next pass (2026-12-15). An unknown id is ignored.
+ */
+void event_manager_status_changed(const char *id);
+
+/**
+ * One observer (the LED's status table) is called after every announced edge,
+ * from the dispatcher's pass: it must only wake something up. NULL clears it.
+ * Set at init.
+ */
+void event_manager_set_status_observer(void (*fn)(void));
+
+/**
+ * Evaluate a rule's `when` array (the same JSON as in a rule: conditions on
+ * live values, `{"value":"${status.wifi}","op":"==","val":true}`) against the
+ * pull values right now. @p out: all hold (an empty array holds). A condition
+ * on a trigger field never holds (there is no trigger). ESP_ERR_INVALID_ARG
+ * with @p err when the array does not parse. Uses about 3 KB of stack.
+ */
+esp_err_t event_manager_eval_when(const cJSON *when, bool *out, char *err,
+                                  size_t err_len);
+
 /* ---- helpers for publishers ----------------------------------------------------- */
 
 /** Convenience kv constructors (value copied; key must be static). */

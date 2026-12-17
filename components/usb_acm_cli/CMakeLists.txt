@@ -1,5 +1,6 @@
 idf_component_register(
     SRCS "usb_acm_cli.c"
+         "usb_acm_cli_events.c"
          "usb_acm_cli_poll.c"
          "usb_acm_gps.c"
          "usb_acm_gps_order.c"
@@ -17,5 +18,5 @@ idf_component_register(
     # class callbacks + surfaces.
     PRIV_REQUIRES cherryusb bridge_manager settings_manager log_manager
                   esp_mm http_server_manager esp_http_server espressif__cjson
-                  cmdline_manager console
+                  cmdline_manager console event_manager
 )

@@ -32,6 +32,14 @@
 
 #include "usb_host_manager_private.h"
 
+/* the "usb" status (2026-12-15): a device is attached and the host is up */
+static volatile bool s_present;
+
+static bool read_present(void)
+{
+    return s_present;
+}
+
 void uhm_events_register(void)
 {
     static const em_key_decl_t DEVICE_KEYS[] =
@@ -60,11 +68,16 @@ void uhm_events_register(void)
 
     (void)event_manager_declare_source(&DEVICE);
     (void)event_manager_declare_source(&ETH);
+    (void)event_manager_register_status("usb", "USB device connected",
+                                        read_present);
 }
 
 void uhm_events_device(bool attached)
 {
     em_event_t ev = { 0 };
+
+    s_present = attached;
+    event_manager_status_changed("usb");
 
     snprintf(ev.source, sizeof(ev.source), "usb");
     snprintf(ev.name, sizeof(ev.name), "device");

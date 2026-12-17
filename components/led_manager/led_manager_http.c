@@ -29,7 +29,8 @@
  * The REST client drives the ALERT priority: the same user-facing slot
  * the `led -c` CLI command uses. Firmware-internal indications (STATUS,
  * OTA's CRITICAL) are never writable from outside: the arbiter's ladder
- * stays honest.
+ * stays honest. GET /api/led and POST /api/led/try (2026-12-15) are in
+ * led_manager_http_status.c.
  */
 #include <stdio.h>
 #include <string.h>
@@ -41,55 +42,9 @@
 #include "http_server_manager.h"
 
 #include "led_manager.h"
+#include "led_manager_http.h"
 
 static const char *TAG = "led_manager";
-
-static const char *mode_name(led_manager_mode_t mode)
-{
-    switch (mode)
-    {
-        case LED_MANAGER_SOLID:      return "solid";
-        case LED_MANAGER_BLINK_SLOW: return "blink_slow";
-        case LED_MANAGER_BLINK_FAST: return "blink_fast";
-        case LED_MANAGER_BREATHE:    return "breathe";
-        default:                     return "off";
-    }
-}
-
-static const char *prio_name(led_manager_prio_t prio)
-{
-    switch (prio)
-    {
-        case LED_MANAGER_PRIO_STATUS:   return "status";
-        case LED_MANAGER_PRIO_ALERT:    return "alert";
-        case LED_MANAGER_PRIO_CRITICAL: return "critical";
-        default:                        return "idle";
-    }
-}
-
-/* GET /api/led: what the LED is showing right now (the arbiter's winner). */
-static esp_err_t led_get_handler(httpd_req_t *req)
-{
-    led_manager_prio_t  prio;
-    led_manager_state_t state;
-    char body[128];
-
-    if (led_manager_active(&prio, &state) == ESP_OK)
-    {
-        snprintf(body, sizeof(body),
-                 "{\"priority\":\"%s\",\"mode\":\"%s\","
-                 "\"r\":%u,\"g\":%u,\"b\":%u}",
-                 prio_name(prio), mode_name(state.mode),
-                 state.r, state.g, state.b);
-    }
-    else
-    {
-        snprintf(body, sizeof(body), "{\"priority\":null}");
-    }
-
-    httpd_resp_set_type(req, "application/json");
-    return httpd_resp_send(req, body, HTTPD_RESP_USE_STRLEN);
-}
 
 static esp_err_t send_simple(httpd_req_t *req, const char *status,
                              const char *body)
@@ -195,11 +150,13 @@ esp_err_t led_manager_register_http(void)
     static const httpd_uri_t URIS[] =
     {
         { .uri = "/api/led", .method = HTTP_GET,
-          .handler = led_get_handler },
+          .handler = lm_http_get },
         { .uri = "/api/led", .method = HTTP_PUT,
           .handler = led_put_handler },
         { .uri = "/api/led", .method = HTTP_DELETE,
           .handler = led_delete_handler },
+        { .uri = "/api/led/try", .method = HTTP_POST,
+          .handler = lm_http_try },
     };
 
     esp_err_t err = http_server_manager_register_handlers(

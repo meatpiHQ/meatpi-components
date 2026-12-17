@@ -38,7 +38,7 @@ extern "C" {
 #define EM_TIMERS_MAX  4
 #define EM_MATCH_MAX   4
 #define EM_WHEN_MAX    4
-#define EM_SOURCES_MAX 32    /* 23 registered 2026-09-17: headroom >= 2 (§12) */
+#define EM_SOURCES_MAX 40    /* 30 registered 2026-12-15 (status.changed); add-ons (§12) */
 #define EM_ACTIONS_MAX 24    /* 14 registered                              */
 #define EM_VALUES_MAX  24    /* 7 registered                               */
 #define EM_WITH_MAX    384   /* serialized `with` object per rule        */
@@ -410,6 +410,60 @@ bool em_defer_try(em_defer_store_t *s, int slot);
 int  em_kept_ticket(const em_defer_store_t *s, int slot);
 bool em_kept_is(const em_defer_store_t *s, int ticket, int *slot);
 
+/* ---- status providers (event_manager_status_core.c, pure; _status.c) ---- */
+
+#define EM_STATUS_MAX       16
+#define EM_STATUS_ID_LEN    16   /* with the NUL */
+#define EM_STATUS_LABEL_LEN 40   /* with the NUL */
+
+typedef struct
+{
+    char             id[EM_STATUS_ID_LEN];
+    char             label[EM_STATUS_LABEL_LEN];
+    em_status_read_t read;
+    uint8_t          last;   /* the value last announced; the dispatcher's only */
+} em_status_t;
+
+/** The table (append-only; ids unique). Same results as the public call, minus
+ *  the pull value (event_manager_status.c adds that). */
+esp_err_t em_status_add(const char *id, const char *label, em_status_read_t read);
+int em_status_count(void);
+const em_status_t *em_status_at(int i);               /* NULL past the end */
+const em_status_t *em_status_find(const char *id);    /* NULL when unknown */
+int em_status_index(const char *id);                  /* -1 when unknown   */
+
+/** The poll's edge logic (2026-12-15), dispatcher only: read provider @p i
+ *  now into @p ready and remember it; true when it differs from the last value
+ *  announced. An unknown index: false. When the announcement then fails (the
+ *  queue is not taking events), em_status_unobserve() puts the old value back
+ *  so the next pass finds the edge again. */
+bool em_status_observe(int i, bool *ready);
+void em_status_unobserve(int i, bool ready);
+
+/** The hint a provider leaves (event_manager_status_changed): any task. The
+ *  dispatcher takes it (true once per mark) and looks at every provider. */
+void em_status_mark_dirty(void);
+bool em_status_dirty(void);        /* peek, for the dispatcher's wait loop */
+bool em_status_take_dirty(void);
+void em_status_reset(void);                           /* host tests only   */
+
+/** status.changed {id, ready} */
+void em_status_fill(em_event_t *ev, const char *id, bool ready);
+
+/** The dispatcher's pass (once a second, or at once after a provider's hint):
+ *  every provider whose reading differs from the last one announced publishes
+ *  status.changed and tells the observer. The ONLY place that reads, compares
+ *  and publishes (event_manager_status.c). */
+void em_status_poll(void);
+
+/** Declare the status.changed source and the status. value prefix
+ *  (event_manager_init). */
+void em_status_declare(void);
+
+/** `when` (a rule's array) against @p res; see event_manager_eval_when(). */
+esp_err_t em_eval_when(const cJSON *when, em_tpl_resolver_t res, bool *out,
+                       char *err, size_t err_len);
+
 #ifndef EM_HOST_TEST
 /* ---- asleep half (event_manager_asleep.c): the mode, the store of kept
         actions and their delivery after a wake ------------------------------- */
@@ -496,6 +550,7 @@ const char *em_rule_name(int idx);
 cJSON *em_core_sources_json(void);
 cJSON *em_core_actions_json(void);
 cJSON *em_core_values_json(void);
+cJSON *em_core_status_json(void);   /* event_manager_status.c */
 cJSON *em_core_log_json(void);      /* stats + the event ring            */
 cJSON *em_core_rules_json(void);    /* per-rule runtime: fired, active   */
 #endif

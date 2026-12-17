@@ -97,7 +97,7 @@ async function notesModal(url,version,target){
     const r=await fetch(url,{cache:"no-cache"});
     const t=await r.text();
     if(!r.ok)throw new Error("HTTP "+r.status);
-    body=h("div",{class:"fwu-notes",html:mdLite(t)});
+    body=h("div",{class:"fwu-notes",style:"max-height:min(62vh,560px);overflow-y:auto;padding-right:4px",html:mdLite(t)});
   }catch(e){body=h("p",{},"The release notes could not be loaded in this browser (they come from the release server, so this phone or PC needs internet): "+e.message);}
   modal({title:"Release notes"+(version?" "+version:"")+(target==="dongle"?" (ESPNetLink)":""),body,
     actions:[{label:"Open on GitHub",fn:()=>window.open(url||NOTES_REPO,"_blank")},{label:"Close",kind:"pri"}]});

@@ -630,7 +630,7 @@ static void link_task(void *arg)
         {
             ESP_LOGI(TAG, "uplink: %s -> %s%s%s", uplink_str(uplink),
                      uplink_str(now_up), host[0] ? " via " : "", host);
-            uplink = now_up;
+            uplink = espnl_status_uplink(now_up);   /* "link" status edge */
             next_gps_ms = t;     /* poll immediately */
             next_health_ms = t;
 
@@ -756,7 +756,7 @@ esp_err_t espnetlink_link_init(void)
     }
     s_st.pair_state = "idle";
     espnl_pair_init();
-
+    espnl_status_register();   /* the "link" status (2026-12-15) */
     return espnl_settings_register();
 }
 

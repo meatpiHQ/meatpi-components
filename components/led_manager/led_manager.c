@@ -59,6 +59,7 @@ esp_err_t led_manager_init(void)
     }
 
     lm_arbiter_reset(&s_arb);
+    lm_status_init();
     lm_events_register();
     return lm_settings_register();
 }
@@ -108,6 +109,7 @@ esp_err_t led_manager_start(void)
 
     if (err == ESP_OK)
     {
+        lm_status_resume(); /* the status table (2026-12-15) */
         ESP_LOGI(TAG, "started (idle %s %u,%u,%u)",
                  (idle->mode == LED_MANAGER_OFF) ? "off" :
                  (idle->mode == LED_MANAGER_BLINK_SLOW) ? "blink" : "solid",
@@ -126,6 +128,7 @@ esp_err_t led_manager_stop(void)
 
     led_manager_state_t off = { .mode = LED_MANAGER_OFF };
 
+    lm_status_pause(); /* no once-a-second wake-up through the naps */
     xSemaphoreTake(s_lock, portMAX_DELAY);
     lm_aw2023_apply(&off);
     s_started = false;
@@ -188,4 +191,32 @@ esp_err_t led_manager_active(led_manager_prio_t *prio,
     xSemaphoreGive(s_lock);
     *prio = (p < 0) ? LED_MANAGER_PRIO_IDLE : (led_manager_prio_t)p;
     return (p < 0) ? ESP_ERR_INVALID_STATE : ESP_OK;
+}
+
+/* ---- ALERT preview (2026-12-15) -------------------------------------------- */
+
+esp_err_t lm_alert_preview_begin(const led_manager_state_t *st,
+                                 lm_preview_t *tok)
+{
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+
+    esp_err_t err = lm_arbiter_preview_begin(&s_arb, st, tok);
+
+    if (err == ESP_OK && s_started)
+    {
+        err = apply_active();
+    }
+
+    xSemaphoreGive(s_lock);
+    return err;
+}
+
+void lm_alert_preview_end(lm_preview_t *tok)
+{
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    if (lm_arbiter_preview_end(&s_arb, tok) && s_started)
+    {
+        (void)apply_active();
+    }
+    xSemaphoreGive(s_lock);
 }

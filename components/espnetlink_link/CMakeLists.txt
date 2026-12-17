@@ -1,6 +1,7 @@
 idf_component_register(
     SRCS "espnetlink_link.c"
          "espnetlink_link_core.c"
+         "espnetlink_link_status.c"
          "espnetlink_link_usb.c"
          "espnetlink_link_pair.c"
          "espnetlink_link_settings.c"
@@ -18,7 +19,7 @@ idf_component_register(
     REQUIRES usb_acm_cli
     PRIV_REQUIRES settings_manager log_manager wifi_manager api_http
                   http_client_manager http_server_manager esp_http_server
-                  usb_host_manager restart_tracker dev_status_manager
+                  usb_host_manager restart_tracker dev_status_manager event_manager
                   cmdline_manager console espressif__cjson esp_wifi esp_netif
                   esp_timer freertos
 )

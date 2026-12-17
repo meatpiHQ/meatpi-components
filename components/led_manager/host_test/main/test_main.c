@@ -230,6 +230,7 @@ static void test_preview_refuses_a_bad_state(void)
 }
 
 void run_status_tests(void);
+void run_bright_tests(void);
 
 void app_main(void)
 {
@@ -248,5 +249,6 @@ void app_main(void)
     RUN_TEST(test_preview_back_to_back);
     RUN_TEST(test_preview_refuses_a_bad_state);
     run_status_tests();
+    run_bright_tests();
     UNITY_END();
 }

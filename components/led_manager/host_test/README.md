@@ -8,7 +8,7 @@ their read-back) is hardware and is checked on the device (`led -d`,
 `GET /api/led`, and the crash park of the firmware's `.\test.ps1 crashnote`,
 which fails when the breathing pattern does not read back).
 
-## What is covered (23 tests)
+## What is covered (32 tests; `test_bright.c`, 9, the brightness scale and its check)
 
 `test_status.c` (2026-12-15, 10 tests, `led_manager_status_core.c`: the status
 table, with a stub for the `when` judge): modes by name, a valid table and its

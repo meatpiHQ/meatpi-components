@@ -26,9 +26,11 @@
  *        POST /api/led/try (a timed preview), 2026-12-15. The routes are
  *        registered by led_manager_http.c.
  *
- * GET answer: {priority: idle|status|alert|critical, mode, r, g, b,
+ * GET answer: {priority: idle|status|alert|critical, mode, r, g, b, brightness,
  *   status: {enabled, row, name, error_rows: [{row, error}]}}. `priority` is
- * the layer the LED shows. `status.row` is the table row that holds right now
+ * the layer the LED shows; r, g, b are that layer's own colour, NOT scaled by
+ * `brightness` (percent, 2026-12-16: the output stage scales). `status.row`
+ * is the table row that holds right now
  * (0-based, -1 = none), even when an alert or the firmware update is on top;
  * `error_rows` are rows whose `when` does not parse (skipped), 0-based.
  */
@@ -106,6 +108,8 @@ esp_err_t lm_http_get(httpd_req_t *req)
     {
         cJSON_AddNullToObject(o, "priority");
     }
+
+    cJSON_AddNumberToObject(o, "brightness", lm_settings_brightness());
 
     cJSON *status = lm_status_json();
 

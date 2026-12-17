@@ -99,6 +99,7 @@ esp_err_t lm_settings_register(void);
 const led_manager_state_t *lm_settings_idle(void);
 
 bool lm_settings_enabled(void);       /* the LED is driven at all           */
+int  lm_settings_brightness(void);     /* percent 1..100 (2026-12-16)       */
 bool lm_settings_is_configured(void); /* boot apply ran (standard §4.3)     */
 
 /* ---- status table (led_manager_status.c, 2026-12-15) ---------------------------- */

@@ -39,6 +39,7 @@
 
 #include "led_manager.h"
 #include "led_manager_private.h"
+#include "led_manager_bright_core.h"
 
 static const char *TAG = "led_manager";
 
@@ -279,7 +280,15 @@ esp_err_t lm_aw2023_apply(const led_manager_state_t *s)
         (void)reg_write(AW2023_LCTR, (uint8_t)(lctr | 0x07));
     }
 
-    uint8_t level[3] = { s->r, s->g, s->b };
+    /* the one output stage: every layer is scaled here by the global
+       brightness (2026-12-16), a lit channel never to 0 */
+    int pct = lm_settings_brightness();
+    uint8_t level[3] =
+    {
+        lm_bright_scale(s->r, pct),
+        lm_bright_scale(s->g, pct),
+        lm_bright_scale(s->b, pct),
+    };
     bool blink = (s->mode == LED_MANAGER_BLINK_SLOW ||
                   s->mode == LED_MANAGER_BLINK_FAST);
     bool breathe = (s->mode == LED_MANAGER_BREATHE);

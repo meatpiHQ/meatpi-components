@@ -33,6 +33,7 @@
 
 #include "led_manager.h" /* led_manager_register_cli (settings-gated) */
 #include "led_manager_private.h"
+#include "led_manager_bright_core.h"
 
 static const settings_field_t FIELDS[] =
 {
@@ -42,6 +43,11 @@ static const settings_field_t FIELDS[] =
     SETTINGS_INT("idle_r", 0, 255, 0),
     SETTINGS_INT("idle_g", 0, 255, 204),
     SETTINGS_INT("idle_b", 0, 255, 255),
+    /* 2026-12-16: one global brightness, percent, applied at the output stage
+       to every layer (led_manager_bright_core.c: LM_BRIGHT_MIN / MAX /
+       DEFAULT, the same 1 / 100 / 100: literals here, the web preview's
+       extractor reads numbers). Reboot-to-apply. */
+    SETTINGS_INT("brightness", 1, 100, 100),
     SETTINGS_BOOL("cli", true),
     /* 2026-12-15: the status table. Rows top to bottom, the first whose
        `when` holds is shown at the STATUS layer (led_manager_status.c); the
@@ -69,6 +75,7 @@ static const settings_field_t FIELDS[] =
 static led_manager_state_t s_idle;
 static bool s_enabled;
 static bool s_configured;
+static int s_brightness = LM_BRIGHT_DEFAULT;
 
 const led_manager_state_t *lm_settings_idle(void)
 {
@@ -78,6 +85,11 @@ const led_manager_state_t *lm_settings_idle(void)
 bool lm_settings_enabled(void)
 {
     return s_enabled;
+}
+
+int lm_settings_brightness(void)
+{
+    return s_brightness;
 }
 
 bool lm_settings_is_configured(void)
@@ -112,6 +124,9 @@ static esp_err_t on_apply(const cJSON *settings)
     item = cJSON_GetObjectItemCaseSensitive(settings, "idle_b");
     s_idle.b = (uint8_t)(cJSON_IsNumber(item) ? item->valueint : 255);
 
+    item = cJSON_GetObjectItemCaseSensitive(settings, "brightness");
+    s_brightness = cJSON_IsNumber(item) ? item->valueint : LM_BRIGHT_DEFAULT;
+
     /* CLI ownership: settings-gated self-registration (reboot-to-apply) */
     if (!cJSON_IsFalse(cJSON_GetObjectItemCaseSensitive(settings, "cli")))
     {
@@ -129,6 +144,13 @@ static esp_err_t on_apply(const cJSON *settings)
 
 static esp_err_t on_validate(const cJSON *settings, char *err, size_t err_len)
 {
+    esp_err_t rc = lm_bright_check(settings, err, err_len);
+
+    if (rc != ESP_OK)
+    {
+        return rc;
+    }
+
     return lm_status_check(settings, err, err_len);
 }
 

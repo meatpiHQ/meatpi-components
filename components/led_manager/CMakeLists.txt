@@ -9,6 +9,7 @@ idf_component_register(
          "led_manager_http_status.c"
          "led_manager_status.c"
          "led_manager_status_core.c"
+         "led_manager_bright_core.c"
     INCLUDE_DIRS "include"
     PRIV_INCLUDE_DIRS "."
     # Service: owns the AW2023 RGB LED (shared bus via i2c_bus) and the

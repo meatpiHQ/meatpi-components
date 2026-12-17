@@ -58,6 +58,17 @@ use case picks by urgency, no registration needed.
 `idle_r`/`idle_g`/`idle_b` (0..255, default 0,204,255: brand cyan,
 the startup color; meatpi 2026-07-19. Was 0,0,60 dim blue).
 
+`brightness` (integer percent 1..100, default 100, 2026-12-16): one global
+brightness for every layer (idle, status table, notice, alert, critical and the
+firmware update). It is applied at the single output stage, `lm_aw2023_apply`,
+to each of r, g, b: `out = (c * brightness + 50) / 100`, but a lit channel never
+rounds down to 0 (at least 1); 0 stays 0 and 100 changes nothing. Like the other
+settings it is reboot-to-apply. The schema refuses a value outside 1..100
+(`brightness: below minimum 1` / `above maximum 100`) and `on_validate` backs it
+up with `brightness must be 1..100 (percent)`. Set on the **Status LED** page.
+`GET /api/led` carries `"brightness": N` and still reports the layer's UNscaled
+r, g, b (what the layer asked for, not what the chip shows).
+
 ## Status table (2026-12-15)
 
 The LED shows the state of the device without a rule or a script: an ordered
@@ -144,6 +155,8 @@ The page for all of this is **Status LED** in the web UI (`web_ui_v2`).
   `status` object of `GET /api/led`.
 - `led_manager_http.c` (routes, PUT/DELETE) and `led_manager_http_status.c`
   (`GET /api/led`, `POST /api/led/try`).
+- `led_manager_bright_core.c` / `.h`: PURE brightness: the scaling of a channel and
+  the setting check (2026-12-16).
 - `led_manager_settings.c`: the field table (`status` is `SETTINGS_ARRAY_ANY`: a
   row holds a nested array, so `on_validate` checks the shape).
 - `led_manager_aw2023.c`: chip layer (port of the field-proven legacy
@@ -178,9 +191,14 @@ colour at the ALERT priority for `seconds` (1..10, default 5), see "Try a
 colour"; 400 with `r must be 0..255`, `mode must be one of ...` or `seconds must
 be 1..10`; 503 when the LED is not running.
 
+2026-12-16: GET also answers `"brightness": N` (percent, the setting, also when
+the LED is not running). `r`, `g`, `b` stay the layer's UNscaled colour: the
+brightness is applied only when the chip is written, so a client that reads
+the colour back sees what was asked for, not the dimmed PWM value.
+
 ## Tests
 
-Host (`host_test/`, `.\test.ps1 host led_manager`): 23 tests since 2026-12-15.
+Host (`host_test/`, `.\test.ps1 host led_manager`): 32 tests since 2026-12-16 (9 of them the brightness scale, `test_bright.c`).
 The arbiter (7, see `host_test/README.md`), the ALERT preview (6: over no alert,
 over an existing alert it is restored, an alert set during it survives, an alert
 cleared during it stays cleared, back-to-back previews restore the real alert,
@@ -197,3 +215,11 @@ did not reach the chip), and the body of `POST /api/led/try` (defaults, the
 limits 1 and 10, every refusal). The task, the chip and the routes are checked
 on the device and by the web UI probe `tools/webui_preview/probe_led.mjs` (the
 firmware repo).
+
+Brightness (`test_bright.c`, 9, 2026-12-16): 100 % leaves every one of the 256
+channel values unchanged; the rounding (255 at 50 % is 128, at 10 % 26, at 80 %
+204, at 1 % 3); a lit channel never reaches 0 (1 at 1 % and 49 %, 49 at 1 %, 50
+at 1 %, and every channel 1..255 at every percent 1..100 is at least 1); 0 stays
+0; a percent outside 1..100 is cut to it; less percent is never brighter; the
+setting check accepts no key, 1, 50, 100 and 100.0, and refuses 0, 101, -1, 50.5,
+a string, a bool, null and 1e11, each with `brightness must be 1..100 (percent)`.

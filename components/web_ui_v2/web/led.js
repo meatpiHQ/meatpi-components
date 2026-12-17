@@ -97,7 +97,13 @@ PAGES.__led=async(view)=>{
   if(was)Object.assign(cfg,JSON.parse(JSON.stringify(was)));
   let rows=cfg.status;
   const held=JSON.stringify(cfg0.status)+"|"+[cfg0.status_enabled===true,cfg0.idle_r,cfg0.idle_g,cfg0.idle_b,cfg0.idle_mode].join();
-  let savedKey=held,errs={},topErr="",tryUntil=0,tryShown=null,tryTimer=null;
+  let savedKey=held,errs={},topErr="",tryUntil=0,tryShown=null,tryTimer=null,tryRow=-1;
+  /* Try it's label is worked out from the state on every tick (2026-12-15): a
+     one-shot timer that reset it could be lost, and the button stayed on
+     "Showing..." on a real unit. */
+  const paintTry=()=>{const left=Math.ceil((tryUntil-Date.now())/1000);
+    document.querySelectorAll("[data-try]").forEach(b=>{const on=+b.dataset.try===tryRow&&left>0;
+      const t=on?"Showing for "+left+" s...":"Try it";if(b.textContent!==t)b.textContent=t;});};
   const adv=new Set();           /* rows whose condition is edited as JSON */
   const bad=new Set();           /* rows whose JSON does not parse (not staged) */
   const label=id=>(sts.find(s=>s.id===id)||{}).label||id;
@@ -197,11 +203,11 @@ PAGES.__led=async(view)=>{
     const sw=swatch(false);sw.set(r.r,r.g,r.b,r.mode);
     const err=h("div",{class:"led-err","data-rowerr":""},errs[i]||apiErr(i));
     const cb=condBox(i);
-    const tryBtn=h("button",{class:"btn sm",type:"button",onclick:async()=>{
+    const tryBtn=h("button",{class:"btn sm",type:"button","data-try":String(i),onclick:async()=>{
       try{await api("/api/led/try",{method:"POST",body:{r:r.r,g:r.g,b:r.b,mode:r.mode,seconds:5}});
-        tryUntil=Date.now()+5000;tryShown={r:r.r,g:r.g,b:r.b,mode:r.mode};paintLive();
-        tryBtn.textContent="Showing for 5 s...";clearTimeout(tryTimer);
-        tryTimer=setTimeout(()=>{tryBtn.textContent="Try it";poll();},5200);poll();}
+        tryUntil=Date.now()+5000;tryRow=i;tryShown={r:r.r,g:r.g,b:r.b,mode:r.mode};paintLive();
+        paintTry();clearTimeout(tryTimer);
+        tryTimer=setTimeout(()=>{paintTry();poll();},5200);poll();}
       catch(e){errs[i]=e.message;err.textContent=e.message;}}},"Try it");
     const color=h("input",{type:"color",value:hex(r.r,r.g,r.b),title:"Colour",oninput:e=>{
       [r.r,r.g,r.b]=unhex(e.target.value);sw.set(r.r,r.g,r.b,r.mode);delete errs[i];stage();}});
@@ -283,6 +289,7 @@ PAGES.__led=async(view)=>{
     [...list.children].forEach((c,i)=>{const e=c.querySelector("[data-rowerr]");const t=errs[i]||apiErr(i);if(e&&e.textContent!==t)e.textContent=t;});}};
   await poll();
   const t=setInterval(()=>{if(conn.state==="online")poll();},2000);
-  return()=>{clearInterval(t);clearTimeout(tryTimer);};
+  const tt=setInterval(paintTry,500);
+  return()=>{clearInterval(t);clearInterval(tt);clearTimeout(tryTimer);};
 };
 })();

@@ -8,13 +8,17 @@ their read-back) is hardware and is checked on the device (`led -d`,
 `GET /api/led`, and the crash park of the firmware's `.\test.ps1 crashnote`,
 which fails when the breathing pattern does not read back).
 
-## What is covered (16 tests)
+## What is covered (23 tests)
 
-`test_status.c` (2026-12-15, 9 tests, `led_manager_status_core.c`: the status
+`test_status.c` (2026-12-15, 10 tests, `led_manager_status_core.c`: the status
 table, with a stub for the `when` judge): modes by name, a valid table and its
 limits, every refusal with its exact sentence, load and reload, the pick (order,
 an always row, first wins), no match, a bad row skipped with its error kept, the
-decision for the arbiter, the body of `POST /api/led/try`. The arbiter's 7:
+decision for the arbiter, the body of `POST /api/led/try`, the refused `key` and
+`changed` conditions. The ALERT preview's 6 (`test_main.c`): over no alert, over
+an existing alert it is restored, an alert set during it survives, an alert
+cleared during it stays cleared, back-to-back previews restore the real alert, a
+bad state is refused and changes nothing. The arbiter's 7:
 
 | Case | What it proves |
 |---|---|
@@ -29,6 +33,6 @@ decision for the arbiter, the body of `POST /api/led/try`. The arbiter's 7:
 ## Expected result
 
 ```
-16 Tests 0 Failures 0 Ignored
+23 Tests 0 Failures 0 Ignored
 OK
 ```

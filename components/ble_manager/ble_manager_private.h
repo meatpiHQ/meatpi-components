@@ -406,6 +406,11 @@ typedef struct
 /** Register the "ble_manager" descriptor with settings_manager. */
 esp_err_t blm_settings_register(void);
 
+/** The "ble" status (ble_manager_status.c, 2026-12-15): registered at init,
+ *  announced from blm_core_on_connect / blm_core_on_disconnect. */
+void blm_status_register(void);
+void blm_status_changed(void);
+
 /** Boot-applied config (filled by on_apply). */
 const blm_config_t *blm_core_config(void);
 

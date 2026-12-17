@@ -269,6 +269,51 @@ esp_err_t event_manager_register_value_age(const char *name,
  *  ts_us is stamped here when the caller left it 0. Any task, not ISRs. */
 esp_err_t event_manager_publish(const em_event_t *ev);
 
+/* ---- status providers (2026-12-15) ------------------------------------------- */
+
+/**
+ * A yes/no state of the device that rules, scripts and the LED can use as a
+ * condition: "Wi-Fi connected", "VPN connected", "MQTT broker connected". Any
+ * component (an add-on included) registers its own at init; the core knows
+ * none of them, so a build without the component has no entry. The reader is
+ * a cheap getter: any task, no blocking, no flash.
+ */
+typedef bool (*em_status_read_t)(void);
+
+/**
+ * Register status @p id (1..15 of [a-z0-9_], e.g. "wifi", "usb_gps", "mqtt")
+ * with a human @p label (up to 39 characters, for the UI). Init time, before
+ * the dispatcher runs; both strings are copied. Also makes the pull value
+ * `status.<id>` ("true"/"false"): `${status.wifi}` in a rule's `when` or
+ * a template. ESP_ERR_INVALID_ARG: bad id, label or
+ * reader; ESP_ERR_INVALID_STATE: the id is registered; ESP_ERR_NO_MEM: 16
+ * are registered.
+ */
+esp_err_t event_manager_register_status(const char *id, const char *label,
+                                        em_status_read_t read);
+
+/**
+ * The provider calls this on an EDGE (not on every poll): publishes
+ * `status.changed {id, ready}` (ready as the provider reads it now), the one
+ * event a rule can trigger on for every provider. An unknown id is ignored.
+ * Any task, never blocks.
+ */
+void event_manager_status_changed(const char *id);
+
+/** Edge helper: remember @p now in @p last (start value 0 = false), true
+ *  when it differs from what was there. Atomic, any task. */
+bool event_manager_status_edge(volatile uint8_t *last, bool now);
+
+/**
+ * Evaluate a rule's `when` array (the same JSON as in a rule: conditions on
+ * live values, `{"value":"${status.wifi}","op":"==","val":true}`) against the
+ * pull values right now. @p out: all hold (an empty array holds). A condition
+ * on a trigger field never holds (there is no trigger). ESP_ERR_INVALID_ARG
+ * with @p err when the array does not parse. Uses about 3 KB of stack.
+ */
+esp_err_t event_manager_eval_when(const cJSON *when, bool *out, char *err,
+                                  size_t err_len);
+
 /* ---- helpers for publishers ----------------------------------------------------- */
 
 /** Convenience kv constructors (value copied; key must be static). */

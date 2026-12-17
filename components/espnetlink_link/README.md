@@ -385,3 +385,7 @@ the ESPNetLink campaign's power-only envelope (45–121 s, ~50% fix
 availability, untuned-antenna sample: espnetlink-fw `gps-test-sandbox`
 `CH343_ROUTE_RESULTS.md`). The integration cuts USB at ~15 s, well
 before acquisition matters.
+
+## Status `link` (2026-12-15)
+
+The status provider `link` ("ESPNetLink dongle connected"; `${status.link}`, event `status.changed {id:link}`, event_manager README) is true while the engine's uplink is the dongle's AP or the USB link to it (`on_link` of `GET /api/espnetlink`). `espnetlink_link_status.c`: `espnl_status_uplink()` is called by the engine task at each uplink change (it keeps the flag and announces the edge; `espnetlink_link.c` is over the line limit, so that is the same line, not a new one). New requirement: `event_manager`. Host tests unchanged.

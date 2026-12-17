@@ -28,10 +28,20 @@
  *        (queue-safe).
  */
 #include <stdio.h>
+#include <stdbool.h>
+#include <stdint.h>
 
 #include "event_manager.h"
 
 #include "vpn_manager_private.h"
+
+/* the last state vpn_events_state() saw: the "vpn" status (2026-12-15) */
+static volatile uint8_t s_connected;
+
+static bool read_status(void)
+{
+    return __atomic_load_n(&s_connected, __ATOMIC_ACQUIRE) != 0;
+}
 
 void vpn_events_register(void)
 {
@@ -53,6 +63,7 @@ void vpn_events_register(void)
     };
 
     (void)event_manager_declare_source(&STATE);
+    (void)event_manager_register_status("vpn", "VPN connected", read_status);
 }
 
 void vpn_events_state(bool connected, bool paused, const char *network)
@@ -66,4 +77,9 @@ void vpn_events_state(bool connected, bool paused, const char *network)
     ev.kv[2] = em_kv_str("network", network != NULL ? network : "");
     ev.n = 3;
     (void)event_manager_publish(&ev);
+    /* status.changed {id:vpn} on a real edge only (2026-12-15) */
+    if (event_manager_status_edge(&s_connected, connected))
+    {
+        event_manager_status_changed("vpn");
+    }
 }

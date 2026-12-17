@@ -86,6 +86,7 @@ esp_err_t ble_manager_init(void)
 
     log_manager_register(&LOG_DESC);
     log_manager_register(&STACK_LOG);
+    blm_status_register();
     return blm_settings_register();
 }
 
@@ -399,6 +400,7 @@ void blm_core_on_cli_line(const char *line)
 
 void blm_core_on_connect(const blm_link_info_t *link)
 {
+    blm_status_changed();   /* the "ble" status (2026-12-15) */
     const blm_config_t *cfg = blm_core_config();
     char peer[24], win[64];
 
@@ -471,6 +473,7 @@ void blm_core_on_tx(size_t len)
 
 void blm_core_on_disconnect(int reason)
 {
+    blm_status_changed();
     dev_status_manager_clear(DEV_STATUS_BIT_BLE_CONNECTED);
 
     if (!s_sess.live)

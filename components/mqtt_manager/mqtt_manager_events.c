@@ -122,8 +122,30 @@ static em_out_t publish_output(void)
     return mqtt_manager_connected() ? EM_OUT_READY : EM_OUT_WAIT;
 }
 
+/* the "mqtt" status (2026-12-15): the broker connection, as the client
+ * reports it; the flag itself lives in mqtt_manager.c */
+static volatile bool *s_flag;
+static volatile uint8_t s_edge;
+
+static bool read_status(void)
+{
+    return s_flag != NULL && *s_flag;
+}
+
+void mm_events_connection(volatile bool *flag, bool up)
+{
+    s_flag = flag;
+    *flag = up;
+    if (event_manager_status_edge(&s_edge, up))
+    {
+        event_manager_status_changed("mqtt");
+    }
+}
+
 void mm_events_register(void)
 {
+    (void)event_manager_register_status("mqtt", "MQTT broker connected",
+                                        read_status);
     static const em_key_decl_t RX_KEYS[] =
     {
         { "topic", EM_VAL_STR },

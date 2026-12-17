@@ -24,7 +24,7 @@
  * @file usb_acm_cli.c
  * @brief CDC-ACM host glue + RX task + the request/response console.
  *
- * CherryUSB calls usbh_cdc_acm_run/stop (WEAK, overridden here) when an
+ * CherryUSB calls usbh_cdc_acm_run/stop (usb_acm_cli_cdc.c) when an
  * ACM interface enumerates/detaches. On run: store the instance, assert
  * DTR/RTS, start the RX task. The RX task reads bulk-in into a DMA-safe
  * internal buffer and pushes bytes to a stream buffer (for the
@@ -215,6 +215,7 @@ static void feed_nmea(const uint8_t *data, size_t len)
     if (!s_nmea_mode && s_nmea.sentences > 0)
     {
         s_nmea_mode = true;
+        usb_acm_cli_events_changed();
         ESP_LOGI(TAG, "NMEA on the console: a GNSS receiver, reading its "
                  "sentences (nothing is sent to it)");
     }
@@ -293,6 +294,7 @@ void usbh_cdc_acm_run(struct usbh_cdc_acm *cdc_acm_class)
     usb_acm_nmea_init(&s_nmea);   /* a new device: console until it says NMEA */
     s_nmea_mode = false;
     s_acm = cdc_acm_class;
+    usb_acm_cli_events_changed();
     (void)usbh_cdc_acm_set_line_state(cdc_acm_class, true, true); /* DTR+RTS */
 
     /* the reader starts with the device while either switch is on (the
@@ -316,6 +318,7 @@ void usbh_cdc_acm_stop(struct usbh_cdc_acm *cdc_acm_class)
     {
         s_acm = NULL;
         s_nmea_mode = false;
+        usb_acm_cli_events_changed();
         ESP_LOGI(TAG, "CDC-ACM device detached");
     }
 }
@@ -511,6 +514,7 @@ esp_err_t usb_acm_cli_init(void)
     s_cmd_lock = xSemaphoreCreateMutexStatic(&s_cmd_lock_buf);
     s_subs_lock = xSemaphoreCreateMutexStatic(&s_subs_lock_buf);
     (void)usb_acm_cli_poll_init();
+    usb_acm_cli_events_register();
 
     return usb_acm_cli_settings_register();
 }

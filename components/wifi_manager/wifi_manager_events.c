@@ -43,6 +43,7 @@
 
 static char s_ssid[WM_SSID_LEN];
 static bool s_connected;
+static volatile uint8_t s_edge;
 static portMUX_TYPE s_mux = portMUX_INITIALIZER_UNLOCKED;
 
 static esp_err_t read_ssid(const char *name, char *out, size_t len)
@@ -53,6 +54,12 @@ static esp_err_t read_ssid(const char *name, char *out, size_t len)
     snprintf(out, len, "%s", s_connected ? s_ssid : "");
     portEXIT_CRITICAL(&s_mux);
     return ESP_OK;
+}
+
+/* the "wifi" status (2026-12-15) */
+static bool read_status(void)
+{
+    return s_connected;
 }
 
 static esp_err_t read_connected(const char *name, char *out, size_t len)
@@ -81,6 +88,7 @@ void wm_events_register(void)
     (void)event_manager_declare_source(&STA);
     (void)event_manager_register_value("wifi.ssid", read_ssid);
     (void)event_manager_register_value("wifi.connected", read_connected);
+    (void)event_manager_register_status("wifi", "Wi-Fi connected", read_status);
 }
 
 void wm_events_sta(bool connected, const char *ssid)
@@ -99,4 +107,9 @@ void wm_events_sta(bool connected, const char *ssid)
     ev.kv[1] = em_kv_str("ssid", connected ? s_ssid : "");
     ev.n = 2;
     (void)event_manager_publish(&ev);
+    /* status.changed {id:wifi} on a real edge only (2026-12-15) */
+    if (event_manager_status_edge(&s_edge, connected))
+    {
+        event_manager_status_changed("wifi");
+    }
 }

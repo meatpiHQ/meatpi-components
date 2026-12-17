@@ -393,6 +393,9 @@ address; `.\test.ps1 tspublic`).
 | `vpn_manager_register_http()` | the `/api/vpn` routes (main wires it) |
 | `vpn_manager_register_cli()` | the `vpn` command (called from the settings apply behind `cli`) |
 
+2026-12-15: the status provider `vpn` ("VPN connected": `${status.vpn}`, event `status.changed {id:vpn}`, on an edge of the tunnel only; `vpn_manager_events.c`, from `vpn_events_state()`). Host tests: unchanged (12), the edge helper is tested in event_manager.
+
+
 ## MQTT-behind-the-tunnel
 
 No ordering coupling (meatpi 2026-07-07): mqtt_manager's own retry

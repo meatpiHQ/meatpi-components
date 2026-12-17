@@ -70,6 +70,10 @@ bool mm_item_unpack(const uint8_t *buf, size_t buf_len,
 /* event_manager glue (mqtt_manager_events.c): mqtt.rx source (topics
  * derived from enabled rules at start) + mqtt.publish action. */
 void mm_events_register(void);
+
+/** Set the connection flag and announce an edge as the "mqtt" status
+ *  (2026-12-15). The one place that writes it. Any task; never blocks. */
+void mm_events_connection(volatile bool *flag, bool up);
 void mm_events_start(void);
 
 /* ---- settings (mqtt_manager_settings.c) -------------------------------------

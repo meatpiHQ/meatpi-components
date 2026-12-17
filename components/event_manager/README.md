@@ -26,6 +26,7 @@ SOURCES ──publish──▶ queue ──dispatcher──▶ match/when/cooldo
 - `event_manager_reapply(action)` (2026-12-03): the owner of what active
   while rules set has reset it (AutoPID after new tables); the dispatcher
   runs those rules' action again on its next pass. Any task, never blocks.
+- `event_manager_register_status(id, label, read)` / `event_manager_status_changed(id)` / `event_manager_status_edge(last, now)` / `event_manager_eval_when(when, &out, err, len)` (2026-12-15): status providers, see "Status providers".
 - `event_manager_publish(ev)`: copy into the queue, never blocks
   (drop-oldest when full).
 - `event_manager_rule_match_values(selector, key, out, max)`: a hot source's
@@ -291,6 +292,7 @@ warning at the switch, and a rule that reaches the car needs a second switch.
 | mqtt_manager | `mqtt.rx {topic, payload≤47ch}`: topics AUTO-derived from enabled rules' `match.topic` at start (hot-source pre-filter) | `mqtt.publish {topic, payload, qos, retain}` (async path; `~/x` = prefix-relative) |
 | autopid | `autopid.param {param,value,unit,group}` (ON CHANGE + `min_event_interval_ms`), `autopid.pid_failed {pid,streak}`, `autopid.scan_done {found}` | action `autopid.group {group,enabled[,period_ms]}` (§5b context switching: EPHEMERAL, reboot restores config defaults; **undoable**: `undo:true` = `autopid_group_restore()`); action `can.send {bus, id, data, ext?, wake?, bus_kbps?}` or `{bus, frames[]}` (2026-11-21, issue #1072: a raw frame on a bus of the OBD connector, `obd` / `ms` / `sw` / `ch` through the OBD chip, `can` = WiCAN's own controller; blocking → worker pool; not sent while a diagnostic tool holds the bus; the autopid README, "can.send"); values `${autopid.data}` (legacy JSON snapshot) + `${autopid.<param>}` |
 | wifi_manager | `wifi.sta {connected, ssid}` on every STA link-up (got IP) and real drop (2026-09-17; failed attempts stay quiet) | values `${wifi.ssid}` ("" when down), `${wifi.connected}` (`true`/`false`) |
+| status providers (2026-12-15) | `status.changed {id, ready}`: ONE event for every provider that registered with `event_manager_register_status`, published on a real edge only (the section below) | values `${status.<id>}` (`true`/`false`), one per provider; `GET /api/events/status` lists them |
 | battery_monitor | `battery.threshold {edge, volts}` (12.0 V down / 12.5 V up, 5 s hold; initial state delivered at boot) | value `${battery.voltage}` |
 | sleep_manager | `sleep.entering {volts, cause, wake_after_s}`, `sleep.state {state, volts}`; since 2026-12-10 `battery.low {volts, level}` (the low-battery warning of Power Saving, once per fall) and `battery.protect {volts}` (the battery protection acted), both also while the unit sleeps | - |
 | imu_manager | `imu.motion {state}` (active\|stationary), `imu.bump {axes}` | - |
@@ -309,6 +311,69 @@ warning at the switch, and a rule that reaches the car needs a second switch.
 Still planned (TASK §5): ble.client
 sources (status.bit covers the connected-bit cases today), the
 `time.at` calendar source, a dedicated target app.
+
+## Status providers: any state of the device as a condition (2026-12-15)
+
+A component registers a yes/no state of its own at init,
+`event_manager_register_status(id, label, read)` (`id` 1..15 of `[a-z0-9_]`,
+`label` for the UI, `read` a cheap getter that never blocks), and calls
+`event_manager_status_changed(id)` on every EDGE (`event_manager_status_edge()`
+is the helper that compares with the last value). The core names none of
+them, so an add-on component appears when it is built in and not otherwise.
+What the rules and scripts get:
+
+- the pull value `${status.<id>}` (`true`/`false`) in a rule's `when` and in
+  templates;
+- the event `status.changed {id, ready}`: ONE rule triggers on every provider,
+  e.g. `{"on":"status.changed","do":"script.run","with":{"name":"led_status"}}`;
+- `GET /api/events/status`: `[{"id","label","ready"}]`, for the condition picker;
+- `event_manager_eval_when(when, &out, err, len)`: a rule's `when` array judged
+  on its own against the values right now (for a caller that is not a rule: the
+  LED's status table). A condition on a trigger field never holds there. About
+  3 KB of stack.
+
+16 providers fit (`EM_STATUS_MAX`, no heap; registering an id twice is
+`ESP_ERR_INVALID_STATE`). The source `status.changed` and the `status.` value
+prefix are declared by `event_manager_init` (the registries are not locked, so a
+lazy declare from the first reporting task would race). The source registry holds
+40 entries since then (32 before; 30 are in use with `status.changed`, and an
+add-on may declare its own sources).
+
+Providers (id, label, owner, where it is hooked):
+
+| id | label | owner | getter, edge |
+|---|---|---|---|
+| `wifi` | Wi-Fi connected | wifi_manager | `wm_events_sta()` |
+| `vpn` | VPN connected | vpn_manager | `vpn_events_state()` |
+| `usb` | USB device connected | usb_host_manager | `uhm_events_device()` (host up/down) |
+| `usb_gps` | USB GPS receiver connected | usb_acm_cli | bound and streaming NMEA; attach, detach, first sentence |
+| `gps_fix` | GPS position available | usb_acm_cli | `usb_acm_cli_gps_get()` (the `gps_sources` order); the edge is the USB fix cache's writer (a link or car fix that comes or goes shows in the value; the event follows the next USB change) |
+| `link` | ESPNetLink dongle connected | espnetlink_link | the uplink is the dongle's AP or USB link; `espnl_status_uplink()` |
+| `mqtt` | MQTT broker connected | mqtt_manager | `mm_events_connection()` writes the connection flag |
+| `ble` | Bluetooth client connected | ble_manager | `ble_manager_is_connected()`; `blm_core_on_connect/disconnect` |
+
+### An add-on registers its own status
+
+A component that is not part of the core (an extension, a board add-on) does
+the same at its own init and nothing else changes: the id shows in
+`GET /api/events/status`, in the rule editor's pickers and in the LED's status
+table, and `${status.<id>}` works in every `when`.
+
+```c
+static bool radio_ready(void) { return s_session_up; }   /* cheap, no I/O */
+
+void my_addon_init(void)
+{
+    (void)event_manager_register_status("radio", "Radio ready", radio_ready);
+}
+
+/* wherever the state flips (any task, never blocks) */
+static volatile uint8_t s_last;
+if (event_manager_status_edge(&s_last, radio_ready()))
+{
+    event_manager_status_changed("radio");
+}
+```
 
 ## Behavior notes
 
@@ -354,6 +419,9 @@ vocabulary (zero hardcoded dropdowns; actions carry `undoable`).
 | `event_manager_eval.c` | PURE evaluation: match, when over trigger fields + live values, the while-rule step + live re-check, a rule let go for an old value taken up again, cooldown (host-tested) |
 | `event_manager_recheck.c` | the dispatcher's pass between events: a request to apply again, the undo of an active while rule, a rule taken up again (the decisions are `event_manager_eval.c`'s) |
 | `event_manager_template.c` | PURE `${key}` substitution (host-tested) |
+| `event_manager_status_core.c` | PURE, 2026-12-15: the table of status providers (id, label, reader), the `status.changed` event shape, `event_manager_status_edge()` (host-tested) |
+| `event_manager_status.c` | the glue: the `status.changed` source and the `status.` prefix, `event_manager_register_status`, `_status_changed`, the JSON of `GET /api/events/status`, `event_manager_eval_when` |
+| `event_manager_whenx.c` | PURE, 2026-12-15: a `when` array judged alone through a resolver (host-tested) |
 | `event_manager_http.c` | the five routes |
 | `event_manager_defer.c` | PURE, 2026-12-10: `asleep` / `wake_car` against the action's class, the gate (run, keep, skip, drop), the store of kept actions (host-tested) |
 | `event_manager_asleep.c` | the mode, the store in PSRAM `.noinit`, keeping an action and running it after a wake |
@@ -395,6 +463,13 @@ vocabulary (zero hardcoded dropdowns; actions carry `undoable`).
   between events after an undo its value asked for; and one event's
   "no" does not outlive a live value that is good again, while a
   condition on the trigger's own field or `changed` keeps it: 47 tests.
+  Since 2026-12-15 the status providers (`test_status.c`): registering, every
+  refusal (a bad id, an empty or long label, no reader, a duplicate id), the
+  full table of 16, the `status.changed` event's exact shape, the edge helper
+  (a first `false` is no edge, a repeat is none, every flip is), and a `when`
+  array judged alone over `${status.<id>}` values (both conditions, the empty
+  array, an unknown value, a trigger field, a bad operator, and the sentence for
+  a non-array): 54 tests.
 - Bench (`.\test.ps1 sleeprules`, `tools/testbench/sleep/sleep_rules_bench.py`,
   `SLEEP RULES PASS`, 2026-12-10): rules with `asleep` on a unit that
   sleeps: a row logged and a console line with nothing woken, a publish

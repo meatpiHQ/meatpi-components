@@ -7,6 +7,7 @@
 # memory/perf A/B, meatpi 2026-07-05). Same on-air contract either way.
 if(CONFIG_BT_ENABLED)
     set(blm_srcs "ble_manager.c"
+                 "ble_manager_status.c"
                  "ble_manager_settings.c"
                  "ble_manager_io.c"
                  "ble_manager_pack.c"
@@ -45,7 +46,7 @@ idf_component_register(
     # flash_jobs: the NimBLE host task runs on a PSRAM stack, its NVS work
     # on the worker (2026-11-01). nvs_flash: the note of which passkey the
     # stored pairings belong to (ble_manager_bonds.c, 2026-12-04)
-    PRIV_REQUIRES bt settings_manager log_manager dev_status_manager esp_timer
+    PRIV_REQUIRES bt settings_manager log_manager dev_status_manager event_manager esp_timer
                   http_server_manager esp_http_server espressif__cjson
                   flash_jobs nvs_flash security_log
 )

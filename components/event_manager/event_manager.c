@@ -587,6 +587,7 @@ esp_err_t event_manager_init(void)
     };
 
     (void)event_manager_declare_source(&TICK);
+    em_status_declare();
     (void)event_manager_register_action(&LOG_NOTE);
 
     return em_settings_register();

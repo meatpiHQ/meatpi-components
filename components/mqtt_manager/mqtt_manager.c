@@ -166,7 +166,7 @@ static void mqtt_event(void *arg, esp_event_base_t base, int32_t id,
     switch ((esp_mqtt_event_id_t)id)
     {
         case MQTT_EVENT_CONNECTED:
-            s_connected = true;
+            mm_events_connection(&s_connected, true);
             s_outage_logged = false;
             dev_status_manager_set(DEV_STATUS_BIT_MQTT_CONNECTED);
             mm_status_online(s_client);
@@ -175,7 +175,7 @@ static void mqtt_event(void *arg, esp_event_base_t base, int32_t id,
             break;
 
         case MQTT_EVENT_DISCONNECTED:
-            s_connected = false;
+            mm_events_connection(&s_connected, false);
             dev_status_manager_clear(DEV_STATUS_BIT_MQTT_CONNECTED);
             mm_status_session_lost();
             ESP_LOGI(TAG, "disconnected");
@@ -302,7 +302,7 @@ static void link_task(void *arg)
         {
             esp_mqtt_client_stop(s_client);
             running = false;
-            s_connected = false;
+            mm_events_connection(&s_connected, false);
             s_outage_logged = false;
             dev_status_manager_clear(DEV_STATUS_BIT_MQTT_CONNECTED);
             ESP_LOGI(TAG, "uplink down: client stopped until it returns");
@@ -563,7 +563,7 @@ esp_err_t mqtt_manager_stop(void)
         }
 
         esp_mqtt_client_stop(s_client);
-        s_connected = false;
+        mm_events_connection(&s_connected, false);
         dev_status_manager_clear(DEV_STATUS_BIT_MQTT_CONNECTED);
     }
 

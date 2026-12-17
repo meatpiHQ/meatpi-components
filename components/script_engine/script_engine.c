@@ -155,6 +155,7 @@ static void do_run(void)
     else
     {
         se_bindings_register(vm);
+        se_led_bindings_register(vm);
 
         int r = be_loadstring(vm, src);
 

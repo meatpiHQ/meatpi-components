@@ -81,3 +81,7 @@ Host suite (`host_test/`): the pure presence debouncer. Everything else
 is live USB: `tools/testbench/usb/espnetlink_bench.py` (`.\test.ps1
 espnetlink`), the USB-Ethernet bench (`usbeth`), and `espnetlink_link`'s
 bench sequence (attach → identify → cut → drop → VBUS recovery).
+
+## Status `usb` (2026-12-15)
+
+The status provider `usb` ("USB device connected"; `${status.usb}`, event `status.changed {id:usb}`, event_manager README) is true from `host_up` (a device attached, host mode on) until `host_down`; `uhm_events_device()` keeps the flag and announces the edge. No new tests (glue over the helper tested in event_manager).

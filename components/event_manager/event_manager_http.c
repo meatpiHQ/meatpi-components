@@ -29,6 +29,7 @@
  * GET /api/events/sources: declared events + their keys/types
  * GET /api/events/actions: registered actions + params_schema
  * GET /api/events/values:   pull-value names (trailing '.' = prefix)
+ * GET /api/events/status: status providers [{id, label, ready}] (2026-12-15)
  * GET /api/events/log:      stats + the last 32 events + fired rules
  * GET /api/events/rules:    per-rule runtime: fired count, last fired,
                              active (undo rules), the list's badges
@@ -85,6 +86,11 @@ static esp_err_t values_handler(httpd_req_t *req)
     return send_json(req, em_core_values_json());
 }
 
+static esp_err_t status_handler(httpd_req_t *req)
+{
+    return send_json(req, em_core_status_json());
+}
+
 static esp_err_t log_handler(httpd_req_t *req)
 {
     return send_json(req, em_core_log_json());
@@ -105,6 +111,8 @@ esp_err_t event_manager_register_http(void)
           .handler = actions_handler },
         { .uri = "/api/events/values", .method = HTTP_GET,
           .handler = values_handler },
+        { .uri = "/api/events/status", .method = HTTP_GET,
+          .handler = status_handler },
         { .uri = "/api/events/log", .method = HTTP_GET,
           .handler = log_handler },
         { .uri = "/api/events/rules", .method = HTTP_GET,

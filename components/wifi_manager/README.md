@@ -160,6 +160,9 @@ so a PSRAM stack is compliant with §2.
   entries independent, roam never to the same SSID, sequential rotation.
   Since 2026-12-04 also the setup window's shape (`wm_setup_shape()`, 2
   tests).
+  2026-12-15: `wm_events_sta()` also publishes `status.changed {id:wifi}` (the status `wifi`, "Wi-Fi connected") on an
+  edge of connected (event_manager README); no new tests here (40), the edge
+  helper is tested in event_manager.
 - **On-target (`test_apps/`):** composition boot (settings apply → start), AP
   comes up with derived SSID, scan returns JSON, invalid settings rejected via
   `settings_manager_set`, no-apply-at-runtime. Builds against the main partition

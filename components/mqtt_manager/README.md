@@ -215,3 +215,7 @@ goodbye adds a static 8-entry queue: 32 B of PSRAM `.bss` for its storage
 and one FreeRTOS queue object in internal RAM (about 80 B), no task and
 no heap; the topic's 80-byte name moved from internal RAM to PSRAM with
 it. (estimated)
+
+## Status `mqtt` (2026-12-15)
+
+The status provider `mqtt` ("MQTT broker connected"; `${status.mqtt}`, event `status.changed {id:mqtt}`, event_manager README). `mqtt_manager.c` was at 693 lines: its four writes of the connection flag (connected, disconnected, uplink down, stop) now go through `mm_events_connection()` in `mqtt_manager_events.c`, which sets the flag and announces an edge, so no line was added there. Host tests unchanged (15).

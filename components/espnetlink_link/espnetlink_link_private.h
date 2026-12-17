@@ -71,6 +71,10 @@ bool espnl_config_is_configured(void);
 /** Create the worker's semaphores (from espnetlink_link_init()). */
 void espnl_pair_init(void);
 
+/* the "link" status (espnetlink_link_status.c, 2026-12-15) */
+void espnl_status_register(void);
+espnetlink_uplink_t espnl_status_uplink(espnetlink_uplink_t uplink);
+
 /**
  * Persist the dongle as a STA candidate + our ssid/device_id. Reads the
  * stored objects first and writes only what differs (§11: no

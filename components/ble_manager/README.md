@@ -790,3 +790,7 @@ Conclusions:
   cmdline dispatcher queue). Pi side: `tools/testbench/ble_blast.py`
   (passive subscribe + count). NimBLE logs an INFO pair per notify:
   console spam during blast, harmless.
+
+## Status `ble` (2026-12-15)
+
+The status provider `ble` ("Bluetooth client connected"; `${status.ble}`, event `status.changed {id:ble}`, event_manager README), in `ble_manager_status.c`. The getter is `ble_manager_is_connected()`; the edge is announced from `blm_core_on_connect()` and `blm_core_on_disconnect()`, which both GATT back-ends (Bluedroid and NimBLE) call after their link flag is set. New requirement: `event_manager`. Host tests unchanged.

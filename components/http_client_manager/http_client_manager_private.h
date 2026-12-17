@@ -104,14 +104,20 @@ bool hc_ip6_private(const uint8_t a[16]);
    HTTP_CLIENT_KEEP_PERIOD_MAX_S and what a caller's lap adds to it */
 #define HC_KEEP_IDLE_MS     65000
 /* how long a request on a held connection may go without the far end's TCP
-   having taken it, before it is sent again on a new one. One lost segment is
-   sent again by lwIP well inside it */
+   having taken any of it, before it is sent again on a new one. One lost
+   segment is sent again by lwIP well inside it */
 #define HC_KEEP_ACK_MS      2000
-#define HC_KEEP_LEFT_MIN_MS 500     /* a second try gets at least this */
-/* so many held connections in a row that were dead without a word (a mobile
-   network that drops idle ones): none is held for the pause */
-#define HC_KEEP_STRIKES     2
-#define HC_KEEP_PAUSE_MS    600000
+/* ... and on a slow network so many times what a reply takes there: over LTE
+   (eMTC) a round trip is a second and more */
+#define HC_KEEP_ACK_REPLIES 3
+#define HC_KEEP_LEFT_MIN_MS 500     /* the wait for a reply gets at least this */
+/* so many held connections in a row that were dead without a word: none is
+   held for the pause. Short at first (a mobile network that stalled for some
+   seconds), twice as long each time the next one is dead too (one that drops
+   idle connections) */
+#define HC_KEEP_STRIKES      2
+#define HC_KEEP_PAUSE_MS     30000
+#define HC_KEEP_PAUSE_MAX_MS 600000
 
 /** What a connection is for: address, method, certificates and headers of
  *  @p req as one number. @p trust = what verifies the server now (the set's
@@ -149,15 +155,21 @@ void hc_keep_note_where(http_client_keep_t *k, uint64_t print, uint32_t net);
  *  closes an idle one sooner than the next request comes. */
 bool hc_keep_lasting(const http_client_keep_t *k);
 
-/** A held connection was dead without a word. True when that starts the
- *  pause. */
-bool hc_keep_note_silent(http_client_keep_t *k, int64_t now_us);
+/** A held connection was dead without a word. The pause in ms when that
+ *  starts one, else 0. */
+int hc_keep_note_silent(http_client_keep_t *k, int64_t now_us);
+
+/** A reply took @p ms. The slot remembers the slowest of the last ones: a
+ *  slower one counts at once, a quicker one takes a quarter of the way. */
+void hc_keep_note_reply(http_client_keep_t *k, int64_t ms);
 
 /** The wait for the far end's TCP on a held connection, for a request with
- *  @p timeout_ms: a third of it, HC_KEEP_ACK_MS at most. */
-int hc_keep_ack_ms(int timeout_ms);
+ *  @p timeout_ms where a reply takes @p reply_ms: HC_KEEP_ACK_REPLIES times
+ *  that, HC_KEEP_ACK_MS at least (a third of a short timeout) and half the
+ *  timeout at most. */
+int hc_keep_ack_ms(int timeout_ms, int reply_ms);
 
-/** What is left of @p timeout_ms for a second try. */
+/** What is left of @p timeout_ms for the reply to a request that was taken. */
 int hc_keep_left_ms(int timeout_ms, int64_t spent_us);
 
 /* event_manager glue (http_client_manager_events.c) */

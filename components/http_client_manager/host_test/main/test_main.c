@@ -19,9 +19,11 @@ void test_keep_print_tells_connections_apart(void);
 void test_keep_usable(void);
 void test_keep_holds(void);
 void test_keep_pause_after_two_silent(void);
+void test_keep_pause_grows_while_they_die(void);
 void test_keep_pause_stays_where_it_was_learned(void);
 void test_keep_lasting(void);
 void test_keep_times(void);
+void test_keep_slow_network(void);
 
 void setUp(void)
 {
@@ -390,8 +392,10 @@ void app_main(void)
     RUN_TEST(test_keep_usable);
     RUN_TEST(test_keep_holds);
     RUN_TEST(test_keep_pause_after_two_silent);
+    RUN_TEST(test_keep_pause_grows_while_they_die);
     RUN_TEST(test_keep_pause_stays_where_it_was_learned);
     RUN_TEST(test_keep_lasting);
     RUN_TEST(test_keep_times);
+    RUN_TEST(test_keep_slow_network);
     UNITY_END();
 }

@@ -35,10 +35,11 @@
  * request: anything to read on an idle connection is the far end closing it
  * (a FIN, a TLS close alert, a reset), so it is not used. After the request:
  * a far end that is gone without a word (a router that forgot the
- * connection, a server that lost its power) never acknowledges the bytes,
- * and one that is only slow does. lwIP has no socket option for that
- * (no TCP_INFO, no SIOCOUTQ): the TCP control block is read in lwIP's own
- * task.
+ * connection, a server that lost its power) acknowledges none of the bytes,
+ * and one that is only slow acknowledges some. How long that may take is
+ * learned from the replies before (hc_keep_ack_ms()). lwIP has no socket
+ * option for that (no TCP_INFO, no SIOCOUTQ): the TCP control block is read
+ * in lwIP's own task.
  */
 #include "http_client_manager.h"
 
@@ -110,34 +111,40 @@ static uint32_t net_mark(uint32_t local_ip4)
 
 typedef struct
 {
-    int  fd;
-    bool taken; /* out: every byte sent was acknowledged */
-} taken_t;
+    int      fd;
+    bool     known; /* out: the connection is there                     */
+    uint32_t to;    /* out: the far end acknowledged everything up to it */
+} acked_t;
 
-static esp_err_t read_taken(void *arg)
+static esp_err_t read_acked(void *arg)
 {
-    taken_t *t = arg;
-    const struct lwip_sock *s = lwip_socket_dbg_get_socket(t->fd);
+    acked_t *a = arg;
+    const struct lwip_sock *s = lwip_socket_dbg_get_socket(a->fd);
 
-    t->taken = false;
+    a->known = false;
 
     if (s != NULL && s->conn != NULL &&
         NETCONNTYPE_GROUP(netconn_type(s->conn)) == NETCONN_TCP &&
         s->conn->pcb.tcp != NULL)
     {
-        const struct tcp_pcb *pcb = s->conn->pcb.tcp;
-
-        t->taken = pcb->unsent == NULL && pcb->unacked == NULL;
+        a->to = s->conn->pcb.tcp->lastack;
+        a->known = true;
     }
 
     return ESP_OK;
 }
 
-static bool far_end_took_it(int fd)
+/** How far the far end acknowledged what was sent on @p fd. */
+static acked_t acked(int fd)
 {
-    taken_t t = { .fd = fd };
+    acked_t a = { .fd = fd };
 
-    return esp_netif_tcpip_exec(read_taken, &t) == ESP_OK && t.taken;
+    if (esp_netif_tcpip_exec(read_acked, &a) != ESP_OK)
+    {
+        a.known = false;
+    }
+
+    return a;
 }
 
 /* ---- the socket ---------------------------------------------------------------- */
@@ -197,12 +204,16 @@ static uintptr_t trust_of(const http_client_request_t *req)
     return (uintptr_t)cert_manager_ca_chain(req->cert_set);
 }
 
-/** Send @p req on the held connection and wait until the far end has it.
- *  False = the connection is dead; @p silent = without a word. */
+/** Send @p req on the held connection and wait until the far end has some of
+ *  it. False = the connection is dead; @p silent = without a word. */
 static bool send_held(esp_http_client_handle_t client, int fd,
                       const http_client_request_t *req, int ack_ms,
                       bool *silent)
 {
+    /* nothing was under way on it: each acknowledgement from here on is for
+       this request */
+    acked_t before = acked(fd);
+
     *silent = false;
     esp_http_client_set_timeout_ms(client, ack_ms);
 
@@ -225,7 +236,9 @@ static bool send_held(esp_http_client_handle_t client, int fd,
         return !socket_ended(fd);
     }
 
-    *silent = !far_end_took_it(fd);
+    acked_t now = acked(fd);
+
+    *silent = !(before.known && now.known && now.to != before.to);
     return !*silent;
 }
 
@@ -236,7 +249,7 @@ void hc_keep_for(const http_client_request_t *req, hc_keep_for_t *out)
 }
 
 bool hc_keep_request(const http_client_request_t *req,
-                     const hc_keep_for_t *now, int *timeout_ms,
+                     const hc_keep_for_t *now,
                      esp_http_client_handle_t *client, int *status)
 {
     http_client_keep_t *k = req->keep;
@@ -260,14 +273,14 @@ bool hc_keep_request(const http_client_request_t *req,
     }
 
     bool silent = false;
-    int total = *timeout_ms;
-    bool alive = send_held(held, fd, req, hc_keep_ack_ms(total), &silent);
-
-    *timeout_ms = hc_keep_left_ms(total, esp_timer_get_time() - t0);
+    int ack_ms = hc_keep_ack_ms(req->timeout_ms, k->reply_ms);
+    bool alive = send_held(held, fd, req, ack_ms, &silent);
 
     if (alive)
     {
-        esp_http_client_set_timeout_ms(held, *timeout_ms);
+        esp_http_client_set_timeout_ms(
+            held, hc_keep_left_ms(req->timeout_ms,
+                                  esp_timer_get_time() - t0));
 
         int64_t len = esp_http_client_fetch_headers(held);
 
@@ -280,6 +293,7 @@ bool hc_keep_request(const http_client_request_t *req,
             if (len >= 0)
             {
                 hc_keep_note_reused(k);
+                hc_keep_note_reply(k, (esp_timer_get_time() - t0) / 1000);
             }
 
             k->client = NULL; /* the request path has it now */
@@ -292,11 +306,12 @@ bool hc_keep_request(const http_client_request_t *req,
     k->resent++;
     drop(k, silent ? "dead without a word" : "closed under the request");
 
-    if (silent && hc_keep_note_silent(k, esp_timer_get_time()))
+    int pause = silent ? hc_keep_note_silent(k, esp_timer_get_time()) : 0;
+
+    if (pause > 0)
     {
-        ESP_LOGI(TAG, "the network drops idle connections: a connection for "
-                      "each request for the next %d min",
-                 HC_KEEP_PAUSE_MS / 60000);
+        ESP_LOGI(TAG, "connections that stay open die on this network: one "
+                      "for each request for the next %d s", pause / 1000);
     }
 
     return false;

@@ -148,22 +148,53 @@ void test_keep_pause_after_two_silent(void)
     http_client_keep_t k = { 0 };
 
     /* one is an accident, and a request that went through clears it */
-    TEST_ASSERT_FALSE(hc_keep_note_silent(&k, US(1000)));
+    TEST_ASSERT_EQUAL_INT(0, hc_keep_note_silent(&k, US(1000)));
     hc_keep_note_reused(&k);
-    TEST_ASSERT_FALSE(hc_keep_note_silent(&k, US(2000)));
+    TEST_ASSERT_EQUAL_INT(0, hc_keep_note_silent(&k, US(2000)));
     TEST_ASSERT_TRUE(hc_keep_holds(&k, US(2000), 200, true, true));
 
-    /* two in a row: the network drops them */
-    TEST_ASSERT_TRUE(hc_keep_note_silent(&k, US(3000)));
+    /* two in a row: a pause, a short one */
+    TEST_ASSERT_EQUAL_INT(HC_KEEP_PAUSE_MS, hc_keep_note_silent(&k, US(3000)));
     TEST_ASSERT_FALSE(hc_keep_holds(&k, US(3001), 200, true, true));
     TEST_ASSERT_FALSE(hc_keep_holds(&k, US(2999 + HC_KEEP_PAUSE_MS), 200,
                                     true, true));
     TEST_ASSERT_TRUE(hc_keep_holds(&k, US(3000 + HC_KEEP_PAUSE_MS), 200,
                                    true, true));
 
-    /* after the pause the count starts over */
-    TEST_ASSERT_FALSE(hc_keep_note_silent(&k, US(9000 + HC_KEEP_PAUSE_MS)));
     TEST_ASSERT_EQUAL_UINT32(1, k.reused);
+}
+
+/* 2026-12-17, over an ESPNetLink: a lost connection and a stall of some
+   seconds right after it stopped the holding for ten minutes */
+void test_keep_pause_grows_while_they_die(void)
+{
+    static const int MS[] = { 30000, 60000, 120000, 240000, 480000,
+                              HC_KEEP_PAUSE_MAX_MS, HC_KEEP_PAUSE_MAX_MS };
+    http_client_keep_t k = { 0 };
+    int64_t t = 1000;
+
+    TEST_ASSERT_EQUAL_INT(0, hc_keep_note_silent(&k, US(t)));
+
+    /* a network that drops idle ones: each trial after a pause is dead */
+    for (size_t i = 0; i < sizeof(MS) / sizeof(MS[0]); i++)
+    {
+        TEST_ASSERT_EQUAL_INT(MS[i], hc_keep_note_silent(&k, US(t)));
+        TEST_ASSERT_FALSE(hc_keep_holds(&k, US(t + MS[i] - 1), 200, true,
+                                        true));
+        t += MS[i];
+        TEST_ASSERT_TRUE(hc_keep_holds(&k, US(t), 200, true, true));
+    }
+
+    for (int i = 0; i < 300; i++)
+    {
+        TEST_ASSERT_EQUAL_INT(HC_KEEP_PAUSE_MAX_MS,
+                              hc_keep_note_silent(&k, US(t)));
+    }
+
+    /* one that lives: it was a stall, and the next count starts over */
+    hc_keep_note_reused(&k);
+    TEST_ASSERT_EQUAL_INT(0, hc_keep_note_silent(&k, US(t)));
+    TEST_ASSERT_EQUAL_INT(HC_KEEP_PAUSE_MS, hc_keep_note_silent(&k, US(t)));
 }
 
 /* the pause belongs to the network and the address it was learned on */
@@ -171,8 +202,8 @@ void test_keep_pause_stays_where_it_was_learned(void)
 {
     http_client_keep_t k = { .print = 7, .net = 1 };
 
-    TEST_ASSERT_FALSE(hc_keep_note_silent(&k, US(1000)));
-    TEST_ASSERT_TRUE(hc_keep_note_silent(&k, US(2000)));
+    TEST_ASSERT_EQUAL_INT(0, hc_keep_note_silent(&k, US(1000)));
+    TEST_ASSERT_EQUAL_INT(HC_KEEP_PAUSE_MS, hc_keep_note_silent(&k, US(2000)));
 
     hc_keep_note_where(&k, 7, 1);
     TEST_ASSERT_FALSE(hc_keep_holds(&k, US(3000), 200, true, true));
@@ -182,9 +213,9 @@ void test_keep_pause_stays_where_it_was_learned(void)
     TEST_ASSERT_TRUE(hc_keep_holds(&k, US(3000), 200, true, true));
 
     /* another address on the same one; a single strike goes too */
-    TEST_ASSERT_FALSE(hc_keep_note_silent(&k, US(4000)));
+    TEST_ASSERT_EQUAL_INT(0, hc_keep_note_silent(&k, US(4000)));
     hc_keep_note_where(&k, 8, 1);
-    TEST_ASSERT_FALSE(hc_keep_note_silent(&k, US(5000)));
+    TEST_ASSERT_EQUAL_INT(0, hc_keep_note_silent(&k, US(5000)));
 }
 
 /* what a caller may count on: a server that keeps its connections */
@@ -214,10 +245,10 @@ void test_keep_lasting(void)
 void test_keep_times(void)
 {
     /* a webhook push (6 s), the sleep entry's last one (what is left) */
-    TEST_ASSERT_EQUAL_INT(2000, hc_keep_ack_ms(6000));
-    TEST_ASSERT_EQUAL_INT(2000, hc_keep_ack_ms(10000));
-    TEST_ASSERT_EQUAL_INT(1000, hc_keep_ack_ms(3000));
-    TEST_ASSERT_EQUAL_INT(100, hc_keep_ack_ms(300));
+    TEST_ASSERT_EQUAL_INT(2000, hc_keep_ack_ms(6000, 40));
+    TEST_ASSERT_EQUAL_INT(2000, hc_keep_ack_ms(10000, 0));
+    TEST_ASSERT_EQUAL_INT(1000, hc_keep_ack_ms(3000, 40));
+    TEST_ASSERT_EQUAL_INT(100, hc_keep_ack_ms(300, 0));
 
     TEST_ASSERT_EQUAL_INT(4000, hc_keep_left_ms(6000, US(2000)));
     TEST_ASSERT_EQUAL_INT(5999, hc_keep_left_ms(6000, US(1)));
@@ -227,4 +258,40 @@ void test_keep_times(void)
                           hc_keep_left_ms(6000, US(60000)));
     /* a clock that went back gives no more than the request had */
     TEST_ASSERT_EQUAL_INT(6000, hc_keep_left_ms(6000, US(-5000)));
+}
+
+/* 2026-12-17, over an ESPNetLink: a reply takes a second there, and a fixed
+   wait of two called a connection dead that was only slow */
+void test_keep_slow_network(void)
+{
+    http_client_keep_t k = { 0 };
+
+    /* LTE: longer than at home, and time left for the second try */
+    TEST_ASSERT_EQUAL_INT(2880, hc_keep_ack_ms(6000, 960));
+    TEST_ASSERT_EQUAL_INT(3000, hc_keep_ack_ms(6000, 1300));
+    TEST_ASSERT_EQUAL_INT(3000, hc_keep_ack_ms(6000, UINT16_MAX));
+    TEST_ASSERT_EQUAL_INT(500, hc_keep_ack_ms(1000, 960));
+
+    /* the first reply counts at once, a slower one too */
+    hc_keep_note_reply(&k, 960);
+    TEST_ASSERT_EQUAL_UINT16(960, k.reply_ms);
+    hc_keep_note_reply(&k, 1400);
+    TEST_ASSERT_EQUAL_UINT16(1400, k.reply_ms);
+
+    /* one quick reply does not make the network quick, many do */
+    hc_keep_note_reply(&k, 1000);
+    TEST_ASSERT_EQUAL_UINT16(1300, k.reply_ms);
+
+    for (int i = 0; i < 40; i++)
+    {
+        hc_keep_note_reply(&k, 20);
+    }
+
+    TEST_ASSERT_EQUAL_UINT16(20, k.reply_ms);
+
+    /* no sum runs over */
+    hc_keep_note_reply(&k, -5);
+    TEST_ASSERT_EQUAL_UINT16(15, k.reply_ms);
+    hc_keep_note_reply(&k, 1000000);
+    TEST_ASSERT_EQUAL_UINT16(UINT16_MAX, k.reply_ms);
 }

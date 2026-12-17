@@ -38,9 +38,11 @@
 #include "esp_heap_caps.h"
 #include "esp_http_client.h"
 #include "esp_log.h"
+#include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
+#include "lwip/sockets.h"
 
 #include "cert_manager.h"
 #include "log_manager.h"
@@ -248,9 +250,30 @@ static esp_err_t apply_auth_headers(esp_http_client_handle_t client,
     return ESP_OK;
 }
 
+/** A request goes out in pieces (the end of the handshake, the head, the
+ *  body). TCP holds a small one back until the far end has acknowledged the
+ *  one before, a round trip each time: nothing at home, a second over LTE
+ *  (2026-12-17, issue 1042). The socket only exists from here on. */
+static void send_at_once(esp_http_client_handle_t client)
+{
+    int fd = esp_http_client_get_socket(client);
+    int on = 1;
+
+    if (fd < 0 ||
+        setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &on, sizeof(on)) != 0)
+    {
+        ESP_LOGD(TAG, "TCP_NODELAY not set (socket %d)", fd);
+    }
+}
+
 static esp_err_t on_http_event(esp_http_client_event_t *ev)
 {
     hdr_capture_t *cap = ev->user_data;
+
+    if (ev->event_id == HTTP_EVENT_ON_CONNECTED)
+    {
+        send_at_once(ev->client);
+    }
 
     if (ev->event_id == HTTP_EVENT_ON_HEADER && cap != NULL &&
         cap->etag != NULL && ev->header_key != NULL &&
@@ -288,6 +311,8 @@ esp_err_t hc_open_and_fetch(esp_http_client_handle_t client,
             return err;
         }
 
+        int64_t sent_us = esp_timer_get_time();
+
         if (*hops == 0 && req->body_len > 0)
         {
             int w = esp_http_client_write(client, req->body,
@@ -307,6 +332,12 @@ esp_err_t hc_open_and_fetch(esp_http_client_handle_t client,
         }
 
         *status = esp_http_client_get_status_code(client);
+
+        if (!is_get && req->keep != NULL)
+        {
+            hc_keep_note_reply(req->keep,
+                               (esp_timer_get_time() - sent_us) / 1000);
+        }
 
         if (!hc_redirect_follow(*status, is_get, *hops, HC_MAX_REDIRECTS))
         {

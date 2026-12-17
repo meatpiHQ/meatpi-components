@@ -109,6 +109,7 @@ void hc_keep_note_reused(http_client_keep_t *k)
 {
     k->reused++;
     k->strikes = 0;
+    k->pauses = 0;
     k->again = true;
 }
 
@@ -124,6 +125,7 @@ void hc_keep_note_where(http_client_keep_t *k, uint64_t print, uint32_t net)
     if (k->print != print || k->net != net)
     {
         k->strikes = 0;
+        k->pauses = 0;
         k->pause_until_us = 0;
     }
 }
@@ -133,23 +135,56 @@ bool hc_keep_lasting(const http_client_keep_t *k)
     return k->client != NULL && k->again;
 }
 
-bool hc_keep_note_silent(http_client_keep_t *k, int64_t now_us)
+int hc_keep_note_silent(http_client_keep_t *k, int64_t now_us)
 {
     if (++k->strikes < HC_KEEP_STRIKES)
     {
-        return false;
+        return 0;
     }
 
-    k->strikes = 0;
-    k->pause_until_us = now_us + (int64_t)HC_KEEP_PAUSE_MS * 1000;
-    return true;
+    int pause = HC_KEEP_PAUSE_MS;
+
+    for (int i = 0; i < k->pauses && pause < HC_KEEP_PAUSE_MAX_MS; i++)
+    {
+        pause *= 2;
+    }
+
+    if (pause >= HC_KEEP_PAUSE_MAX_MS)
+    {
+        pause = HC_KEEP_PAUSE_MAX_MS; /* the longest: the count stays */
+    }
+    else
+    {
+        k->pauses++;
+    }
+
+    /* the next one is the trial: dead too, and the next pause starts */
+    k->strikes = HC_KEEP_STRIKES - 1;
+    k->pause_until_us = now_us + (int64_t)pause * 1000;
+    return pause;
 }
 
-int hc_keep_ack_ms(int timeout_ms)
+void hc_keep_note_reply(http_client_keep_t *k, int64_t ms)
+{
+    int now = (ms < 0) ? 0 : (ms > UINT16_MAX) ? UINT16_MAX : (int)ms;
+    int was = k->reply_ms;
+
+    k->reply_ms = (uint16_t)(now >= was ? now : was - (was - now + 3) / 4);
+}
+
+int hc_keep_ack_ms(int timeout_ms, int reply_ms)
 {
     int third = timeout_ms / 3;
+    int least = third < HC_KEEP_ACK_MS ? third : HC_KEEP_ACK_MS;
+    int most = timeout_ms / 2;
+    int slow = reply_ms * HC_KEEP_ACK_REPLIES;
 
-    return third < HC_KEEP_ACK_MS ? third : HC_KEEP_ACK_MS;
+    if (slow <= least)
+    {
+        return least;
+    }
+
+    return slow < most ? slow : most;
 }
 
 int hc_keep_left_ms(int timeout_ms, int64_t spent_us)

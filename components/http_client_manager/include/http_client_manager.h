@@ -199,7 +199,10 @@ typedef struct http_client_keep
     uint32_t local_ip4;      /* its own address, network order; 0 = IPv6    */
     int64_t  used_us;        /* when its last reply was read                */
     int64_t  pause_until_us; /* no connection is held before this           */
+    uint16_t reply_ms;       /* how long a reply takes here (a late one
+                                counts at once, quick ones bit by bit)     */
     uint8_t  strikes;        /* held connections dead in a row              */
+    uint8_t  pauses;         /* pauses in a row, each twice the last        */
     bool     again;          /* it took the last request already open       */
     uint32_t opened;         /* connections opened for this caller          */
     uint32_t reused;         /* requests a held connection took             */
@@ -265,12 +268,15 @@ esp_err_t http_client_manager_request(const http_client_request_t *req,
  * - It stays open after the reply when the server allows it and the reply was
  *   read to its end (a body over `max_response` closes it).
  * - A held connection that turns out dead before any reply costs no request:
- *   it is sent again on a new connection, inside the same `timeout_ms`. The
- *   far end's TCP having taken the request rules that out: then the server is
- *   slow, not gone, and is waited for. A request may still arrive twice, when
- *   the server dies between taking it and answering.
+ *   it is sent again on a new connection, which has the whole `timeout_ms`
+ *   (such a request takes up to half of it longer). The far end's TCP having
+ *   taken any of the request rules that out: then the server or the way to it
+ *   is slow, not gone, and is waited for. A request may still arrive twice,
+ *   when the server dies between taking it and answering, or when its network
+ *   says nothing for half the timeout.
  * - Two held connections in a row that were dead without a word (a network
- *   that drops idle ones): none is held for ten minutes.
+ *   that drops idle ones): none is held for half a minute, and for twice as
+ *   long each time the next one is dead too, up to ten minutes.
  */
 
 /** Close the held connection if there is one. The owner's task only; the

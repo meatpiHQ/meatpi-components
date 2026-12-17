@@ -115,11 +115,9 @@ static esp_err_t do_request(const http_client_request_t *asked, uint8_t *buf,
         hc_keep_for(&req, &now);
     }
 
-    /* the connection the last request left open, or a new one with what is
-       left of the time */
+    /* the connection the last request left open, or a new one */
     if (req.keep == NULL ||
-        !hc_keep_request(&req, &now, &req.timeout_ms, &client,
-                         &out->status))
+        !hc_keep_request(&req, &now, &client, &out->status))
     {
         int64_t total = -1;
         int hops = 0;

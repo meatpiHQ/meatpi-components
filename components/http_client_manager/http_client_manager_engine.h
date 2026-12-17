@@ -99,9 +99,10 @@ void hc_keep_for(const http_client_request_t *req, hc_keep_for_t *out);
 /** Try @p req on the connection its `keep` holds. True = the request is over
  *  there: @p client (the caller's again) and @p status are the reply's, -1
  *  when none came in time. False = send it on a new connection: none was
- *  held, or it was no good; @p timeout_ms is what is left of the time. */
+ *  held, or it was no good. That one has the whole timeout again: a handshake
+ *  over LTE takes more than what is left of a webhook's six seconds. */
 bool hc_keep_request(const http_client_request_t *req,
-                     const hc_keep_for_t *now, int *timeout_ms,
+                     const hc_keep_for_t *now,
                      esp_http_client_handle_t *client, int *status);
 
 /** Count a connection opened for `keep`'s owner. */

@@ -119,18 +119,30 @@ What holds for it:
 - **A dead connection costs no request.** A server closes an idle connection
   sooner or later, and a router or a mobile network may forget one without a
   word to either end. A request that meets such a connection before a byte of
-  the reply is sent again on a new one, inside the same `timeout_ms`. What
-  tells "gone" from "slow" is the far end's TCP: when it acknowledged the
-  request within 2 s (a third of the timeout when that is less), the server
-  has it and is waited for; when it did not, nobody is there. lwIP offers no
-  socket call for that, so `far_end_took_it()` reads the connection's control
-  block in lwIP's own task (`esp_netif_tcpip_exec()`).
-- **A request may arrive twice**, in one case: the server takes it and closes
-  the connection without an answer (it stopped in that moment). Nobody can
-  tell that from a request it never read.
+  the reply is sent again on a new one, which has the whole `timeout_ms` (with
+  the rest of it one in nine lost the request over LTE, where a handshake
+  takes 4.4 s of a webhook's six; 2026-12-17). Such a request takes up to
+  half of its timeout longer. What
+  tells "gone" from "slow" is the far end's TCP: when it acknowledged any of
+  the request in time, somebody is there and is waited for; when it did not,
+  nobody is. lwIP offers no socket call for that, so `acked()` reads the
+  connection's control block in lwIP's own task (`esp_netif_tcpip_exec()`).
+- **"In time" is learned.** 2 s (a third of the timeout when that is less), or
+  three times what a reply takes on this slot, half the timeout at most
+  (`hc_keep_ack_ms()`, `hc_keep_note_reply()`: a slow reply counts at once,
+  quick ones bit by bit). A fixed 2 s called a live connection dead over the
+  LTE of an ESPNetLink, where a round trip takes a second, and the request
+  went twice (2026-12-17, legs k15 and k16).
+- **A request may arrive twice**, in two cases: the server takes it and closes
+  the connection without an answer (it stopped in that moment), or the network
+  says nothing for the time above and delivers after all. Nobody can tell
+  either from a request the server never read.
 - **A network that drops idle connections** is learned: two held connections
-  in a row dead without a word, and none is held for ten minutes (one I line).
-  A request then costs what it did before, and no 2 s on top. That counts for
+  in a row dead without a word, and none is held for half a minute (one I
+  line); each time the next one is dead too the pause is twice as long, up to
+  ten minutes. Ten minutes at once was too much for a mobile network that
+  stalled for some seconds right after it had lost a connection.
+  A request then costs what it did before, and no wait on top. That counts for
   the network and the address it was learned on: home again on the WiFi the
   connection is held at once.
 - **`info.lasting`** says that the last request went out on a connection that
@@ -150,6 +162,15 @@ failures above, one far end each: `.\test.ps1 keepopen` in the firmware repo
 
 TLS session resumption is not used: a connection that has to be opened again
 makes the full handshake.
+
+**Every connection sends at once (`TCP_NODELAY`, 2026-12-17)**, held or not,
+for every request of the manager: the end of the handshake, the request's head
+and its body are small pieces, and TCP held each back until the far end had
+acknowledged the one before. At home that is nothing; over LTE with 0.96 s
+there and back a push on an open connection took 1.92 s instead of one round
+trip, seen in a capture at the server. Set when the connection is up
+(`send_at_once()`, on `HTTP_EVENT_ON_CONNECTED`): esp-tls offers no setting for
+it, and the socket does not exist sooner.
 
 ## Why a request failed (2026-11-22)
 
@@ -275,7 +296,7 @@ that fails still logs its E lines (`mbedtls_ssl_handshake returned
 warnings again: `PUT /api/logs/level {"tag":"esp-tls-mbedtls","level":"warn"}`.
 Bench: `.\test.ps1 tlsbyip`.
 
-## Auth helpers (pure, host-tested: 17 tests incl. RFC vectors, the redirect rule, the address classes, why a request failed and the rules of a connection that stays open)
+## Auth helpers (pure, host-tested: 19 tests incl. RFC vectors, the redirect rule, the address classes, why a request failed and the rules of a connection that stays open)
 
 `bearer_token` → `Authorization: Bearer …`; `basic_username/password` →
 `Authorization: Basic base64(u:p)` (own tiny base64, RFC 4648 vectors);

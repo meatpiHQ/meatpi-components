@@ -135,18 +135,6 @@ static void test_status_event_shape(void)
     TEST_ASSERT_FALSE(ev.kv[1].v.b);
 }
 
-static void test_status_edge(void)
-{
-    volatile uint8_t last = 0;
-
-    TEST_ASSERT_FALSE(event_manager_status_edge(&last, false)); /* boot: false */
-    TEST_ASSERT_TRUE(event_manager_status_edge(&last, true));
-    TEST_ASSERT_FALSE(event_manager_status_edge(&last, true));  /* a repeat    */
-    TEST_ASSERT_TRUE(event_manager_status_edge(&last, false));
-    TEST_ASSERT_FALSE(event_manager_status_edge(&last, false));
-    TEST_ASSERT_TRUE(event_manager_status_edge(&last, true));
-}
-
 static bool eval(const char *json, esp_err_t *rc, char *err, size_t len)
 {
     cJSON *w = cJSON_Parse(json);
@@ -213,8 +201,8 @@ static void test_eval_when_refusals(void)
                       em_eval_when(NULL, resolve, &out, err, sizeof(err)));
 }
 
-/* 2026-12-15: the poll and the provider's own call share one last value */
-static void test_status_observe_shared_last(void)
+/* 2026-12-15: one reader of the last value (the dispatcher's pass) */
+static void test_status_observe_single_reader(void)
 {
     bool ready = true;
 
@@ -235,20 +223,15 @@ static void test_status_observe_shared_last(void)
     TEST_ASSERT_TRUE(ready);
     TEST_ASSERT_FALSE(em_status_observe(1, &ready));          /* a repeat */
 
-    /* the first observer wins: the provider's call announced it, the poll
-       finds nothing; the other way round the same */
+    /* both directions are edges; a repeat after each is not */
     s_wifi = true;
-    TEST_ASSERT_TRUE(em_status_observe(0, &ready));           /* provider */
-    TEST_ASSERT_FALSE(em_status_observe(0, &ready));          /* the poll */
+    TEST_ASSERT_TRUE(em_status_observe(0, &ready));
+    TEST_ASSERT_TRUE(ready);
+    TEST_ASSERT_FALSE(em_status_observe(0, &ready));
     s_wifi = false;
-    TEST_ASSERT_TRUE(em_status_observe(0, &ready));           /* the poll */
+    TEST_ASSERT_TRUE(em_status_observe(0, &ready));
     TEST_ASSERT_FALSE(ready);
-    TEST_ASSERT_FALSE(em_status_observe(0, &ready));          /* provider */
-
-    /* a flap between two polls is one pair of edges, seen as they are read */
-    s_vpn = false;
-    TEST_ASSERT_TRUE(em_status_observe(1, &ready));
-    TEST_ASSERT_FALSE(ready);
+    TEST_ASSERT_FALSE(em_status_observe(0, &ready));
 
     /* the bounds */
     TEST_ASSERT_FALSE(em_status_observe(-1, &ready));
@@ -262,14 +245,62 @@ static void test_status_observe_shared_last(void)
     TEST_ASSERT_FALSE(em_status_observe(0, &ready));
 }
 
+/* a failed publish puts the old value back: the next pass finds the edge */
+static void test_status_failed_publish_is_retried(void)
+{
+    bool ready = false;
+
+    em_status_reset();
+    TEST_ASSERT_EQUAL(ESP_OK, em_status_add("wifi", "Wi-Fi", read_wifi));
+    s_wifi = true;
+    TEST_ASSERT_TRUE(em_status_observe(0, &ready));
+    TEST_ASSERT_TRUE(ready);
+    em_status_unobserve(0, ready);                  /* the publish failed */
+    TEST_ASSERT_TRUE(em_status_observe(0, &ready)); /* found again */
+    TEST_ASSERT_TRUE(ready);
+    TEST_ASSERT_FALSE(em_status_observe(0, &ready)); /* published: once */
+
+    /* a falling edge that failed to publish is retried the same way */
+    s_wifi = false;
+    TEST_ASSERT_TRUE(em_status_observe(0, &ready));
+    TEST_ASSERT_FALSE(ready);
+    em_status_unobserve(0, ready);
+    TEST_ASSERT_TRUE(em_status_observe(0, &ready));
+    TEST_ASSERT_FALSE(ready);
+    TEST_ASSERT_FALSE(em_status_observe(0, &ready));
+
+    /* an unknown index is ignored */
+    em_status_unobserve(-1, true);
+    em_status_unobserve(5, true);
+    TEST_ASSERT_FALSE(em_status_observe(0, &ready));
+}
+
+/* the hint of a provider: set by any task, taken once by the dispatcher */
+static void test_status_dirty_hint(void)
+{
+    em_status_reset();
+    TEST_ASSERT_FALSE(em_status_dirty());
+    TEST_ASSERT_FALSE(em_status_take_dirty());
+    em_status_mark_dirty();
+    em_status_mark_dirty();
+    TEST_ASSERT_TRUE(em_status_dirty());               /* a peek keeps it */
+    TEST_ASSERT_TRUE(em_status_take_dirty());
+    TEST_ASSERT_FALSE(em_status_take_dirty());         /* once per mark   */
+    TEST_ASSERT_FALSE(em_status_dirty());
+    em_status_mark_dirty();
+    em_status_reset();                                 /* a rebuilt table */
+    TEST_ASSERT_FALSE(em_status_dirty());
+}
+
 void run_status_tests(void)
 {
     RUN_TEST(test_status_register);
     RUN_TEST(test_status_refusals);
     RUN_TEST(test_status_table_full);
     RUN_TEST(test_status_event_shape);
-    RUN_TEST(test_status_edge);
-    RUN_TEST(test_status_observe_shared_last);
+    RUN_TEST(test_status_observe_single_reader);
+    RUN_TEST(test_status_failed_publish_is_retried);
+    RUN_TEST(test_status_dirty_hint);
     RUN_TEST(test_eval_when_on_status_values);
     RUN_TEST(test_eval_when_refusals);
 }

@@ -38,7 +38,7 @@ static volatile uint8_t s_on_link;
 
 static bool read_status(void)
 {
-    return s_on_link != 0;
+    return __atomic_load_n(&s_on_link, __ATOMIC_ACQUIRE) != 0;
 }
 
 void espnl_status_register(void)
@@ -52,9 +52,7 @@ espnetlink_uplink_t espnl_status_uplink(espnetlink_uplink_t uplink)
     bool on = uplink == ESPNETLINK_UPLINK_ESPNETLINK_AP ||
               uplink == ESPNETLINK_UPLINK_ESPNETLINK_USB;
 
-    if (event_manager_status_edge(&s_on_link, on))
-    {
-        event_manager_status_changed("link");
-    }
+    __atomic_store_n(&s_on_link, on ? 1 : 0, __ATOMIC_RELEASE);
+    event_manager_status_changed("link");   /* a hint; 2026-12-15 */
     return uplink;
 }

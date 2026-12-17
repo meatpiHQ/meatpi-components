@@ -162,6 +162,26 @@ static void test_validate_refusals(void)
             "status row 3 (Net): when: condition 1: no \"value\"");
 }
 
+/* 2026-12-15: a status row has no trigger event: refused at save */
+static void test_validate_refuses_trigger_conditions(void)
+{
+    refused("[" ROW("Gps", "[{\"key\":\"speed\",\"op\":\">\",\"val\":1}]", SOLID) "]",
+            "status row 1 (Gps): when: a status row reads values (${...}); "
+            "\"key\" conditions need a trigger event");
+    refused("[" ROW("a", "[]", SOLID) ","
+            ROW("Flap", "[{\"t\":true},{\"value\":\"${status.wifi}\","
+                "\"op\":\"changed\"}]", SOLID) "]",
+            "status row 2 (Flap): when: a status row reads values (${...}); "
+            "\"changed\" needs a trigger event");
+    /* a value condition with an ordinary operator is fine */
+    cJSON *ok = parse("[" ROW("Up", "[{\"value\":\"${status.wifi}\","
+                              "\"op\":\"==\",\"val\":true,\"t\":true}]", SOLID) "]");
+    char err[LM_STATUS_ERR_LEN] = "";
+
+    TEST_ASSERT_EQUAL(ESP_OK, lm_status_validate(ok, judge, err, sizeof(err)));
+    cJSON_Delete(ok);
+}
+
 static lm_status_table_t s_tab;
 
 static void load(const char *json)
@@ -333,6 +353,7 @@ void run_status_tests(void)
     RUN_TEST(test_modes);
     RUN_TEST(test_validate_accepts);
     RUN_TEST(test_validate_refusals);
+    RUN_TEST(test_validate_refuses_trigger_conditions);
     RUN_TEST(test_load);
     RUN_TEST(test_pick_order);
     RUN_TEST(test_pick_no_match_and_empty);

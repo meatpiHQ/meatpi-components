@@ -96,7 +96,7 @@ PAGES.__led=async(view)=>{
   const was=store.pending.get("led_manager");
   if(was)Object.assign(cfg,JSON.parse(JSON.stringify(was)));
   let rows=cfg.status;
-  const held=JSON.stringify(cfg0.status)+"|"+[cfg0.status_enabled,cfg0.idle_r,cfg0.idle_g,cfg0.idle_b,cfg0.idle_mode].join();
+  const held=JSON.stringify(cfg0.status)+"|"+[cfg0.status_enabled===true,cfg0.idle_r,cfg0.idle_g,cfg0.idle_b,cfg0.idle_mode].join();
   let savedKey=held,errs={},topErr="",tryUntil=0,tryShown=null,tryTimer=null;
   const adv=new Set();           /* rows whose condition is edited as JSON */
   const bad=new Set();           /* rows whose JSON does not parse (not staged) */
@@ -106,8 +106,8 @@ PAGES.__led=async(view)=>{
     if(f===null)return "A custom condition (see Advanced)";
     if(!f.length)return "Always (when no row above matches)";
     return f.map(c=>label(c.id)+" is "+(c.on?"on":"off")).join(" and ");};
-  const build=()=>({...cfg,status_enabled:cfg.status_enabled!==false,status:rows});
-  const keyOf=()=>JSON.stringify(rows)+"|"+[cfg.status_enabled,cfg.idle_r,cfg.idle_g,cfg.idle_b,cfg.idle_mode].join();
+  const build=()=>({...cfg,status_enabled:cfg.status_enabled===true,status:rows});
+  const keyOf=()=>JSON.stringify(rows)+"|"+[cfg.status_enabled===true,cfg.idle_r,cfg.idle_g,cfg.idle_b,cfg.idle_mode].join();
 
   /* ---- 1. the live preview ---- */
   const bigSw=swatch(true),liveT=h("div",{class:"big-t"}),liveWhy=h("div",{class:"why"}),liveRgb=h("div",{class:"rgb"});
@@ -123,7 +123,7 @@ PAGES.__led=async(view)=>{
     if(led.priority==="status"&&s.row>=0)return "Status row "+(s.row+1)+" - "+s.name;
     if(led.priority==="notice")return "Bluetooth pairing window open";
     if(led.priority==="status")return "Status, set by the firmware";
-    if(s.enabled===false)return "Idle colour (the status table is switched off)";
+    if(s.enabled===false)return "Status table off: idle colour shown (turn the table on in Status rows)";
     return "Idle colour (no status row matches)";}
   function paintLive(){
     if(led.priority==null){bigSw.set(120,120,120,"off");liveT.textContent="LED off";liveRgb.textContent="";}
@@ -256,7 +256,11 @@ PAGES.__led=async(view)=>{
       if(m&&rows[m[1]-1]){errs={};errs[m[1]-1]=e.message;paintRows();}
       else{topErr=e.message;paintTop();}}}
 
+  const enSw=switchCtl(cfg.status_enabled===true,v=>{cfg.status_enabled=v;stage();},{yes:"Status table on",no:"Status table off"});
+
   const rowsCard=card("Status rows","list",
+    h("div",{class:"led-idle"},h("label",{},"Status table",enSw)),
+    h("p",{class:"help",style:"margin:6px 0 10px"},"Off by default: while it is off the LED keeps the idle colour. Turn it on and the rows below decide the colour (Wi-Fi, VPN, USB and so on)."),
     h("p",{class:"help",style:"margin:0 0 10px"},"The first row from the top whose condition holds is shown. A row with no condition always matches, so it belongs last. A rule or script that sets the LED (an alert) is shown over the status."),
     topBanner,list,
     h("div",{class:"led-bar"},addBtn,restoreBtn,h("span",{class:"sp"}),dirtyChip,saveBtn),
@@ -269,9 +273,7 @@ PAGES.__led=async(view)=>{
   const idleMode=h("select",{onchange:e=>{cfg.idle_mode=e.target.value;idleSw.set(cfg.idle_r,cfg.idle_g,cfg.idle_b,cfg.idle_mode);stage();}},
     ...IDLE_MODES.map(([v,t])=>h("option",{value:v,selected:v===cfg.idle_mode},t)));
   idleSw.set(cfg.idle_r,cfg.idle_g,cfg.idle_b,cfg.idle_mode);
-  const enSw=switchCtl(cfg.status_enabled!==false,v=>{cfg.status_enabled=v;stage();},{yes:"Status table on",no:"Status table off"});
   const idleCard=card("Idle colour","sun",h("div",{class:"led-idle"},
-    h("label",{},"Status table",enSw),
     h("label",{},"Idle colour",h("span",{class:"led-look",style:"margin:0"},h("span",{style:"display:contents"},idleCol),idleSw,idleMode))),
     h("p",{class:"help",style:"margin:10px 0 0"},"The idle colour shows when no status row matches or the table is off. Rules, scripts and firmware updates still show over both."));
 

@@ -34,8 +34,6 @@
 #include "ble_manager.h"
 #include "ble_manager_private.h"
 
-static volatile uint8_t s_edge;
-
 static bool read_status(void)
 {
     return ble_manager_is_connected();
@@ -49,8 +47,6 @@ void blm_status_register(void)
 
 void blm_status_changed(void)
 {
-    if (event_manager_status_edge(&s_edge, ble_manager_is_connected()))
-    {
-        event_manager_status_changed("ble");
-    }
+    /* a hint only: the dispatcher reads and announces (2026-12-15) */
+    event_manager_status_changed("ble");
 }

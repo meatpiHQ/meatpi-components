@@ -44,6 +44,10 @@ esp_err_t lm_arbiter_set(lm_arbiter_t *a, int prio,
 
     a->occupied[prio] = true;
     a->state[prio] = *state;
+    if (prio == LED_MANAGER_PRIO_ALERT)
+    {
+        a->alert_seq++;
+    }
     return ESP_OK;
 }
 
@@ -55,6 +59,10 @@ esp_err_t lm_arbiter_clear(lm_arbiter_t *a, int prio)
     }
 
     a->occupied[prio] = false;
+    if (prio == LED_MANAGER_PRIO_ALERT)
+    {
+        a->alert_seq++;
+    }
     return ESP_OK;
 }
 
@@ -71,4 +79,51 @@ int lm_arbiter_active(const lm_arbiter_t *a, led_manager_state_t *out)
 
     *out = (led_manager_state_t){ .mode = LED_MANAGER_OFF };
     return -1;
+}
+
+/* 2026-12-15: a preview over ALERT that gives back what it found */
+esp_err_t lm_arbiter_preview_begin(lm_arbiter_t *a,
+                                   const led_manager_state_t *state,
+                                   lm_preview_t *tok)
+{
+    const int alert = LED_MANAGER_PRIO_ALERT;
+    bool showing = tok->live && tok->seq == a->alert_seq;
+    bool had = a->occupied[alert];
+    led_manager_state_t prev = a->state[alert];
+
+    if (state == NULL || (unsigned)state->mode > LED_MANAGER_BREATHE)
+    {
+        return ESP_ERR_INVALID_ARG;
+    }
+    if (showing)
+    {
+        had = tok->had;
+        prev = tok->prev;
+    }
+
+    (void)lm_arbiter_set(a, alert, state);
+    tok->live = true;
+    tok->had = had;
+    tok->prev = prev;
+    tok->seq = a->alert_seq;
+    return ESP_OK;
+}
+
+bool lm_arbiter_preview_end(lm_arbiter_t *a, lm_preview_t *tok)
+{
+    bool restore = tok->live && tok->seq == a->alert_seq;
+
+    if (restore)
+    {
+        if (tok->had)
+        {
+            (void)lm_arbiter_set(a, LED_MANAGER_PRIO_ALERT, &tok->prev);
+        }
+        else
+        {
+            (void)lm_arbiter_clear(a, LED_MANAGER_PRIO_ALERT);
+        }
+    }
+    memset(tok, 0, sizeof(*tok));
+    return restore;
 }

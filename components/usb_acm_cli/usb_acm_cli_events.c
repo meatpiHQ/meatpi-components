@@ -27,12 +27,11 @@
  *        streams NMEA) and "gps_fix" ("GPS position available": any GPS
  *        source has a live fix, in the order of the `gps_sources` setting,
  *        as GET /api/gps serves it). Both are cache reads: no USB, no
- *        blocking. The edges come from the places that change them: attach,
- *        detach, the first NMEA sentence, and the fix cache's one writer.
- *        A fix of the link or the car (the other sources) that comes or
- *        goes does not pass through here: the value is right whenever it
- *        is read, the event follows with the next USB change. Publishing
- *        never blocks.
+ *        blocking. The places that change them leave a hint (attach,
+ *        detach, the first NMEA sentence, the fix cache's one writer); the
+ *        event_manager pass reads both and announces an edge, so a fix of
+ *        the link or the car (the other sources) that comes, goes or ages
+ *        out is announced by the next pass too. A hint never blocks.
  */
 #include <string.h>
 
@@ -40,9 +39,6 @@
 
 #include "usb_acm_cli.h"
 #include "usb_acm_cli_private.h"
-
-static volatile uint8_t s_gps_edge;
-static volatile uint8_t s_fix_edge;
 
 static bool read_usb_gps(void)
 {
@@ -66,12 +62,7 @@ void usb_acm_cli_events_register(void)
 
 void usb_acm_cli_events_changed(void)
 {
-    if (event_manager_status_edge(&s_gps_edge, read_usb_gps()))
-    {
-        event_manager_status_changed("usb_gps");
-    }
-    if (event_manager_status_edge(&s_fix_edge, read_gps_fix()))
-    {
-        event_manager_status_changed("gps_fix");
-    }
+    /* hints only: the dispatcher reads both and announces (2026-12-15) */
+    event_manager_status_changed("usb_gps");
+    event_manager_status_changed("gps_fix");
 }

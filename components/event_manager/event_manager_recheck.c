@@ -42,6 +42,13 @@ void em_recheck_pass(void)
     char again[EM_NAME_LEN];
     int64_t since_us = 0;
 
+    /* the hint is cleared here whatever the mode: an edge that happened asleep
+       is found by the first pass awake (the last value did not move) */
+    if (em_asleep_mode(NULL) != EVENT_MANAGER_AWAKE)
+    {
+        (void)em_status_take_dirty();
+    }
+
     /* not while the unit sleeps or is awake only to send: a rule without
        `asleep` is not looked at then, and one with it has no undo. A
        request to apply again waits for the unit to be awake too (it is

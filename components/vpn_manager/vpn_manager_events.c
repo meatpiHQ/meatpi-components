@@ -77,9 +77,7 @@ void vpn_events_state(bool connected, bool paused, const char *network)
     ev.kv[2] = em_kv_str("network", network != NULL ? network : "");
     ev.n = 3;
     (void)event_manager_publish(&ev);
-    /* status.changed {id:vpn} on a real edge only (2026-12-15) */
-    if (event_manager_status_edge(&s_connected, connected))
-    {
-        event_manager_status_changed("vpn");
-    }
+    /* the "vpn" status: keep the state, leave a hint (2026-12-15) */
+    __atomic_store_n(&s_connected, connected ? 1 : 0, __ATOMIC_RELEASE);
+    event_manager_status_changed("vpn");
 }

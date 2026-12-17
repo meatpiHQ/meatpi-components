@@ -121,7 +121,7 @@ heap.
 ## Testing
 
 Host suite (`host_test/`, 16 tests; the status providers are glue over
-`event_manager_status_edge()`, tested in event_manager): the pure `usb_acm_gps_parse`, the
+`event_manager_status_changed()`, a hint, tested in event_manager): the pure `usb_acm_gps_parse`, the
 `gps -p -j` → fix mapping incl. the `"lat"` vs `"cached_lat"` quote
 disambiguation and the "valid:false → not a fix, cached position not
 adopted" rule; the NMEA reader (2026-10-07): GGA then RMC = a fix with
@@ -158,8 +158,8 @@ publish path run on real hardware.
 streams NMEA; `gps_fix` ("GPS position available") is true while any GPS source
 has a live fix, in the order of the `gps_sources` setting (what `GET /api/gps`
 serves; a cache read). Values `${status.usb_gps}` / `${status.gps_fix}`, event
-`status.changed {id, ready}` (event_manager README). Edges: attach, detach, the
-first NMEA sentence, and the fix cache's one writer. A fix of the link or the
-car that comes or goes does not pass through here: the value is right whenever
-it is read, the event follows the next USB change (a fix aging out between two
-USB changes is read, not announced). New requirement: `event_manager`.
+`status.changed {id, ready}` (event_manager README). Hints: attach, detach, the
+first NMEA sentence, and the fix cache's one writer; the call leaves a hint only,
+the dispatcher's pass reads both providers and announces the edge (event_manager
+README), so a fix of the link or the car that comes or goes, or one that ages
+out, is announced by the next pass too. New requirement: `event_manager`.

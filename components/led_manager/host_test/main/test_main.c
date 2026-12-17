@@ -126,6 +126,109 @@ static void test_every_mode_is_taken(void)
                       lm_arbiter_set(&s_a, LED_MANAGER_PRIO_ALERT, &bad));
 }
 
+/* 2026-12-15: a timed preview over ALERT gives back what it found */
+static bool alert_is(const led_manager_state_t *want)
+{
+    led_manager_state_t out;
+
+    return lm_arbiter_active(&s_a, &out) == LED_MANAGER_PRIO_ALERT &&
+           out.mode == want->mode && out.r == want->r && out.g == want->g &&
+           out.b == want->b;
+}
+
+static void test_preview_over_nothing(void)
+{
+    lm_preview_t tok = { 0 };
+    led_manager_state_t out;
+
+    lm_arbiter_set(&s_a, LED_MANAGER_PRIO_IDLE, &BLUE);
+    TEST_ASSERT_EQUAL(ESP_OK, lm_arbiter_preview_begin(&s_a, &GREEN, &tok));
+    TEST_ASSERT_TRUE(alert_is(&GREEN));
+    TEST_ASSERT_TRUE(lm_arbiter_preview_end(&s_a, &tok));
+    TEST_ASSERT_EQUAL_INT(LED_MANAGER_PRIO_IDLE, lm_arbiter_active(&s_a, &out));
+    TEST_ASSERT_FALSE(tok.live);
+    TEST_ASSERT_FALSE(lm_arbiter_preview_end(&s_a, &tok)); /* spent */
+}
+
+static void test_preview_restores_existing_alert(void)
+{
+    lm_preview_t tok = { 0 };
+
+    lm_arbiter_set(&s_a, LED_MANAGER_PRIO_ALERT, &RED_FAST);
+    TEST_ASSERT_EQUAL(ESP_OK, lm_arbiter_preview_begin(&s_a, &GREEN, &tok));
+    TEST_ASSERT_TRUE(alert_is(&GREEN));
+    TEST_ASSERT_TRUE(lm_arbiter_preview_end(&s_a, &tok));
+    TEST_ASSERT_TRUE(alert_is(&RED_FAST));
+}
+
+static void test_preview_alert_set_meanwhile_survives(void)
+{
+    lm_preview_t tok = { 0 };
+
+    lm_arbiter_set(&s_a, LED_MANAGER_PRIO_ALERT, &RED_FAST);
+    lm_arbiter_preview_begin(&s_a, &GREEN, &tok);
+    lm_arbiter_set(&s_a, LED_MANAGER_PRIO_ALERT, &BLUE);
+    TEST_ASSERT_FALSE(lm_arbiter_preview_end(&s_a, &tok));
+    TEST_ASSERT_TRUE(alert_is(&BLUE));
+}
+
+static void test_preview_alert_cleared_meanwhile_stays_cleared(void)
+{
+    lm_preview_t tok = { 0 };
+    led_manager_state_t out;
+
+    lm_arbiter_set(&s_a, LED_MANAGER_PRIO_ALERT, &RED_FAST);
+    lm_arbiter_set(&s_a, LED_MANAGER_PRIO_IDLE, &BLUE);
+    lm_arbiter_preview_begin(&s_a, &GREEN, &tok);
+    lm_arbiter_clear(&s_a, LED_MANAGER_PRIO_ALERT);
+    TEST_ASSERT_FALSE(lm_arbiter_preview_end(&s_a, &tok));
+    TEST_ASSERT_EQUAL_INT(LED_MANAGER_PRIO_IDLE, lm_arbiter_active(&s_a, &out));
+}
+
+static void test_preview_back_to_back(void)
+{
+    lm_preview_t tok = { 0 };
+    led_manager_state_t out;
+
+    /* a second preview over a showing one keeps the first's saved layer */
+    lm_arbiter_set(&s_a, LED_MANAGER_PRIO_ALERT, &RED_FAST);
+    lm_arbiter_preview_begin(&s_a, &GREEN, &tok);
+    lm_arbiter_preview_begin(&s_a, &BLUE, &tok);
+    TEST_ASSERT_TRUE(alert_is(&BLUE));
+    TEST_ASSERT_TRUE(lm_arbiter_preview_end(&s_a, &tok));
+    TEST_ASSERT_TRUE(alert_is(&RED_FAST));
+
+    /* ... and over no alert: the end leaves none (not the first preview) */
+    lm_arbiter_clear(&s_a, LED_MANAGER_PRIO_ALERT);
+    lm_arbiter_set(&s_a, LED_MANAGER_PRIO_IDLE, &BLUE);
+    lm_arbiter_preview_begin(&s_a, &GREEN, &tok);
+    lm_arbiter_preview_begin(&s_a, &RED_FAST, &tok);
+    TEST_ASSERT_TRUE(lm_arbiter_preview_end(&s_a, &tok));
+    TEST_ASSERT_EQUAL_INT(LED_MANAGER_PRIO_IDLE, lm_arbiter_active(&s_a, &out));
+
+    /* a preview after another alert replaced the first one saves THAT alert */
+    lm_arbiter_preview_begin(&s_a, &GREEN, &tok);
+    lm_arbiter_set(&s_a, LED_MANAGER_PRIO_ALERT, &RED_FAST);
+    lm_arbiter_preview_begin(&s_a, &BLUE, &tok);
+    TEST_ASSERT_TRUE(lm_arbiter_preview_end(&s_a, &tok));
+    TEST_ASSERT_TRUE(alert_is(&RED_FAST));
+}
+
+static void test_preview_refuses_a_bad_state(void)
+{
+    lm_preview_t tok = { 0 };
+    led_manager_state_t bad =
+        { .mode = (led_manager_mode_t)(LED_MANAGER_BREATHE + 1) };
+
+    lm_arbiter_set(&s_a, LED_MANAGER_PRIO_ALERT, &RED_FAST);
+    TEST_ASSERT_EQUAL(ESP_ERR_INVALID_ARG,
+                      lm_arbiter_preview_begin(&s_a, &bad, &tok));
+    TEST_ASSERT_EQUAL(ESP_ERR_INVALID_ARG,
+                      lm_arbiter_preview_begin(&s_a, NULL, &tok));
+    TEST_ASSERT_FALSE(tok.live);
+    TEST_ASSERT_TRUE(alert_is(&RED_FAST));      /* untouched */
+}
+
 void run_status_tests(void);
 
 void app_main(void)
@@ -138,6 +241,12 @@ void app_main(void)
     RUN_TEST(test_replace_in_place);
     RUN_TEST(test_bounds);
     RUN_TEST(test_every_mode_is_taken);
+    RUN_TEST(test_preview_over_nothing);
+    RUN_TEST(test_preview_restores_existing_alert);
+    RUN_TEST(test_preview_alert_set_meanwhile_survives);
+    RUN_TEST(test_preview_alert_cleared_meanwhile_stays_cleared);
+    RUN_TEST(test_preview_back_to_back);
+    RUN_TEST(test_preview_refuses_a_bad_state);
     run_status_tests();
     UNITY_END();
 }

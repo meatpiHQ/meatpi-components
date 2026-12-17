@@ -71,14 +71,19 @@ it is built in).
 Settings (reboot-to-apply, like every setting; no version bump, the manager
 fills the two new keys with their defaults):
 
-- `status_enabled` (bool, true): the table is looked at. Off: no pass runs, the
-  idle colour shows.
+- `status_enabled` (bool, **false**, opt-in): the table is looked at. Off (the
+  default): no pass runs, the idle colour shows, as before the table existed.
+  Why off: the default table ends in an always-true "Offline" row, so with the
+  table on the STATUS layer is always occupied: `idle_r/g/b` would never show
+  again and an AP-only or Bluetooth-only unit would blink red for ever after an
+  upgrade. Turning it on is one switch (Status LED page), and the four rows are
+  already there.
 - `status` (array, at most 8 rows, in this order): `{name (1..24 characters),
   when, r, g, b (0..255), mode (solid|blink_slow|blink_fast|breathe|off)}`.
   `when` is a rule's `when` array (`[{"value":"${status.wifi}","op":"==",
   "val":true}]`, all must hold; `[]` always holds).
 
-Defaults, so it works with no rules: "Online" (Wi-Fi and VPN) green solid;
+Default rows (used once the table is switched on): "Online" (Wi-Fi and VPN) green solid;
 "Wi-Fi, no VPN" orange slow blink; "USB device" green slow blink; "Offline"
 (always) red fast blink.
 
@@ -97,7 +102,10 @@ shown by `GET /api/led`. A set that did not reach the chip is tried again on the
 next pass.
 
 **Validation** (`on_validate`, the settings save): a refusal names the row and
-the problem, for example `status row 2 (Wi-Fi, no VPN): r must be 0..255`,
+the problem. A row reads values and has no trigger event, so a `key` condition
+and `op:"changed"` are refused (`status row 2 (Name): when: a status row reads
+values (${...}); "key" conditions need a trigger event`, and `... "changed"
+needs a trigger event`); for example `status row 2 (Wi-Fi, no VPN): r must be 0..255`,
 `status row 3 (Net): when: <the parser's error>`, `status row 1: name must be
 1..24 characters`, `status holds at most 8 rows`; the other sentences are in
 `host_test/main/test_status.c`. The save runs the `when` parser (about 3 KB of
@@ -113,18 +121,23 @@ the STATUS entry stays in the arbiter and `led_manager_start()` shows what the
 table says at once after the wake. The table needs no clearing on sleep.
 
 **Try a colour.** `POST /api/led/try` shows a colour at the ALERT priority for
-1..10 seconds and then lets go, unless the ALERT slot was set or cleared by
-anything else meanwhile: every set/clear of ALERT bumps a counter and the
-preview lets go only when the counter is still the one its own set returned
-(`lm_alert_set_owned` / `lm_alert_clear_if`). The end is handled by the same
-task. A second try replaces the first.
+1..10 seconds and then gives back what the layer held (2026-12-15): an alert a
+rule or script had set comes back; one set or cleared during the preview stays as
+it was left. The save and restore live in the PURE arbiter:
+`lm_arbiter_preview_begin(a, state, &tok)` saves the ALERT layer's occupied flag
+and state and shows the preview; `lm_arbiter_preview_end(a, &tok)` restores them
+only while the arbiter's ALERT sequence (bumped by every ALERT set or clear) is
+still the one the preview left, otherwise it leaves the newer alert. A second try
+over a preview that is still showing keeps the first one's saved layer, so the end
+restores the real alert and not the earlier preview. The end is handled by the
+same task, under the table's lock.
 
 The page for all of this is **Status LED** in the web UI (`web_ui_v2`).
 
 ## Files
 
 - `led_manager.c`: lifecycle, settings, mutex-serialized API.
-- `led_manager_policy.c`: PURE arbiter (host-tested, 7 tests).
+- `led_manager_policy.c`: PURE arbiter (host-tested, 13 tests with the preview).
 - `led_manager_status_core.c` / `.h`: PURE status table: validation and its
   sentences, load, pick, decide, the body of `POST /api/led/try`.
 - `led_manager_status.c`: the glue: the task, the observer, the preview, the
@@ -167,14 +180,17 @@ be 1..10`; 503 when the LED is not running.
 
 ## Tests
 
-Host (`host_test/`, `.\test.ps1 host led_manager`): 16 tests since 2026-12-15.
-The arbiter (7, see `host_test/README.md`) and the status table
-(`test_status.c`, 9): the modes by name, a valid table (the limits: 8 rows, a
+Host (`host_test/`, `.\test.ps1 host led_manager`): 23 tests since 2026-12-15.
+The arbiter (7, see `host_test/README.md`), the ALERT preview (6: over no alert,
+over an existing alert it is restored, an alert set during it survives, an alert
+cleared during it stays cleared, back-to-back previews restore the real alert,
+a bad state is refused and changes nothing) and the status table
+(`test_status.c`, 10): the modes by name, a valid table (the limits: 8 rows, a
 24-character name), every refusal with its exact sentence (not an array, a row
 that is not an object, more than 8 rows, a name that is empty, 25 characters or
 missing, r g b below 0, above 255, a fraction, a string or missing, an unknown or
 missing mode, a `when` that is not an array, a `when` the parser refuses with its
-sentence), the load and a reload, the pick (top to bottom, an always row, the
+sentence, a `key` condition and `changed` with theirs), the load and a reload, the pick (top to bottom, an always row, the
 first wins), no match and no rows, a bad row skipped with its error kept, the
 decision for the arbiter (set, keep, clear once, a changed colour, a set that
 did not reach the chip), and the body of `POST /api/led/try` (defaults, the

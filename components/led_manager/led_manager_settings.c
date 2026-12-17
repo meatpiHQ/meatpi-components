@@ -46,8 +46,10 @@ static const settings_field_t FIELDS[] =
     /* 2026-12-15: the status table. Rows top to bottom, the first whose
        `when` holds is shown at the STATUS layer (led_manager_status.c); the
        shape is checked by on_validate (rows hold a nested `when` array). A
-       key added with a default: no version bump (the manager fills it). */
-    SETTINGS_BOOL("status_enabled", true),
+       key added with a default: no version bump (the manager fills it).
+       Off by default (opt-in): the "Offline" row holds always, so an enabled
+       table would take the idle colour away from every existing unit. */
+    SETTINGS_BOOL("status_enabled", false),
     SETTINGS_ARRAY_ANY("status", 8, SETTINGS_JSON([
         {"name":"Online","when":[
             {"value":"${status.wifi}","op":"==","val":true},

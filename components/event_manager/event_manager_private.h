@@ -421,7 +421,7 @@ typedef struct
     char             id[EM_STATUS_ID_LEN];
     char             label[EM_STATUS_LABEL_LEN];
     em_status_read_t read;
-    volatile uint8_t last;   /* the value last announced or polled; shared */
+    uint8_t          last;   /* the value last announced; the dispatcher's only */
 } em_status_t;
 
 /** The table (append-only; ids unique). Same results as the public call, minus
@@ -432,18 +432,28 @@ const em_status_t *em_status_at(int i);               /* NULL past the end */
 const em_status_t *em_status_find(const char *id);    /* NULL when unknown */
 int em_status_index(const char *id);                  /* -1 when unknown   */
 
-/** One shared last value per provider (2026-12-15): read provider @p i now into
- *  @p ready; true when it differs from the last value seen, by the poll or by
- *  the provider's own call, whichever came first, so an edge is announced once.
- *  An unknown index: false. */
+/** The poll's edge logic (2026-12-15), dispatcher only: read provider @p i
+ *  now into @p ready and remember it; true when it differs from the last value
+ *  announced. An unknown index: false. When the announcement then fails (the
+ *  queue is not taking events), em_status_unobserve() puts the old value back
+ *  so the next pass finds the edge again. */
 bool em_status_observe(int i, bool *ready);
+void em_status_unobserve(int i, bool ready);
+
+/** The hint a provider leaves (event_manager_status_changed): any task. The
+ *  dispatcher takes it (true once per mark) and looks at every provider. */
+void em_status_mark_dirty(void);
+bool em_status_dirty(void);        /* peek, for the dispatcher's wait loop */
+bool em_status_take_dirty(void);
 void em_status_reset(void);                           /* host tests only   */
 
 /** status.changed {id, ready} */
 void em_status_fill(em_event_t *ev, const char *id, bool ready);
 
-/** The dispatcher's once-a-second pass: every provider whose reading differs
- *  from the last one seen publishes status.changed (event_manager_status.c). */
+/** The dispatcher's pass (once a second, or at once after a provider's hint):
+ *  every provider whose reading differs from the last one announced publishes
+ *  status.changed and tells the observer. The ONLY place that reads, compares
+ *  and publishes (event_manager_status.c). */
 void em_status_poll(void);
 
 /** Declare the status.changed source and the status. value prefix

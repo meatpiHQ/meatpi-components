@@ -2359,7 +2359,10 @@ led_manager README ("Status table").
   A row whose condition the firmware cannot read shows its error
   (`status.error_rows`). The Automate rule builder's condition editor lives inside
   the Events page and cannot be called from a chunk, so this page has its own.
-- **Idle colour** and the **status table** switch (`status_enabled`).
+- The **status table** switch (`status_enabled`) at the top of the rows card, with a
+  one-line explanation: the table is OFF by default (2026-12-15, so an upgrade
+  keeps the idle colour); while it is off the live preview says "Status table off:
+  idle colour shown". The **idle colour** has its own card.
 - **Add row** (at most 8; a new row goes above a last "always" row), **Restore
   defaults** (the four rows the firmware ships) and **Save**.
 - **How it saves**: the settings of `led_manager` apply after a restart like every

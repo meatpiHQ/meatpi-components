@@ -83,6 +83,34 @@ static void prefix(char *out, size_t len, int row, const cJSON *name)
     }
 }
 
+/* A row reads live values only: there is no trigger event in the table, so a
+   `key` condition (a trigger field) or `changed` could never hold (2026-12-15).
+   The sentence is written into @p err; false when the row has none of them. */
+static bool when_needs_trigger(const cJSON *when, const char *pre, char *err,
+                               size_t err_len)
+{
+    const cJSON *c = NULL;
+
+    cJSON_ArrayForEach(c, when)
+    {
+        const cJSON *op = cJSON_GetObjectItemCaseSensitive(c, "op");
+
+        if (cJSON_GetObjectItemCaseSensitive(c, "key") != NULL)
+        {
+            snprintf(err, err_len, "%swhen: a status row reads values "
+                     "(${...}); \"key\" conditions need a trigger event", pre);
+            return true;
+        }
+        if (cJSON_IsString(op) && strcmp(op->valuestring, "changed") == 0)
+        {
+            snprintf(err, err_len, "%swhen: a status row reads values "
+                     "(${...}); \"changed\" needs a trigger event", pre);
+            return true;
+        }
+    }
+    return false;
+}
+
 static esp_err_t validate_row(const cJSON *item, int row, lm_when_fn judge,
                               char *err, size_t err_len)
 {
@@ -121,6 +149,10 @@ static esp_err_t validate_row(const cJSON *item, int row, lm_when_fn judge,
     {
         snprintf(err, err_len, "%swhen must be an array of conditions ([] = "
                  "always)", pre);
+        return ESP_ERR_INVALID_ARG;
+    }
+    if (when_needs_trigger(when, pre, err, err_len))
+    {
         return ESP_ERR_INVALID_ARG;
     }
     why[0] = '\0';

@@ -41,12 +41,37 @@ typedef struct
 {
     bool                occupied[LED_MANAGER_PRIO_COUNT];
     led_manager_state_t state[LED_MANAGER_PRIO_COUNT];
+    uint32_t            alert_seq; /* bumped by every set/clear of ALERT */
 } lm_arbiter_t;
+
+/** A timed preview over the ALERT layer (2026-12-15): what the layer held
+ *  before it (saved) and the sequence the preview itself left behind. Zero
+ *  = no preview. */
+typedef struct
+{
+    bool                live;
+    bool                had;        /* ALERT was occupied before the preview */
+    led_manager_state_t prev;       /* ... with this state                   */
+    uint32_t            seq;        /* alert_seq right after the preview set */
+} lm_preview_t;
 
 void lm_arbiter_reset(lm_arbiter_t *a);
 esp_err_t lm_arbiter_set(lm_arbiter_t *a, int prio,
                          const led_manager_state_t *state);
 esp_err_t lm_arbiter_clear(lm_arbiter_t *a, int prio);
+
+/** Show @p state at ALERT as a preview. Saves what ALERT held, unless @p tok is
+ *  still a live preview that is showing (a second preview over the first keeps
+ *  the first's saved layer, so the end restores the real alert and not the
+ *  earlier preview). ESP_ERR_INVALID_ARG: bad state (nothing changed). */
+esp_err_t lm_arbiter_preview_begin(lm_arbiter_t *a,
+                                   const led_manager_state_t *state,
+                                   lm_preview_t *tok);
+
+/** End the preview: restore the saved ALERT layer only when no other ALERT set
+ *  or clear happened since; otherwise leave the newer alert as it is. Returns
+ *  true when it restored. The token is spent either way. */
+bool lm_arbiter_preview_end(lm_arbiter_t *a, lm_preview_t *tok);
 
 /** Highest occupied indication; returns its priority, or -1 when none
  *  (out gets LED_MANAGER_OFF). */
@@ -87,13 +112,14 @@ void lm_status_pause(void);    /* the LED is off (sleep): no more once-a-second 
 /** The `status` object of GET /api/led: {enabled, row, name, error_rows}. */
 cJSON *lm_status_json(void);
 
-/** POST /api/led/try: show @p st at the ALERT layer for @p seconds, then let
- *  go, unless another ALERT was set meanwhile. ESP_ERR_INVALID_STATE: the LED
+/** POST /api/led/try: show @p st at the ALERT layer for @p seconds, then give
+ *  back what the layer held (an existing alert comes back; one set or cleared
+ *  meanwhile stays as it is). ESP_ERR_INVALID_STATE: the LED
  *  is not running. */
 esp_err_t lm_status_try(const led_manager_state_t *st, int seconds);
 
-/* ALERT ownership (led_manager.c): every set/clear of the ALERT layer bumps a
- * counter; the owned set returns it, the clear lets go only if it is still the
- * same, so a timed preview never removes an alert a rule or script set later. */
-esp_err_t lm_alert_set_owned(const led_manager_state_t *st, uint32_t *token);
-esp_err_t lm_alert_clear_if(uint32_t token);
+/* ALERT preview (led_manager.c): the pure arbiter saves and restores the layer
+ * (lm_arbiter_preview_*); these take the lock and apply the result. */
+esp_err_t lm_alert_preview_begin(const led_manager_state_t *st,
+                                 lm_preview_t *tok);
+void lm_alert_preview_end(lm_preview_t *tok);

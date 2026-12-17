@@ -23,8 +23,9 @@
 /**
  * @file event_manager_status_core.c
  * @brief The status providers' table, the pure part (2026-12-15): ids,
- *        labels, readers, the `status.changed` event's shape and the edge
- *        helper the providers use so that only a real change is announced.
+ *        labels, readers, the `status.changed` event's shape, the edge logic
+ *        of the poll (one reader of the last value: the dispatcher) and the
+ *        "look again" hint a provider leaves.
  *        Host-tested (host_test/main/test_status.c).
  *
  * The table is written at init (components register in their init) and only
@@ -34,10 +35,14 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "esp_attr.h"
+
 #include "event_manager_private.h"
 
-static em_status_t s_tab[EM_STATUS_MAX];
+/* PSRAM like the sibling registries (the host build defines the attribute away) */
+static em_status_t s_tab[EM_STATUS_MAX] EXT_RAM_BSS_ATTR;
 static int s_n;
+static volatile uint8_t s_dirty; /* a provider said "look again"; internal: one byte */
 
 static bool id_ok(const char *id)
 {
@@ -128,17 +133,43 @@ bool em_status_observe(int i, bool *ready)
     }
 
     bool now = s_tab[i].read();
+    bool edge = (s_tab[i].last != 0) != now;
 
     if (ready != NULL)
     {
         *ready = now;
     }
-    return event_manager_status_edge(&s_tab[i].last, now);
+    s_tab[i].last = now ? 1 : 0;
+    return edge;
+}
+
+void em_status_unobserve(int i, bool ready)
+{
+    if (i >= 0 && i < em_status_count())
+    {
+        s_tab[i].last = ready ? 0 : 1;   /* what it was before the edge */
+    }
+}
+
+void em_status_mark_dirty(void)
+{
+    __atomic_store_n(&s_dirty, 1, __ATOMIC_RELEASE);
+}
+
+bool em_status_dirty(void)
+{
+    return __atomic_load_n(&s_dirty, __ATOMIC_ACQUIRE) != 0;
+}
+
+bool em_status_take_dirty(void)
+{
+    return __atomic_exchange_n(&s_dirty, 0, __ATOMIC_ACQ_REL) != 0;
 }
 
 void em_status_reset(void)
 {
     __atomic_store_n(&s_n, 0, __ATOMIC_RELEASE);
+    s_dirty = 0;
 }
 
 void em_status_fill(em_event_t *ev, const char *id, bool ready)
@@ -153,11 +184,4 @@ void em_status_fill(em_event_t *ev, const char *id, bool ready)
     ev->kv[1].type = EM_VAL_BOOL;
     ev->kv[1].v.b = ready;
     ev->n = 2;
-}
-
-bool event_manager_status_edge(volatile uint8_t *last, bool now)
-{
-    uint8_t n = now ? 1 : 0;
-
-    return __atomic_exchange_n(last, n, __ATOMIC_ACQ_REL) != n;
 }

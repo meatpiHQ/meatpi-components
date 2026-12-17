@@ -125,7 +125,6 @@ static em_out_t publish_output(void)
 /* the "mqtt" status (2026-12-15): the broker connection, as the client
  * reports it; the flag itself lives in mqtt_manager.c */
 static volatile bool *s_flag;
-static volatile uint8_t s_edge;
 
 static bool read_status(void)
 {
@@ -136,10 +135,7 @@ void mm_events_connection(volatile bool *flag, bool up)
 {
     s_flag = flag;
     *flag = up;
-    if (event_manager_status_edge(&s_edge, up))
-    {
-        event_manager_status_changed("mqtt");
-    }
+    event_manager_status_changed("mqtt");   /* a hint; 2026-12-15 */
 }
 
 void mm_events_register(void)

@@ -53,13 +53,13 @@
 static lm_status_table_t s_tab EXT_RAM_BSS_ATTR;
 static lm_status_shown_t s_shown = { .row = -1 };
 static int s_pick = -1;           /* the row that holds, shown or not */
-static bool s_enabled = true;     /* `status_enabled`, boot-applied */
+static bool s_enabled;            /* `status_enabled` (default off), boot-applied */
 static bool s_active;             /* the LED runs (not stopped for sleep) */
 
-/* a timed preview: when it ends and which ALERT it owns */
+/* a timed preview: when it ends and what the ALERT layer held before it */
 static bool s_try_pending;
 static int64_t s_try_deadline_us;
-static uint32_t s_try_token;
+static lm_preview_t s_try_tok;
 
 static SemaphoreHandle_t s_lock;
 static StaticSemaphore_t s_lock_buf;       /* internal: FreeRTOS object */
@@ -85,7 +85,7 @@ esp_err_t lm_status_apply(const cJSON *settings)
     const cJSON *rows = cJSON_GetObjectItemCaseSensitive(settings, "status");
 
     xSemaphoreTake(s_lock, portMAX_DELAY);
-    s_enabled = !cJSON_IsFalse(en);
+    s_enabled = cJSON_IsTrue(en);   /* opt-in: absent = off (2026-12-15) */
 
     esp_err_t err = lm_status_load(&s_tab, rows);
 
@@ -138,24 +138,18 @@ static int64_t try_left_ms(void)
     return left;
 }
 
+/* the preview is over: give back the ALERT layer it found. Under the table
+   lock, so a new preview cannot slip in between the check and the end (lock
+   order: table, then the LED's; the LED's never calls back here) */
 static void try_expire(void)
 {
-    uint32_t token = 0;
-    bool due = false;
-
     xSemaphoreTake(s_lock, portMAX_DELAY);
     if (s_try_pending && esp_timer_get_time() >= s_try_deadline_us)
     {
         s_try_pending = false;
-        token = s_try_token;
-        due = true;
+        lm_alert_preview_end(&s_try_tok);
     }
     xSemaphoreGive(s_lock);
-
-    if (due)
-    {
-        (void)lm_alert_clear_if(token);
-    }
 }
 
 static void status_task(void *arg)
@@ -213,27 +207,27 @@ void lm_status_pause(void)
 
 esp_err_t lm_status_try(const led_manager_state_t *st, int seconds)
 {
-    uint32_t token;
-
     if (s_task == NULL || !s_active)
     {
         return ESP_ERR_INVALID_STATE;
     }
 
-    esp_err_t err = lm_alert_set_owned(st, &token);
-
-    if (err != ESP_OK)
-    {
-        return err;
-    }
-
     xSemaphoreTake(s_lock, portMAX_DELAY);
-    s_try_pending = true;
-    s_try_token = token;
-    s_try_deadline_us = esp_timer_get_time() + (int64_t)seconds * 1000000;
+
+    /* a second preview over a running one keeps what the first found */
+    esp_err_t err = lm_alert_preview_begin(st, &s_try_tok);
+
+    if (err == ESP_OK)
+    {
+        s_try_pending = true;
+        s_try_deadline_us = esp_timer_get_time() + (int64_t)seconds * 1000000;
+    }
     xSemaphoreGive(s_lock);
-    wake();
-    return ESP_OK;
+    if (err == ESP_OK)
+    {
+        wake();
+    }
+    return err;
 }
 
 /* ---- GET /api/led: the status object ----------------------------------------------- */

@@ -293,25 +293,23 @@ esp_err_t event_manager_register_status(const char *id, const char *label,
                                         em_status_read_t read);
 
 /**
- * The provider calls this on an EDGE: publishes `status.changed {id, ready}`
- * (ready as the provider reads it now), the one event a rule can trigger on for
- * every provider. The dispatcher also polls every provider once a second and
- * announces a change the provider did not call in; both share one last value,
- * so an edge is announced once (2026-12-15). An unknown id is ignored. Any
- * task, never blocks.
+ * The provider calls this on an edge, from any task or callback: it only sets a
+ * hint and returns (no read, no event, no stack to speak of). The dispatcher
+ * looks at every provider once a second, and within about half a second after
+ * a hint, compares each with what it announced last and publishes
+ * `status.changed {id, ready}` for the ones that differ: the one event a rule
+ * can trigger on for every provider. One reader, one announcer: an edge is
+ * announced once, and one whose publish failed (events stopped or asleep) is
+ * announced again at the next pass (2026-12-15). An unknown id is ignored.
  */
 void event_manager_status_changed(const char *id);
 
 /**
  * One observer (the LED's status table) is called after every announced edge,
- * from the task that saw it (a provider's, or the dispatcher's once-a-second
- * poll): it must only wake something up. NULL clears it. Set at init.
+ * from the dispatcher's pass: it must only wake something up. NULL clears it.
+ * Set at init.
  */
 void event_manager_set_status_observer(void (*fn)(void));
-
-/** Edge helper: remember @p now in @p last (start value 0 = false), true
- *  when it differs from what was there. Atomic, any task. */
-bool event_manager_status_edge(volatile uint8_t *last, bool now);
 
 /**
  * Evaluate a rule's `when` array (the same JSON as in a rule: conditions on

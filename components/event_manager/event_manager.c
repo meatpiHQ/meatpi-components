@@ -512,7 +512,7 @@ static void dispatcher_task(void *arg)
 
         int64_t now = esp_timer_get_time();
 
-        if (now - last_check_us >= EM_RECHECK_US)
+        if (now - last_check_us >= EM_RECHECK_US || em_status_dirty())
         {
             last_check_us = now;
             em_recheck_pass();

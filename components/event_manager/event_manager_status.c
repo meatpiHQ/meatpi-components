@@ -39,14 +39,16 @@
  * would race the other declarers. Publishing copies into the queue and never
  * blocks: any task, not ISRs.
  *
- * Edges (2026-12-15): the dispatcher's once-a-second pass reads every provider
- * (em_status_poll) and announces what differs from the last reading, so a
- * provider with no change callback (a fix that ages out, a link or car source)
- * is announced too, and the state after boot is defined (a provider that is on
- * at boot announces its first reading). One last value per provider is shared
- * with the provider's own event_manager_status_changed(): the first to see an
- * edge announces it, the other adds nothing. An observer (the LED) is told after
- * each announced edge.
+ * Edges (2026-12-15): ONE writer. The dispatcher's pass (once a second, and
+ * within half a second after a provider's event_manager_status_changed hint)
+ * reads every provider (em_status_poll) and announces what differs from the
+ * last value it announced, so a provider with no change callback (a fix that
+ * ages out, a link or car source) is announced too, and the state after boot
+ * is defined (a provider that is on at boot announces its first reading). The
+ * provider's call only sets a hint: it never reads, compares or publishes, so
+ * it cannot race the pass and puts nothing on its caller's stack. A publish
+ * that fails restores the old last value: the next pass announces the edge. The
+ * observer (the LED) is told after each announced edge.
  */
 #include <stdio.h>
 #include <string.h>
@@ -103,9 +105,20 @@ void event_manager_set_status_observer(void (*fn)(void))
     s_observer = fn;
 }
 
-/* announce provider @p i if its reading changed since the last one seen. One
-   last value per provider is shared by the provider's own call and the poll:
-   whoever sees the edge first publishes it, the other finds nothing to say */
+/* a provider says "look again": a hint and nothing else. The read, the
+   comparison and the publish belong to the dispatcher's pass (em_status_poll)
+   alone, so two tasks never race on the last value and no provider callback
+   (the Wi-Fi event task, the NimBLE host) carries an event on its stack */
+void event_manager_status_changed(const char *id)
+{
+    if (em_status_index(id) >= 0)
+    {
+        em_status_mark_dirty();
+    }
+}
+
+/* dispatcher only. A failed publish puts the old last value back: the edge is
+   found again at the next pass, not lost */
 static void announce(int i)
 {
     bool ready = false;
@@ -115,7 +128,11 @@ static void announce(int i)
         em_event_t ev;
 
         em_status_fill(&ev, em_status_at(i)->id, ready);
-        (void)event_manager_publish(&ev);
+        if (event_manager_publish(&ev) != ESP_OK)
+        {
+            em_status_unobserve(i, ready);
+            return;
+        }
         if (s_observer != NULL)
         {
             s_observer();
@@ -123,13 +140,9 @@ static void announce(int i)
     }
 }
 
-void event_manager_status_changed(const char *id)
-{
-    announce(em_status_index(id));
-}
-
 void em_status_poll(void)
 {
+    (void)em_status_take_dirty();   /* taken first: a hint left now is kept */
     for (int i = 0; i < em_status_count(); i++)
     {
         announce(i);

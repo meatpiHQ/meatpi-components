@@ -43,7 +43,6 @@ static lm_arbiter_t s_arb EXT_RAM_BSS_ATTR;
 static SemaphoreHandle_t s_lock;
 static StaticSemaphore_t s_lock_buf; /* internal: FreeRTOS object */
 static bool s_started;
-static uint32_t s_alert_seq; /* bumped by every set/clear of the ALERT layer */
 
 /* ---- lifecycle -------------------------------------------------------------- */
 
@@ -146,11 +145,6 @@ esp_err_t led_manager_set(led_manager_prio_t prio,
 
     esp_err_t err = lm_arbiter_set(&s_arb, prio, state);
 
-    if (err == ESP_OK && prio == LED_MANAGER_PRIO_ALERT)
-    {
-        s_alert_seq++;
-    }
-
     if (err == ESP_OK && s_started)
     {
         err = apply_active();
@@ -165,11 +159,6 @@ esp_err_t led_manager_clear(led_manager_prio_t prio)
     xSemaphoreTake(s_lock, portMAX_DELAY);
 
     esp_err_t err = lm_arbiter_clear(&s_arb, prio);
-
-    if (err == ESP_OK && prio == LED_MANAGER_PRIO_ALERT)
-    {
-        s_alert_seq++;
-    }
 
     if (err == ESP_OK && prio == LED_MANAGER_PRIO_IDLE &&
         lm_settings_is_configured())
@@ -204,37 +193,30 @@ esp_err_t led_manager_active(led_manager_prio_t *prio,
     return (p < 0) ? ESP_ERR_INVALID_STATE : ESP_OK;
 }
 
-/* ---- ALERT ownership for a timed preview (2026-12-15) ------------------------ */
+/* ---- ALERT preview (2026-12-15) -------------------------------------------- */
 
-esp_err_t lm_alert_set_owned(const led_manager_state_t *st, uint32_t *token)
+esp_err_t lm_alert_preview_begin(const led_manager_state_t *st,
+                                 lm_preview_t *tok)
 {
     xSemaphoreTake(s_lock, portMAX_DELAY);
 
-    esp_err_t err = lm_arbiter_set(&s_arb, LED_MANAGER_PRIO_ALERT, st);
+    esp_err_t err = lm_arbiter_preview_begin(&s_arb, st, tok);
 
-    if (err == ESP_OK)
+    if (err == ESP_OK && s_started)
     {
-        *token = ++s_alert_seq;
-        err = s_started ? apply_active() : ESP_OK;
+        err = apply_active();
     }
 
     xSemaphoreGive(s_lock);
     return err;
 }
 
-esp_err_t lm_alert_clear_if(uint32_t token)
+void lm_alert_preview_end(lm_preview_t *tok)
 {
-    esp_err_t err = ESP_OK;
-
     xSemaphoreTake(s_lock, portMAX_DELAY);
-
-    if (s_alert_seq == token)
+    if (lm_arbiter_preview_end(&s_arb, tok) && s_started)
     {
-        (void)lm_arbiter_clear(&s_arb, LED_MANAGER_PRIO_ALERT);
-        s_alert_seq++;
-        err = s_started ? apply_active() : ESP_OK;
+        (void)apply_active();
     }
-
     xSemaphoreGive(s_lock);
-    return err;
 }

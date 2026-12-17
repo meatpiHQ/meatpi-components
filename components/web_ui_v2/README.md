@@ -1942,7 +1942,8 @@ and `backup.js` (the configuration backup cards of System > Maintenance,
 2026-10-11; a chunk that is not a page: the System page loads it and
 appends its cards), `fwupdate.js` (the Updates card of System > Firmware
 update, 2026-10-18, the same pattern), `diag.js` (the OBD chip and CAN
-self-test cards of System > Maintenance, 2026-10-28, the same pattern).
+self-test cards of System > Maintenance, 2026-10-28, the same pattern), `led.js`
+(the Status LED page, 2026-12-15).
 
 ## Firmware updates (2026-10-18, `internal/TASK_fw_update.md`)
 
@@ -2330,6 +2331,51 @@ a bridge whose endpoint is not registered yet (a server and its bridge
 travel in one submit; a stranded row degrades alone with a W line and
 the reason). Bench: `.\test.ps1 connections` (the page leg in Chrome:
 `tools/testbench/system/connections_ui_check.mjs`).
+
+## The Status LED page (2026-12-15)
+
+DEVICE group, `#/led`, its own page (not a card among the settings): the LED's
+colours as a table of rows the person can read. An on-demand chunk, `web/led.js`
+(about 285 lines; `PAGES.led` stub and the nav entry are all `index.html` got;
+5.9 KB gzipped, measured with rjsmin + gzip -9). The firmware side is in the
+led_manager README ("Status table").
+
+- **Right now** (top): a round swatch animated to the LED's colour and mode (CSS
+  animations: solid, slow blink 1 s, fast blink 0.26 s, breathe 4 s; off is
+  dim; `prefers-reduced-motion` keeps it still) and the reason from
+  `GET /api/led`, polled every 2 s while the page is open: "Status row 2 -
+  Wi-Fi, no VPN", "Alert set by a rule or script (over the status)",
+  "Updating firmware", "Idle colour", "Previewing a colour from this page", "The
+  LED is not running".
+- **Status rows**: ordered cards, each with the name, the condition in words
+  ("Wi-Fi connected is on and VPN connected is on", "Always"), a colour input with
+  a small animated swatch, the mode, up / down / delete and **Try it**
+  (`POST /api/led/try`, 5 s). The row that holds is highlighted ("Showing now")
+  while nothing is edited. The condition editor lists the statuses of
+  `GET /api/events/status` with their labels ("is on" / "is off", joined by AND),
+  so a status an add-on registers appears on its own; **Advanced**
+  edits the raw `when` JSON with the parse error shown inline (a condition the
+  simple editor cannot show, such as a numeric comparison, opens as Advanced).
+  A row whose condition the firmware cannot read shows its error
+  (`status.error_rows`). The Automate rule builder's condition editor lives inside
+  the Events page and cannot be called from a chunk, so this page has its own.
+- **Idle colour** and the **status table** switch (`status_enabled`).
+- **Add row** (at most 8; a new row goes above a last "always" row), **Restore
+  defaults** (the four rows the firmware ships) and **Save**.
+- **How it saves**: the settings of `led_manager` apply after a restart like every
+  setting, so each edit is staged for the header's Submit Changes (the unsaved
+  guard covers it). **Save** sends the PUT at once, so the firmware's refusal
+  ("status row 2 (Wi-Fi, no VPN): r must be 0..255") appears at the row it names
+  (or at the top when it names none), and stages the saved object for Submit.
+
+Probe: `tools/webui_preview/probe_led.mjs` (`LED PROBE PASS`, 34 checks: the
+nav entry, the preview text for status / alert / critical / idle / off, the
+highlight, the condition in words and the add-on status, Try it's body, a staged
+edit, up / down / delete, Add row at the limit of 8, Restore defaults, the
+condition editor and Advanced with a broken JSON, the refusal at its row, the
+PUT's whole object, the idle colour and the switch), plain and `--min`. The mock
+serves `GET /api/led`, `POST /api/led/try` and `GET /api/events/status`
+(`window.__mockLed`) and refuses a row the way the firmware does.
 
 ## Preview + tests WITHOUT a device: `tools/webui_preview/` (2026-07-13)
 

@@ -51,6 +51,9 @@ void em_recheck_pass(void)
         return;
     }
 
+    /* status providers: what changed since the last second (2026-12-15) */
+    em_status_poll();
+
     /* an owner reset what its active while rules set (new AutoPID tables):
        their action again (2026-12-03), unless a rule fired since the
        request: it did it on the new tables already (a hold counts once) */

@@ -2732,6 +2732,7 @@ const NAV=[
   {r:"settings",t:"Settings",i:"settings",sub:[{id:"wifi",t:"WiFi"},{id:"bluetooth",t:"Bluetooth"},{id:"can",t:"CAN bus"},{id:"connections",t:"Connections"},{id:"mqtt",t:"MQTT"}]},
   {r:"automate",t:"Automate",i:"zap",sub:[{id:"settings",t:"Settings"},{id:"parameters",t:"Parameters"},{id:"destinations",t:"Data destinations"},{id:"homeassistant",t:"Home Assistant"}]},
   {r:"power",t:"Power Saving",i:"battery"},
+  {r:"led",t:"Status LED",i:"sun"},
   {r:"logger",t:"Logger",i:"harddrive"},
   {r:"dashboard",t:"Dashboard",i:"gauge"},
   {r:"monitor",t:"CAN Monitor",i:"monitor",sub:[{id:"monitor",t:"Monitor"},{id:"trace",t:"Trace"},{id:"settings",t:"Settings"}]},
@@ -7412,6 +7413,13 @@ PAGES.scripts=async(view,sub)=>{
   if(!PAGES.__scripts)await loadScript("/ui/scripts.js");
   if(!PAGES.__scripts){const p=page(view,null,"Scripts","Berry scripts on the WiCAN");p.append(banner("crit","alert","The Scripts page could not be loaded (/ui/scripts.js). Reload the page, or update the firmware."));return null;}
   return PAGES.__scripts(view,sub);
+};
+
+/* ---- Status LED: an on-demand chunk (web/led.js, 2026-12-15) ---- */
+PAGES.led=async(view)=>{
+  if(!PAGES.__led)await loadScript("/ui/led.js");
+  if(!PAGES.__led){const p=page(view,null,"Status LED","What the LED shows, and why");p.append(banner("crit","alert","The Status LED page could not be loaded (/ui/led.js). Reload the page, or update the firmware."));return null;}
+  return PAGES.__led(view);
 };
 
 /* ---- UDS tool ---- */

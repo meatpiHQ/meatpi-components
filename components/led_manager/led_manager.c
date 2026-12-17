@@ -43,6 +43,7 @@ static lm_arbiter_t s_arb EXT_RAM_BSS_ATTR;
 static SemaphoreHandle_t s_lock;
 static StaticSemaphore_t s_lock_buf; /* internal: FreeRTOS object */
 static bool s_started;
+static uint32_t s_alert_seq; /* bumped by every set/clear of the ALERT layer */
 
 /* ---- lifecycle -------------------------------------------------------------- */
 
@@ -59,6 +60,7 @@ esp_err_t led_manager_init(void)
     }
 
     lm_arbiter_reset(&s_arb);
+    lm_status_init();
     lm_events_register();
     return lm_settings_register();
 }
@@ -108,6 +110,7 @@ esp_err_t led_manager_start(void)
 
     if (err == ESP_OK)
     {
+        lm_status_resume(); /* the status table (2026-12-15) */
         ESP_LOGI(TAG, "started (idle %s %u,%u,%u)",
                  (idle->mode == LED_MANAGER_OFF) ? "off" :
                  (idle->mode == LED_MANAGER_BLINK_SLOW) ? "blink" : "solid",
@@ -126,6 +129,7 @@ esp_err_t led_manager_stop(void)
 
     led_manager_state_t off = { .mode = LED_MANAGER_OFF };
 
+    lm_status_pause(); /* no once-a-second wake-up through the naps */
     xSemaphoreTake(s_lock, portMAX_DELAY);
     lm_aw2023_apply(&off);
     s_started = false;
@@ -142,6 +146,11 @@ esp_err_t led_manager_set(led_manager_prio_t prio,
 
     esp_err_t err = lm_arbiter_set(&s_arb, prio, state);
 
+    if (err == ESP_OK && prio == LED_MANAGER_PRIO_ALERT)
+    {
+        s_alert_seq++;
+    }
+
     if (err == ESP_OK && s_started)
     {
         err = apply_active();
@@ -156,6 +165,11 @@ esp_err_t led_manager_clear(led_manager_prio_t prio)
     xSemaphoreTake(s_lock, portMAX_DELAY);
 
     esp_err_t err = lm_arbiter_clear(&s_arb, prio);
+
+    if (err == ESP_OK && prio == LED_MANAGER_PRIO_ALERT)
+    {
+        s_alert_seq++;
+    }
 
     if (err == ESP_OK && prio == LED_MANAGER_PRIO_IDLE &&
         lm_settings_is_configured())
@@ -188,4 +202,39 @@ esp_err_t led_manager_active(led_manager_prio_t *prio,
     xSemaphoreGive(s_lock);
     *prio = (p < 0) ? LED_MANAGER_PRIO_IDLE : (led_manager_prio_t)p;
     return (p < 0) ? ESP_ERR_INVALID_STATE : ESP_OK;
+}
+
+/* ---- ALERT ownership for a timed preview (2026-12-15) ------------------------ */
+
+esp_err_t lm_alert_set_owned(const led_manager_state_t *st, uint32_t *token)
+{
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+
+    esp_err_t err = lm_arbiter_set(&s_arb, LED_MANAGER_PRIO_ALERT, st);
+
+    if (err == ESP_OK)
+    {
+        *token = ++s_alert_seq;
+        err = s_started ? apply_active() : ESP_OK;
+    }
+
+    xSemaphoreGive(s_lock);
+    return err;
+}
+
+esp_err_t lm_alert_clear_if(uint32_t token)
+{
+    esp_err_t err = ESP_OK;
+
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+
+    if (s_alert_seq == token)
+    {
+        (void)lm_arbiter_clear(&s_arb, LED_MANAGER_PRIO_ALERT);
+        s_alert_seq++;
+        err = s_started ? apply_active() : ESP_OK;
+    }
+
+    xSemaphoreGive(s_lock);
+    return err;
 }

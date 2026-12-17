@@ -30,6 +30,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+#include "cJSON.h"
 #include "esp_err.h"
 
 #include "led_manager.h"
@@ -74,3 +75,25 @@ const led_manager_state_t *lm_settings_idle(void);
 
 bool lm_settings_enabled(void);       /* the LED is driven at all           */
 bool lm_settings_is_configured(void); /* boot apply ran (standard §4.3)     */
+
+/* ---- status table (led_manager_status.c, 2026-12-15) ---------------------------- */
+
+esp_err_t lm_status_init(void);                       /* lock; led_manager_init */
+esp_err_t lm_status_apply(const cJSON *settings);   /* boot: table + flag */
+esp_err_t lm_status_check(const cJSON *settings, char *err, size_t len);
+void lm_status_resume(void);   /* the LED is on: task, observer, look now      */
+void lm_status_pause(void);    /* the LED is off (sleep): no more once-a-second */
+
+/** The `status` object of GET /api/led: {enabled, row, name, error_rows}. */
+cJSON *lm_status_json(void);
+
+/** POST /api/led/try: show @p st at the ALERT layer for @p seconds, then let
+ *  go, unless another ALERT was set meanwhile. ESP_ERR_INVALID_STATE: the LED
+ *  is not running. */
+esp_err_t lm_status_try(const led_manager_state_t *st, int seconds);
+
+/* ALERT ownership (led_manager.c): every set/clear of the ALERT layer bumps a
+ * counter; the owned set returns it, the clear lets go only if it is still the
+ * same, so a timed preview never removes an alert a rule or script set later. */
+esp_err_t lm_alert_set_owned(const led_manager_state_t *st, uint32_t *token);
+esp_err_t lm_alert_clear_if(uint32_t token);

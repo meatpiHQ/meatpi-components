@@ -352,6 +352,18 @@ Providers (id, label, owner, where it is hooked):
 | `mqtt` | MQTT broker connected | mqtt_manager | `mm_events_connection()` writes the connection flag |
 | `ble` | Bluetooth client connected | ble_manager | `ble_manager_is_connected()`; `blm_core_on_connect/disconnect` |
 
+**The registry poll (2026-12-15).** Once a second, in the dispatcher's own pass
+(`event_manager_recheck.c`, only while the unit is awake), every provider is read
+and one whose reading differs from the last one seen publishes `status.changed`.
+That makes the edge reliable for a provider with no change callback (a GPS fix
+that ages out, one that comes from a link or the car) and gives a defined state
+after boot: a provider that is on at boot announces it once. A provider that
+already calls `event_manager_status_changed(id)` causes no second event: there is
+ONE last value per provider, shared by the call and the poll, and whoever sees the
+edge first announces it. `event_manager_set_status_observer(fn)` registers one
+function that is told after each announced edge, from the task that saw it (it must
+only wake something: the LED's status table uses it to look again at once).
+
 ### An add-on registers its own status
 
 A component that is not part of the core (an extension, a board add-on) does
@@ -419,8 +431,8 @@ vocabulary (zero hardcoded dropdowns; actions carry `undoable`).
 | `event_manager_eval.c` | PURE evaluation: match, when over trigger fields + live values, the while-rule step + live re-check, a rule let go for an old value taken up again, cooldown (host-tested) |
 | `event_manager_recheck.c` | the dispatcher's pass between events: a request to apply again, the undo of an active while rule, a rule taken up again (the decisions are `event_manager_eval.c`'s) |
 | `event_manager_template.c` | PURE `${key}` substitution (host-tested) |
-| `event_manager_status_core.c` | PURE, 2026-12-15: the table of status providers (id, label, reader), the `status.changed` event shape, `event_manager_status_edge()` (host-tested) |
-| `event_manager_status.c` | the glue: the `status.changed` source and the `status.` prefix, `event_manager_register_status`, `_status_changed`, the JSON of `GET /api/events/status`, `event_manager_eval_when` |
+| `event_manager_status_core.c` | PURE, 2026-12-15: the table of status providers (id, label, reader, the shared last value), the `status.changed` event shape, `event_manager_status_edge()`, `em_status_observe()` (the edge logic of the poll, host-tested) |
+| `event_manager_status.c` | the glue: the `status.changed` source and the `status.` prefix, `event_manager_register_status`, `_status_changed`, the once-a-second poll, the observer, the JSON of `GET /api/events/status`, `event_manager_eval_when` |
 | `event_manager_whenx.c` | PURE, 2026-12-15: a `when` array judged alone through a resolver (host-tested) |
 | `event_manager_http.c` | the five routes |
 | `event_manager_defer.c` | PURE, 2026-12-10: `asleep` / `wake_car` against the action's class, the gate (run, keep, skip, drop), the store of kept actions (host-tested) |
@@ -469,7 +481,12 @@ vocabulary (zero hardcoded dropdowns; actions carry `undoable`).
   (a first `false` is no edge, a repeat is none, every flip is), and a `when`
   array judged alone over `${status.<id>}` values (both conditions, the empty
   array, an unknown value, a trigger field, a bad operator, and the sentence for
-  a non-array): 54 tests.
+  a non-array): 54 tests. Since 2026-12-15 the registry poll's edge logic
+  (`em_status_observe`): the index of an id, a provider that is off at boot says
+  nothing and one that is on says it once, the provider's own call and the poll
+  sharing one last value (the first observer wins, both ways), a flap read as it
+  is, the bounds (an index below 0 or past the table, no output pointer) and a
+  rebuilt table starting from "off" again: 55 tests.
 - Bench (`.\test.ps1 sleeprules`, `tools/testbench/sleep/sleep_rules_bench.py`,
   `SLEEP RULES PASS`, 2026-12-10): rules with `asleep` on a unit that
   sleeps: a row logged and a console line with nothing woken, a publish

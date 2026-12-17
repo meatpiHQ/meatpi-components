@@ -421,6 +421,7 @@ typedef struct
     char             id[EM_STATUS_ID_LEN];
     char             label[EM_STATUS_LABEL_LEN];
     em_status_read_t read;
+    volatile uint8_t last;   /* the value last announced or polled; shared */
 } em_status_t;
 
 /** The table (append-only; ids unique). Same results as the public call, minus
@@ -429,10 +430,21 @@ esp_err_t em_status_add(const char *id, const char *label, em_status_read_t read
 int em_status_count(void);
 const em_status_t *em_status_at(int i);               /* NULL past the end */
 const em_status_t *em_status_find(const char *id);    /* NULL when unknown */
+int em_status_index(const char *id);                  /* -1 when unknown   */
+
+/** One shared last value per provider (2026-12-15): read provider @p i now into
+ *  @p ready; true when it differs from the last value seen, by the poll or by
+ *  the provider's own call, whichever came first, so an edge is announced once.
+ *  An unknown index: false. */
+bool em_status_observe(int i, bool *ready);
 void em_status_reset(void);                           /* host tests only   */
 
 /** status.changed {id, ready} */
 void em_status_fill(em_event_t *ev, const char *id, bool ready);
+
+/** The dispatcher's once-a-second pass: every provider whose reading differs
+ *  from the last one seen publishes status.changed (event_manager_status.c). */
+void em_status_poll(void);
 
 /** Declare the status.changed source and the status. value prefix
  *  (event_manager_init). */

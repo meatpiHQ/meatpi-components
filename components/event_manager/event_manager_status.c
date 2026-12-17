@@ -38,6 +38,15 @@
  * registries are not locked: a lazy declare from the first reporting task
  * would race the other declarers. Publishing copies into the queue and never
  * blocks: any task, not ISRs.
+ *
+ * Edges (2026-12-15): the dispatcher's once-a-second pass reads every provider
+ * (em_status_poll) and announces what differs from the last reading, so a
+ * provider with no change callback (a fix that ages out, a link or car source)
+ * is announced too, and the state after boot is defined (a provider that is on
+ * at boot announces its first reading). One last value per provider is shared
+ * with the provider's own event_manager_status_changed(): the first to see an
+ * edge announces it, the other adds nothing. An observer (the LED) is told after
+ * each announced edge.
  */
 #include <stdio.h>
 #include <string.h>
@@ -87,17 +96,44 @@ esp_err_t event_manager_register_status(const char *id, const char *label,
     return em_status_add(id, label, read);
 }
 
+static void (*s_observer)(void);
+
+void event_manager_set_status_observer(void (*fn)(void))
+{
+    s_observer = fn;
+}
+
+/* announce provider @p i if its reading changed since the last one seen. One
+   last value per provider is shared by the provider's own call and the poll:
+   whoever sees the edge first publishes it, the other finds nothing to say */
+static void announce(int i)
+{
+    bool ready = false;
+
+    if (em_status_observe(i, &ready))
+    {
+        em_event_t ev;
+
+        em_status_fill(&ev, em_status_at(i)->id, ready);
+        (void)event_manager_publish(&ev);
+        if (s_observer != NULL)
+        {
+            s_observer();
+        }
+    }
+}
+
 void event_manager_status_changed(const char *id)
 {
-    const em_status_t *s = em_status_find(id);
-    em_event_t ev;
+    announce(em_status_index(id));
+}
 
-    if (s == NULL)
+void em_status_poll(void)
+{
+    for (int i = 0; i < em_status_count(); i++)
     {
-        return;
+        announce(i);
     }
-    em_status_fill(&ev, s->id, s->read());
-    (void)event_manager_publish(&ev);
 }
 
 cJSON *em_core_status_json(void)

@@ -1,13 +1,20 @@
 # led_manager: host unit tests
 
-The pure indication arbiter (`led_manager_policy.c`: no I2C, no FreeRTOS),
+The pure indication arbiter (`led_manager_policy.c`: no I2C, no FreeRTOS) and
+the status table (`led_manager_status_core.c`),
 IDF `linux` target. Run via `.\test.ps1 host led_manager`. The chip layer
 (`led_manager_aw2023.c`: register writes, the blink and breathe patterns,
 their read-back) is hardware and is checked on the device (`led -d`,
 `GET /api/led`, and the crash park of the firmware's `.\test.ps1 crashnote`,
 which fails when the breathing pattern does not read back).
 
-## What is covered (7 tests)
+## What is covered (16 tests)
+
+`test_status.c` (2026-12-15, 9 tests, `led_manager_status_core.c`: the status
+table, with a stub for the `when` judge): modes by name, a valid table and its
+limits, every refusal with its exact sentence, load and reload, the pick (order,
+an always row, first wins), no match, a bad row skipped with its error kept, the
+decision for the arbiter, the body of `POST /api/led/try`. The arbiter's 7:
 
 | Case | What it proves |
 |---|---|
@@ -22,6 +29,6 @@ which fails when the breathing pattern does not read back).
 ## Expected result
 
 ```
-7 Tests 0 Failures 0 Ignored
+16 Tests 0 Failures 0 Ignored
 OK
 ```

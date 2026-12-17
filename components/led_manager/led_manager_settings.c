@@ -43,6 +43,24 @@ static const settings_field_t FIELDS[] =
     SETTINGS_INT("idle_g", 0, 255, 204),
     SETTINGS_INT("idle_b", 0, 255, 255),
     SETTINGS_BOOL("cli", true),
+    /* 2026-12-15: the status table. Rows top to bottom, the first whose
+       `when` holds is shown at the STATUS layer (led_manager_status.c); the
+       shape is checked by on_validate (rows hold a nested `when` array). A
+       key added with a default: no version bump (the manager fills it). */
+    SETTINGS_BOOL("status_enabled", true),
+    SETTINGS_ARRAY_ANY("status", 8, SETTINGS_JSON([
+        {"name":"Online","when":[
+            {"value":"${status.wifi}","op":"==","val":true},
+            {"value":"${status.vpn}","op":"==","val":true}],
+         "r":0,"g":255,"b":0,"mode":"solid"},
+        {"name":"Wi-Fi, no VPN","when":[
+            {"value":"${status.wifi}","op":"==","val":true}],
+         "r":255,"g":100,"b":0,"mode":"blink_slow"},
+        {"name":"USB device","when":[
+            {"value":"${status.usb}","op":"==","val":true}],
+         "r":0,"g":255,"b":0,"mode":"blink_slow"},
+        {"name":"Offline","when":[],
+         "r":255,"g":0,"b":0,"mode":"blink_fast"}])),
 };
 
 /* boot-applied settings */
@@ -104,7 +122,12 @@ static esp_err_t on_apply(const cJSON *settings)
     }
 
     s_configured = true;
-    return ESP_OK;
+    return lm_status_apply(settings);
+}
+
+static esp_err_t on_validate(const cJSON *settings, char *err, size_t err_len)
+{
+    return lm_status_check(settings, err, err_len);
 }
 
 esp_err_t lm_settings_register(void)
@@ -116,6 +139,7 @@ esp_err_t lm_settings_register(void)
         .fields = FIELDS,
         .field_count = sizeof(FIELDS) / sizeof(FIELDS[0]),
         .on_apply = on_apply,
+        .on_validate = on_validate,
     };
 
     return settings_manager_register(&DESC);

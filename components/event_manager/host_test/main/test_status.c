@@ -213,6 +213,55 @@ static void test_eval_when_refusals(void)
                       em_eval_when(NULL, resolve, &out, err, sizeof(err)));
 }
 
+/* 2026-12-15: the poll and the provider's own call share one last value */
+static void test_status_observe_shared_last(void)
+{
+    bool ready = true;
+
+    em_status_reset();
+    TEST_ASSERT_EQUAL(ESP_OK, em_status_add("wifi", "Wi-Fi", read_wifi));
+    TEST_ASSERT_EQUAL(ESP_OK, em_status_add("vpn", "VPN", read_vpn));
+    TEST_ASSERT_EQUAL(0, em_status_index("wifi"));
+    TEST_ASSERT_EQUAL(1, em_status_index("vpn"));
+    TEST_ASSERT_EQUAL(-1, em_status_index("nope"));
+    TEST_ASSERT_EQUAL(-1, em_status_index(NULL));
+
+    /* after boot: off and nothing to say; a provider that is on says so once */
+    s_wifi = false;
+    s_vpn = true;
+    TEST_ASSERT_FALSE(em_status_observe(0, &ready));
+    TEST_ASSERT_FALSE(ready);
+    TEST_ASSERT_TRUE(em_status_observe(1, &ready));
+    TEST_ASSERT_TRUE(ready);
+    TEST_ASSERT_FALSE(em_status_observe(1, &ready));          /* a repeat */
+
+    /* the first observer wins: the provider's call announced it, the poll
+       finds nothing; the other way round the same */
+    s_wifi = true;
+    TEST_ASSERT_TRUE(em_status_observe(0, &ready));           /* provider */
+    TEST_ASSERT_FALSE(em_status_observe(0, &ready));          /* the poll */
+    s_wifi = false;
+    TEST_ASSERT_TRUE(em_status_observe(0, &ready));           /* the poll */
+    TEST_ASSERT_FALSE(ready);
+    TEST_ASSERT_FALSE(em_status_observe(0, &ready));          /* provider */
+
+    /* a flap between two polls is one pair of edges, seen as they are read */
+    s_vpn = false;
+    TEST_ASSERT_TRUE(em_status_observe(1, &ready));
+    TEST_ASSERT_FALSE(ready);
+
+    /* the bounds */
+    TEST_ASSERT_FALSE(em_status_observe(-1, &ready));
+    TEST_ASSERT_FALSE(em_status_observe(2, &ready));
+    TEST_ASSERT_FALSE(em_status_observe(0, NULL));
+
+    /* a table that is rebuilt starts from "off" again */
+    em_status_reset();
+    TEST_ASSERT_EQUAL(ESP_OK, em_status_add("vpn", "VPN", read_vpn));
+    s_vpn = false;
+    TEST_ASSERT_FALSE(em_status_observe(0, &ready));
+}
+
 void run_status_tests(void)
 {
     RUN_TEST(test_status_register);
@@ -220,6 +269,7 @@ void run_status_tests(void)
     RUN_TEST(test_status_table_full);
     RUN_TEST(test_status_event_shape);
     RUN_TEST(test_status_edge);
+    RUN_TEST(test_status_observe_shared_last);
     RUN_TEST(test_eval_when_on_status_values);
     RUN_TEST(test_eval_when_refusals);
 }

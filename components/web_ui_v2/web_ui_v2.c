@@ -62,6 +62,10 @@ extern const uint8_t fwu_gz_end[]   asm("_binary_fwupdate_js_gz_end");
 extern const uint8_t diag_gz_start[] asm("_binary_diag_js_gz_start");
 extern const uint8_t diag_gz_end[]   asm("_binary_diag_js_gz_end");
 
+/* the Status LED page chunk (web/led.js, 2026-12-15) */
+extern const uint8_t led_gz_start[] asm("_binary_led_js_gz_start");
+extern const uint8_t led_gz_end[]   asm("_binary_led_js_gz_end");
+
 static const http_asset_t ASSETS[] =
 {
     { .uri = "/", .content_type = "text/html",
@@ -93,6 +97,9 @@ static const http_asset_t ASSETS[] =
       .content_encoding = "gzip" },
     { .uri = "/ui/diag.js", .content_type = "application/javascript",
       .data_start = diag_gz_start, .data_end = diag_gz_end,
+      .content_encoding = "gzip" },
+    { .uri = "/ui/led.js", .content_type = "application/javascript",
+      .data_start = led_gz_start, .data_end = led_gz_end,
       .content_encoding = "gzip" },
     /* Optional UI extras the page installs on demand (2026-09-06): the
      * dashboard's chart library (uPlot, ~50 KB) is uploaded through

@@ -126,6 +126,8 @@ static void test_every_mode_is_taken(void)
                       lm_arbiter_set(&s_a, LED_MANAGER_PRIO_ALERT, &bad));
 }
 
+void run_status_tests(void);
+
 void app_main(void)
 {
     UNITY_BEGIN();
@@ -136,5 +138,6 @@ void app_main(void)
     RUN_TEST(test_replace_in_place);
     RUN_TEST(test_bounds);
     RUN_TEST(test_every_mode_is_taken);
+    run_status_tests();
     UNITY_END();
 }

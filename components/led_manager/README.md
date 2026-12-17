@@ -58,16 +58,90 @@ use case picks by urgency, no registration needed.
 `idle_r`/`idle_g`/`idle_b` (0..255, default 0,204,255: brand cyan,
 the startup color; meatpi 2026-07-19. Was 0,0,60 dim blue).
 
+## Status table (2026-12-15)
+
+The LED shows the state of the device without a rule or a script: an ordered
+table of rows, the first one whose condition holds is set at the **STATUS**
+priority (`led_manager_status.c`, the pure part in `led_manager_status_core.c`).
+The conditions are the status providers of event_manager
+(`event_manager_register_status`: `status.wifi`, `status.vpn`, `status.usb`,
+`status.mqtt` and so on; an add-on that registers its own status appears when
+it is built in).
+
+Settings (reboot-to-apply, like every setting; no version bump, the manager
+fills the two new keys with their defaults):
+
+- `status_enabled` (bool, true): the table is looked at. Off: no pass runs, the
+  idle colour shows.
+- `status` (array, at most 8 rows, in this order): `{name (1..24 characters),
+  when, r, g, b (0..255), mode (solid|blink_slow|blink_fast|breathe|off)}`.
+  `when` is a rule's `when` array (`[{"value":"${status.wifi}","op":"==",
+  "val":true}]`, all must hold; `[]` always holds).
+
+Defaults, so it works with no rules: "Online" (Wi-Fi and VPN) green solid;
+"Wi-Fi, no VPN" orange slow blink; "USB device" green slow blink; "Offline"
+(always) red fast blink.
+
+**Where it runs.** One task, `led_status`, with an 8 KB static stack in PSRAM
+(`EXT_RAM_BSS_ATTR`): no internal RAM, and it is neither the dispatcher nor the
+httpd, so neither waits for the I2C write (a `led_manager_set` writes the chip
+under the manager's mutex). It wakes once a second and at once when
+event_manager announces a status edge (`event_manager_set_status_observer`).
+While the LED is stopped (sleep) it only waits, with no timeout, so it does not
+wake the CPU between the naps; `led_manager_start()` wakes it. Each pass
+evaluates the rows top to bottom with `event_manager_eval_when()` (about 3 KB of
+stack) and calls `led_manager_set` only when the chosen row or its colour or mode
+changed (`lm_status_decide`); no row holds: STATUS is cleared (back to the idle
+colour). A row whose `when` does not parse is skipped, its error is kept and
+shown by `GET /api/led`. A set that did not reach the chip is tried again on the
+next pass.
+
+**Validation** (`on_validate`, the settings save): a refusal names the row and
+the problem, for example `status row 2 (Wi-Fi, no VPN): r must be 0..255`,
+`status row 3 (Net): when: <the parser's error>`, `status row 1: name must be
+1..24 characters`, `status holds at most 8 rows`; the other sentences are in
+`host_test/main/test_status.c`. The save runs the `when` parser (about 3 KB of
+stack on the httpd task).
+
+**The STATUS slot has one owner: the table.** The firmware's Bluetooth pairing
+window (breathing blue, `main_glue.c`) uses its own `PRIO_NOTICE` level, between
+STATUS and ALERT (2026-12-15), so a "no row holds" pass never clears it and an
+alert still shows over it, as before.
+
+**Sleep.** `main_sleep.c` calls `led_manager_stop()` before the naps (LED dark);
+the STATUS entry stays in the arbiter and `led_manager_start()` shows what the
+table says at once after the wake. The table needs no clearing on sleep.
+
+**Try a colour.** `POST /api/led/try` shows a colour at the ALERT priority for
+1..10 seconds and then lets go, unless the ALERT slot was set or cleared by
+anything else meanwhile: every set/clear of ALERT bumps a counter and the
+preview lets go only when the counter is still the one its own set returned
+(`lm_alert_set_owned` / `lm_alert_clear_if`). The end is handled by the same
+task. A second try replaces the first.
+
+The page for all of this is **Status LED** in the web UI (`web_ui_v2`).
+
 ## Files
 
 - `led_manager.c`: lifecycle, settings, mutex-serialized API.
-- `led_manager_policy.c`: PURE arbiter (host-tested, 6 tests).
+- `led_manager_policy.c`: PURE arbiter (host-tested, 7 tests).
+- `led_manager_status_core.c` / `.h`: PURE status table: validation and its
+  sentences, load, pick, decide, the body of `POST /api/led/try`.
+- `led_manager_status.c`: the glue: the task, the observer, the preview, the
+  `status` object of `GET /api/led`.
+- `led_manager_http.c` (routes, PUT/DELETE) and `led_manager_http_status.c`
+  (`GET /api/led`, `POST /api/led/try`).
+- `led_manager_settings.c`: the field table (`status` is `SETTINGS_ARRAY_ANY`: a
+  row holds a nested array, so `on_validate` checks the shape).
 - `led_manager_aw2023.c`: chip layer (port of the field-proven legacy
   `led.c` onto i2c_master; same bring-up values).
 
 ## Memory (estimated)
 
-Arbiter table in PSRAM `.bss` (~100 B); mutex internal; no task.
+Arbiter table in PSRAM `.bss` (~100 B); mutex internal. Since 2026-12-15 one
+task (`led_status`, 8 KB stack in PSRAM, its TCB internal) and the status table
+(8 rows, about 1.2 KB in PSRAM, plus the copies of the `when` arrays on the
+heap). Not measured on a unit.
 
 ## CLI
 
@@ -80,3 +154,30 @@ Arbiter table in PSRAM `.bss` (~100 B); mutex internal; no task.
 (the user slot, same as `led -c`); DELETE = release it. REST drives only
 ALERT: STATUS/CRITICAL stay firmware-internal so the ladder stays honest.
 Idle config via `/api/settings/led_manager`.
+
+2026-12-15: GET answers `{priority: idle|status|notice|alert|critical|null, mode, r, g,
+b, status: {enabled, row, name, error_rows: [{row, error}]}}`. `priority` is the
+layer on show (null: the LED is not running). `status.row` is the row of the
+table that holds right now (0-based, -1 none), also while an alert or the
+firmware update is on top of it; `error_rows` lists rows whose `when` does not
+parse (skipped, 0-based). `POST /api/led/try {r,g,b[,mode][,seconds]}`: the
+colour at the ALERT priority for `seconds` (1..10, default 5), see "Try a
+colour"; 400 with `r must be 0..255`, `mode must be one of ...` or `seconds must
+be 1..10`; 503 when the LED is not running.
+
+## Tests
+
+Host (`host_test/`, `.\test.ps1 host led_manager`): 16 tests since 2026-12-15.
+The arbiter (7, see `host_test/README.md`) and the status table
+(`test_status.c`, 9): the modes by name, a valid table (the limits: 8 rows, a
+24-character name), every refusal with its exact sentence (not an array, a row
+that is not an object, more than 8 rows, a name that is empty, 25 characters or
+missing, r g b below 0, above 255, a fraction, a string or missing, an unknown or
+missing mode, a `when` that is not an array, a `when` the parser refuses with its
+sentence), the load and a reload, the pick (top to bottom, an always row, the
+first wins), no match and no rows, a bad row skipped with its error kept, the
+decision for the arbiter (set, keep, clear once, a changed colour, a set that
+did not reach the chip), and the body of `POST /api/led/try` (defaults, the
+limits 1 and 10, every refusal). The task, the chip and the routes are checked
+on the device and by the web UI probe `tools/webui_preview/probe_led.mjs` (the
+firmware repo).

@@ -81,6 +81,7 @@ esp_err_t em_status_add(const char *id, const char *label, em_status_read_t read
     snprintf(s_tab[n].id, sizeof(s_tab[n].id), "%s", id);
     snprintf(s_tab[n].label, sizeof(s_tab[n].label), "%s", label);
     s_tab[n].read = read;
+    s_tab[n].last = 0;
     __atomic_store_n(&s_n, n + 1, __ATOMIC_RELEASE);
     return ESP_OK;
 }
@@ -105,6 +106,34 @@ const em_status_t *em_status_find(const char *id)
         }
     }
     return NULL;
+}
+
+int em_status_index(const char *id)
+{
+    for (int i = 0; id != NULL && i < em_status_count(); i++)
+    {
+        if (strcmp(s_tab[i].id, id) == 0)
+        {
+            return i;
+        }
+    }
+    return -1;
+}
+
+bool em_status_observe(int i, bool *ready)
+{
+    if (i < 0 || i >= em_status_count())
+    {
+        return false;
+    }
+
+    bool now = s_tab[i].read();
+
+    if (ready != NULL)
+    {
+        *ready = now;
+    }
+    return event_manager_status_edge(&s_tab[i].last, now);
 }
 
 void em_status_reset(void)

@@ -275,7 +275,8 @@ async function linkAnswers(origin){
   catch(_){return false;}
   finally{clearTimeout(t);}
 }
-function skipSetup(){try{sessionStorage.setItem(SKIP_KEY,"1");}catch(_){}location.hash="#/status";}
+function skipSetup(){setupNext(false);try{sessionStorage.setItem(SKIP_KEY,"1");}catch(_){}location.hash="#/status";}
+function exitSetup(){setupNext(false);location.hash="#/status";}
 /* the resume hash: the checks step, and the use case when it is not the
    default (the page state is lost at the new origin; without this the
    screens after the restart would wait for Home Assistant on every run) */
@@ -333,11 +334,12 @@ SCREENS.safety=async()=>{
   const boxes=items.map((it,i)=>h("label",{class:"qs-agree"},
     h("input",{type:"checkbox",id:"qs-agree"+i,checked:W.agree[i],onchange:e=>{W.agree[i]=e.target.checked;next.disabled=!W.agree.every(Boolean);}}),
     h("div",{},h("b",{},it[0]),h("span",{},it[1]))));
-  const fresh=apDefaultPassword();
+  const fresh=apDefaultPassword()||setupNext();
   return screen("Keep your WiCAN private",
     "WiCAN sits on your car's diagnostic port and on your WiFi. Read these three rules before it goes online. Each one needs a tick.",
-    [...(onAp()?[mobileDataOff()]:[]),...boxes,note("","The web interface has no login by default. Anyone on the same private network can open it. You can add a password later under Settings.")],
-    [btn(fresh?"Skip setup for now":"Exit setup",fresh?skipSetup:()=>{location.hash="#/status";},"gh sm"),grow(),next]);
+    [...(onAp()?[mobileDataOff()]:[]),...boxes,pwAsked()?note("","This page asks for the admin password, and so does Home Assistant when you add WiCAN there. Keep it as private as your WiFi password.")
+      :note("","This page asks for no password. Anyone on the same private network can open it. You can add one later under Settings.")],
+    [btn(fresh?"Skip setup for now":"Exit setup",fresh?skipSetup:exitSetup,"gh sm"),grow(),next]);
 };
 
 SCREENS.use=()=>{
@@ -406,6 +408,8 @@ SCREENS.ap=()=>{
   const next=btn("Continue",()=>go("wifi"),"pri");
   const meter=h("div",{class:"qs-strength"},h("i",{}));
   const help1=h("div",{class:"help"}),help2=h("div",{class:"help err"});
+  /* only a new password has to be written down: not while the old one is kept */
+  const keep=note("",["Your phone will ask for this new password the next time it joins ",h("b",{},apName()),". Write it down now."]);
   const type=()=>W.showPw?"text":"password";
   const pw=h("input",{id:"qs-ap-pw",type:type(),value:W.apPw,autocomplete:"new-password",placeholder:"8 to 63 characters"});
   const pw2=h("input",{id:"qs-ap-pw2",type:type(),value:W.apPw2,autocomplete:"new-password"});
@@ -417,6 +421,7 @@ SCREENS.ap=()=>{
     help1.textContent=v&&!ok?(v==="@meatpi#"?"That is the factory password.":"Use 8 to 63 characters."):"A phrase of three or four words is easy to remember and hard to guess.";
     help1.className="help"+(v&&!ok?" err":"");
     help2.textContent=W.apPw2&&!match?"The two passwords differ.":"";
+    keep.style.display=fresh||v?"":"none";
     /* a device that already has its own password may keep it (both blank) */
     next.disabled=fresh?!match:!(match||(!v&&!W.apPw2));};
   pw.oninput=e=>{W.apPw=e.target.value;update();};pw2.oninput=e=>{W.apPw2=e.target.value;update();};
@@ -424,10 +429,10 @@ SCREENS.ap=()=>{
   return screen("Secure the access point",fresh?"The access point is how you are connected right now. Give it a password only you know.":"The access point already has your own password. Leave both fields blank to keep it, or set a new one.",
     [fresh?banner("warn","lock",h("b",{},apName()+" still has the factory password (@meatpi#)."),
         " Everyone who knows WiCAN knows it. WiCAN will not save WiFi settings until it is replaced.")
-      :banner("ok","lock",h("b",{},apName()+" uses your own password."),"Nothing to do here unless you want a new one."),
+      :banner("ok","lock",h("b",{},apName()+" uses your own password.")," Nothing to do here unless you want a new one."),
      h("div",{class:"qs-row"},h("label",{for:"qs-ap-pw"},"New password"),h("div",{class:"ctl"},pw,show),h("div",{class:"help"},meter,help1)),
      h("div",{class:"qs-row"},h("label",{for:"qs-ap-pw2"},"Confirm password"),h("div",{class:"ctl"},pw2),help2),
-     note("",["Your phone will ask for this new password the next time it joins ",h("b",{},apName()),". Write it down now."])],
+     keep],
     [back(W.use==="wifi"?"use":"details"),grow(),next]);
 };
 
@@ -945,6 +950,7 @@ async function applyAll(saveBtn,errEl){
     W.applied=true;W.cur="reconnect";
     try{history.replaceState(null,"","#/setup/reconnect");}catch(_){}
     paint();
+    setupNext(false);   /* before the restart: the phone may be gone right behind it */
     await store.commit("Quick Setup: saving and restarting");
   }catch(e){
     staged.forEach(c=>store.unstage(c));
@@ -1936,7 +1942,7 @@ SCREENS.done=async()=>{
 PAGES.__setup=async(view,subId)=>{
   if(!document.getElementById("qs-css"))document.head.append(h("style",{id:"qs-css"},CSS));
   const p=page(view,null,"Quick Setup","Gets a new WiCAN onto your home WiFi, talking to Home Assistant or your MQTT broker, reading your vehicle and sleeping when the car is parked. About six minutes.",
-    [h("button",{class:"btn sm gh",type:"button",onclick:()=>{location.hash="#/status";}},"Exit setup")]);
+    [h("button",{class:"btn sm gh",type:"button",onclick:exitSetup},"Exit setup")]);
   railEl=h("aside",{class:"qs-rail","aria-label":"Setup steps"});
   scrEl=h("section",{class:"qs-screen","aria-live":"polite"});
   p.append(h("div",{class:"qs"},railEl,scrEl));

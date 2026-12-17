@@ -1563,6 +1563,16 @@ the form can load at all.
   `POST /api/auth/logout`, then a reload, which shows the form
 - a firmware without `/api/auth/state` is asked nothing: no form, no
   button, the browser's prompt as before
+- **on a phone** (2026-12-18): this form, "Set the admin password" and "Set
+  up this WiCAN" are read at the phone's own width. The page keeps its fixed
+  1024 px viewport for everything else, and these three came up as small as
+  the rest of it, for somebody who holds the phone for the first time with
+  this device. `formViewport()` sets the viewport to the device's width
+  while one of them is on the screen (each of them ends in a reload, which
+  brings the page's own viewport back), and the rules under
+  `@media(max-width:600px)` give them 16 px fields of 44 px height (a
+  smaller font makes iOS zoom in). A form higher than the screen starts at
+  its top and scrolls (`place-items:safe center`)
 
 **The password row.** All Settings > Web server has a row "Admin password"
 between "Require a password" and "App tokens" (`adminPasswordFoot()`):
@@ -1600,8 +1610,8 @@ not the attribute).
 
 **A firmware that makes the password mandatory: the first password.** `GET
 /api/auth/state` says `mandatory` on a firmware built with the first-use
-rules (`http_server_manager/README.md` "A mandatory password"; off in a
-plain build). The page then differs in three places:
+rules (`http_server_manager/README.md` "A mandatory password"; every
+release has them since 6.0.0-beta.19). The page then differs in three places:
 
 - **no password stored yet** (`authFirst()`: `mandatory` and not
   `password_set`): `boot()` shows the form "Set the admin password"
@@ -1665,13 +1675,25 @@ counts requests to the setup routes. Three reads without an answer end the
 form. No other route is asked: the device answers 403 to all of them.
 
 Probe: `tools/webui_preview/probe_factory_setup.mjs` (`FACTORY SETUP PROBE
-PASS`, 35 checks, on a desktop and on a phone: the form and its checks, the
+PASS`, 44 checks, on a desktop and on a phone: the form and its checks, the
 device's refusal, the bubble above the form, the press step, change and
 send again, stored, a device that has an admin password, a page loaded
 while the device waits for the button, a store that failed, a device that
-is gone in either step, one missed read, and that a device in normal use
-and one that waits for its first password show none of it; the mock's
+is gone in either step, one missed read, that a device in normal use
+and one that waits for its first password show none of it, the three forms
+at a phone's width, and Quick Setup after the restart (below); the mock's
 preset `setup`).
+
+**Quick Setup follows** (2026-12-18). Quick Setup opened by itself while the
+access point had the factory password. The setup form replaces that password
+first, so on a firmware with these rules it never did, and the owner of a
+new device landed on the Status page. The form now leaves a mark in the
+browser when the device took the passwords (`setupNext(true)`, the
+localStorage key `wican-setup-next`: the tab is often closed while the phone
+changes networks), and the next page without a section opens Quick Setup.
+The mark goes when Quick Setup is skipped, left or applied. It belongs to
+the address it was set at, the access point's: somebody who comes back over
+the home network is not sent there.
 
 ## HTTPS: two settings, the way over, the fingerprint (2026-12-05)
 
@@ -2081,16 +2103,19 @@ no_manifest | yanked`; probe `probe_fw_update.mjs` (`FW UPDATE PROBE PASS`).
 
 DEVICE: **Quick Setup** (2026-10-01, chunk `web/setup.js`, `TASK_quick_setup.md` in the
 app repo): the first-run wizard. Opens by itself while the access point still has the
-factory password (`route()` sends an empty hash to `#/setup`; "Skip setup for now" is a
+factory password, and after the setup form of a firmware with the first-use rules ("Quick
+Setup follows" above) (`route()` sends an empty hash to `#/setup`; "Skip setup for now" is a
 sessionStorage flag), later from the first sidebar entry or System > Maintenance; the
 sidebar hides while it runs (`#app.setup-focus`). Ten screens on a step rail in two
-halves: safety rules (three acknowledgements), use case (three tiles: Home Assistant, own
+halves: safety rules (three acknowledgements, and a note that says whether this page asks
+for a password, from `pwAsked()`), use case (three tiles: Home Assistant, own
 MQTT broker, and "Just connect WiCAN to my WiFi" since 2026-10-07 (Ali; it was a small
 radio under the tiles before): chosen, the details step is skipped and leaves the rail
 (`hide` on the step, the numbers follow), Review has no Home Assistant row, Checks and Done
 no Home Assistant card; OBD apps / ABRP / logger greyed as later work), details (the HACS
 install steps for the WiCAN integration, or the broker form), AP password (8 to 63,
-never `@meatpi#`; a device with its own password may keep it), home WiFi (scan via
+never `@meatpi#`; a device with its own password may keep it, and is then not told to write
+a new one down), home WiFi (scan via
 `/api/wifi/scan`, one row per SSID with the strongest signal, `auth_mode`, OPEN networks
 cannot be chosen, blank password keeps the stored one for the same SSID; since 2026-10-06
 Continue is **Test and continue**: `POST /api/wifi/try` joins the network with the typed

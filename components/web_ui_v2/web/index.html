@@ -606,7 +606,7 @@ input[type="range"]:focus-visible::-webkit-slider-thumb{box-shadow:0 0 0 4px var
 .modal.wide{max-width:640px}
 /* the login form (2026-12-04): over everything, the page behind it is not shown */
 #logoutbtn[hidden]{display:none}
-#login{position:fixed;inset:0;z-index:200;display:grid;place-items:center;background:var(--bg);padding:18px}
+#login{position:fixed;inset:0;z-index:200;display:grid;place-items:center;place-items:safe center;overflow:auto;background:var(--bg);padding:18px}
 #login .modal{max-width:380px}
 #login .modal p{margin-bottom:12px}
 #login input[type=password],.pwdlg input[type=password]{width:100%}
@@ -615,6 +615,11 @@ input[type="range"]:focus-visible::-webkit-slider-thumb{box-shadow:0 0 0 4px var
 #login[data-setup] input[type=password]+input[type=password]{margin-top:8px}
 #login[data-setup] label{display:flex;align-items:center;gap:2px;font-size:12.5px;font-weight:600;color:var(--text-2);margin:10px 0 2px}
 #login[data-setup] .modal[hidden],#login[data-setup] [data-admin][hidden]{display:none}
+/* a phone shows these forms at its own width (formViewport): fields a finger
+   hits, and 16 px so that iOS does not zoom into the field */
+@media(max-width:600px){#login .modal{max-width:430px}#login .modal p{font-size:15px}
+  #login input[type=password]{font-size:16px;height:44px}#login .btn{font-size:15px;height:42px;padding:0 18px}
+  #login[data-setup] label,.setupleft,.pwnote{font-size:14px}}
 .setupleft{min-height:18px;margin-top:6px;font-size:12.5px;color:var(--text-3)}
 #login~.ibubble{z-index:210}
 .pwnote{min-height:18px;margin-top:8px;font-size:12.5px;color:var(--danger)}
@@ -887,8 +892,16 @@ async function authPost(path,body){
   let d=null;try{d=await r.json();}catch{}
   return{status:r.status,ok:r.ok,d:d||{}};
 }
+/* The page has a fixed layout 1024 px wide (line 5), so a form alone on it is a
+   third of a phone's width. While one of the three forms below is up, the phone
+   shows the page at the phone's own width (2026-12-18); each form ends in a
+   reload or a restart, which brings the fixed layout back. A computer ignores
+   the tag. */
+function formViewport(){const m=document.querySelector("meta[name=viewport]");
+  if(m)m.content="width=device-width, initial-scale=1, viewport-fit=cover";}
 function loginShow(){
   if($("#login"))return;
+  formViewport();
   /* a user name field a password manager can file the password under */
   const user=h("input",{type:"text",name:"username",autocomplete:"username",value:"admin",style:"display:none",tabindex:"-1","aria-hidden":"true"});
   const pw=h("input",{type:"password",name:"password",autocomplete:"current-password","aria-label":"Admin password",placeholder:"Admin password",required:true});
@@ -915,6 +928,7 @@ function loginShow(){
    asked behind this form, and the device answers nothing else anyway */
 function firstShow(){
   if($("#login"))return;
+  formViewport();
   const user=h("input",{type:"text",name:"username",autocomplete:"username",value:"admin",style:"display:none",tabindex:"-1","aria-hidden":"true"});
   const fld=label=>h("input",{type:"password",autocomplete:"new-password","aria-label":label,placeholder:label,required:true});
   const nw=fld("New password"),rep=fld("New password again");
@@ -945,6 +959,7 @@ function firstShow(){
    use. An admin password that is stored already is not asked for again. */
 function setupShow(){
   if($("#login"))return;
+  formViewport();
   const s={admin:true,lim:{ap_min:8,ap_max:63,admin_min:8,admin_max:64},view:"",miss:0,timer:null};
   const mmss=n=>(n/60|0)+":"+String(n%60).padStart(2,"0");
   const fld=(label,ac)=>h("input",{type:"password",autocomplete:ac,"aria-label":label,placeholder:label,required:true});
@@ -969,6 +984,7 @@ function setupShow(){
       catch{note.textContent="WiCAN did not answer. Check the connection and try again.";btn.disabled=false;return;}
       btn.disabled=false;
       if(!a.ok){note.textContent=a.d.error||("HTTP "+a.status);return;}
+      setupNext(true); /* the passwords are on their way: Quick Setup is what comes after the restart */
       show("press");paint(a.d);
     }},
     h("h3",{},"Set up this WiCAN"),
@@ -1179,6 +1195,13 @@ function sleepWillBeEnabled(){
 function apDefaultPassword(){return !!(conn.wifi&&conn.wifi.ap_default_password);}
 /* Quick Setup's "Skip setup for now": per browser session, never persisted */
 function setupSkipped(){try{return sessionStorage.getItem("wican-setup-skip")==="1";}catch(_){return false;}}
+/* The setup with the button gives the device its two passwords and nothing else:
+   no home network, no car. Its page leaves this mark, and the next visit that
+   names no page opens Quick Setup (2026-12-18); finishing or leaving Quick
+   Setup takes the mark away. A device in use never gets it. */
+function setupNext(v){const K="wican-setup-next";
+  try{if(v===undefined)return localStorage.getItem(K)==="1";if(v)localStorage.setItem(K,"1");else localStorage.removeItem(K);}catch(_){}
+  return false;}
 function paintApWarn(){const el=$("#apwarn");if(!el)return;const on=apDefaultPassword();
   if(on&&!el.childElementCount)el.append(ic("lock"),h("span",{},"Factory AP password: change it"));
   el.hidden=!on;}
@@ -2832,8 +2855,9 @@ async function route(){
   if(!PAGES[section])section="status";
   /* first visit (Quick Setup, 2026-10-01): while the access point still has
      the factory password, the default route opens the wizard; "Skip setup
-     for now" parks that for this browser session */
-  if(!parts[0]&&apDefaultPassword()&&!setupSkipped())section="setup";
+     for now" parks that for this browser session. The same after the setup with
+     the button, which leaves a mark for it (setupNext) */
+  if(!parts[0]&&(setupNext()||(apDefaultPassword()&&!setupSkipped())))section="setup";
   $("#app").classList.toggle("setup-focus",section==="setup");
   if(curSection&&curSection!==section&&store.count()){
     const stay=await new Promise(res=>modal({title:"Unsaved changes",

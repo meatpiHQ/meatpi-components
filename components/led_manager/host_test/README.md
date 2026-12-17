@@ -33,6 +33,6 @@ bad state is refused and changes nothing. The arbiter's 7:
 ## Expected result
 
 ```
-23 Tests 0 Failures 0 Ignored
+32 Tests 0 Failures 0 Ignored
 OK
 ```

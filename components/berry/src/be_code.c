@@ -671,8 +671,25 @@ static void setbgblvar(bfuncinfo *finfo, bopcode op, bexpdesc *e1, int src)
     codeABC(finfo, op, src, e1->v.idx, 0);
 }
 
+/* WiCAN: the builtins are a const table in flash, so a store to one (a
+   `def open()` or `print = nil` at the top level) would write to flash
+   and crash. The store goes to a new global of the same name instead,
+   which shadows the builtin from then on */
+static int gbl_store_idx(bfuncinfo *finfo, int idx)
+{
+    bvm *vm = finfo->lexer->vm;
+
+    if (idx >= 0 && idx < be_builtin_count(vm)) {
+        idx = be_global_new(vm, be_builtin_name(vm, idx));
+    }
+    return idx;
+}
+
 static void setsupvar(bfuncinfo *finfo, bopcode op, bexpdesc *e1, int src)
 {
+    if (op == OP_SETGBL) {
+        e1->v.idx = gbl_store_idx(finfo, e1->v.idx);
+    }
     if (isK(src)) { /* move const to register */
         code_move(finfo, finfo->freereg, src);
         src = finfo->freereg;
@@ -800,6 +817,7 @@ void be_code_closure(bfuncinfo *finfo, bexpdesc *e, int idx)
     int reg = (e->type == ETGLOBAL || e->type == ETNGLOBAL) ? finfo->freereg: e->v.idx;
     code_closure(finfo, idx, reg);
     if (e->type == ETGLOBAL) { /* store to global R(A) -> G(Bx) */
+        e->v.idx = gbl_store_idx(finfo, e->v.idx);
         codeABx(finfo, OP_SETGBL, reg, e->v.idx);
     } else if (e->type == ETNGLOBAL) { /* store R(A) -> GLOBAL[RK(B)] */
         codeABC(finfo, OP_SETNGBL, reg, e->v.idx, 0);
@@ -895,6 +913,7 @@ void be_code_class(bfuncinfo *finfo, bexpdesc *dst, bclass *c)
     if (dst->type == ETLOCAL) {  /* if target is a local variable, just assign */
         codeABx(finfo, OP_LDCONST, dst->v.idx, src);
     } else if (dst->type == ETGLOBAL) {  /* otherwise set as global with same name as class name */
+        dst->v.idx = gbl_store_idx(finfo, dst->v.idx);
         codeABx(finfo, OP_LDCONST, finfo->freereg, src);
         codeABx(finfo, OP_SETGBL, finfo->freereg, dst->v.idx);
     } else if (dst->type == ETNGLOBAL) {

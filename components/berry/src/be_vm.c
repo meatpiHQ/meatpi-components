@@ -635,6 +635,10 @@ newframe: /* a new call frame */
         opcase(SETGBL): {
             bvalue *v = RA();
             int idx = IGET_Bx(ins);
+            /* WiCAN: never a store into the const builtin table (flash) */
+            if (idx < be_builtin_count(vm)) {
+                vm_error(vm, "internal_error", "a store to a builtin");
+            }
             *be_global_var(vm, idx) = *v;
             dispatch();
         }

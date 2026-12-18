@@ -264,19 +264,19 @@ static void take_id29(ap_line_t *line)
 }
 
 /**
- * ISO 15765-2 extended addressing (the BMW F/G scheme): every frame
- * carries the target address before the PCI, and with headers on the chip
- * prints it (`607 F1 10 09 62 E5 CE 20 6E`, bench 2026-10-24). A byte that
- * is no PCI (its high nibble above 3) followed by one that is, and fits
- * the rest, marks the line: the framing-free assembly and the pending
- * check start behind it; the frames view keeps it (B0 = F1, as the
- * legacy firmware and the published BMW rows count).
+ * ISO 15765-2 extended addressing puts the receive address before the PCI.
+ * With CAN headers on, a configured ATCER address must match the first byte
+ * and the next byte must be a plausible PCI. With no configured address,
+ * infer it only when the first byte is outside the PCI range (high nibble
+ * above 3), as in the BMW F/G replies. The address stays in the frame bytes
+ * for expressions, while payload assembly and the pending check skip it.
  */
-static void take_ea(ap_line_t *line)
+static void take_ea(ap_line_t *line, int rx_ea)
 {
     const uint8_t *b = line->bytes;
 
-    if (line->has_header && line->n >= 3 && (b[0] >> 4) > 0x3 &&
+    if (line->has_header && line->n >= 3 && (rx_ea == b[0] ||
+         (rx_ea == AP_RESP_EA_AUTO && (b[0] >> 4) > 0x3)) &&
         pci_fits(b[1], line->n - 2))
     {
         line->ea = 1;
@@ -348,7 +348,8 @@ static bool line_is_error(const char *line, size_t len)
  *  2026-12-02 the read ended at the table's end and nothing said so:
  *  issue #1114). */
 int ap_resp_collect_lines(const char *resp, ap_line_t *lines, int max,
-                          bool *saw_error, long *iso_total, int *dropped)
+                          bool *saw_error, long *iso_total, int *dropped,
+                          int rx_ea)
 {
     int n_lines = 0;
     const char *p = resp;
@@ -404,11 +405,16 @@ int ap_resp_collect_lines(const char *resp, ap_line_t *lines, int max,
                 if (parse_line(buf, len, &parsed))
                 {
                     take_id29(&parsed);
-                    take_ea(&parsed);
+                    take_ea(&parsed, rx_ea);
 
                     if (parsed.is_bare)
                     {
                         *iso_total = parsed.bare_value;
+                    }
+                    else if (parsed.has_header && rx_ea != AP_RESP_EA_AUTO &&
+                             parsed.ea == 0)
+                    {
+                        /* A frame outside this row's receive address. */
                     }
                     else if (line_is_pending(&parsed))
                     {

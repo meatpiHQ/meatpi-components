@@ -276,7 +276,8 @@ esp_err_t ap_resp_to_payload(const char *resp, uint8_t *payload,
     bool saw_error = false;
     long iso_total = -1; /* headers-off multi-line length */
     int n_lines = ap_resp_collect_lines(resp, lines, AP_MAX_LINES,
-                                        &saw_error, &iso_total, NULL);
+                                        &saw_error, &iso_total, NULL,
+                                        AP_RESP_EA_AUTO);
 
     if (saw_error || n_lines == 0)
     {
@@ -416,7 +417,7 @@ static uint32_t pick_header(const ap_line_t *lines, int n_lines,
 }
 
 esp_err_t ap_resp_row_frames(const char *resp, const char *request,
-                             ap_resp_pick_t pick, uint8_t *out,
+                             ap_resp_pick_t pick, int rx_ea, uint8_t *out,
                              size_t out_max, size_t *out_len, bool *answered,
                              ap_resp_end_t *end)
 {
@@ -442,7 +443,7 @@ esp_err_t ap_resp_row_frames(const char *resp, const char *request,
     long iso_total = -1;
     int dropped = 0;
     int n_lines = ap_resp_collect_lines(resp, lines, AP_MAX_LINES,
-                                        &saw_error, &iso_total, &dropped);
+                                        &saw_error, &iso_total, &dropped, rx_ea);
 
     if (saw_error || n_lines == 0)
     {
@@ -528,7 +529,8 @@ esp_err_t ap_resp_frames(const char *resp, uint8_t *out, size_t out_max,
 {
     bool answered;
 
-    return ap_resp_row_frames(resp, NULL, AP_RESP_PICK_LOWEST, out, out_max,
+    return ap_resp_row_frames(resp, NULL, AP_RESP_PICK_LOWEST, AP_RESP_EA_AUTO,
+                              out, out_max,
                               out_len, &answered, NULL);
 }
 
@@ -551,7 +553,8 @@ int ap_resp_to_payloads(const char *resp, ap_resp_ecu_t *out,
     bool saw_error = false;
     long iso_total = -1;
     int n_lines = ap_resp_collect_lines(resp, lines, AP_MAX_LINES,
-                                        &saw_error, &iso_total, NULL);
+                                        &saw_error, &iso_total, NULL,
+                                        AP_RESP_EA_AUTO);
 
     if (saw_error || n_lines == 0)
     {

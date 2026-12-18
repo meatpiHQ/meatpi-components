@@ -47,6 +47,7 @@
 
 #include <ctype.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #define CMD_MAX 32  /* a command of the tables, without spaces */
@@ -418,6 +419,43 @@ bool ap_chain_cra_id(const char *chain, uint32_t *id, bool *is_29bit)
     }
 
     return found;
+}
+
+int ap_chain_rx_ea(const char *type_init, const char *row_init)
+{
+    const char *chains[] = { type_init, row_init };
+    int address = AP_RESP_EA_AUTO;
+
+    for (size_t i = 0; i < sizeof(chains) / sizeof(chains[0]); i++)
+    {
+        const char *p = chains[i];
+
+        while (p != NULL && *p != '\0')
+        {
+            const char *end = strchr(p, ';');
+            size_t len = (end != NULL) ? (size_t)(end - p) : strlen(p);
+            char body[CMD_MAX];
+
+            if (element_body(p, len, body, sizeof(body)))
+            {
+                if (strcmp(body, "ATCEA") == 0 || strcmp(body, "ATCER") == 0)
+                {
+                    address = AP_RESP_EA_AUTO;
+                }
+                else if (strncmp(body, "ATCER", 5) == 0 &&
+                         strlen(body) == 7 &&
+                         isxdigit((unsigned char)body[5]) &&
+                         isxdigit((unsigned char)body[6]))
+                {
+                    address = (int)strtoul(body + 5, NULL, 16);
+                }
+            }
+
+            p = (end != NULL) ? end + 1 : NULL;
+        }
+    }
+
+    return address;
 }
 
 void ap_chain_reply_hint(const char *chain, uint32_t *rx_id, char *pin)

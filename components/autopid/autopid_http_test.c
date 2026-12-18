@@ -586,6 +586,9 @@ esp_err_t test_post_handler(httpd_req_t *req)
                             s_raw, request,
                             (tidx >= 0) ? ap_resp_pick_for((ap_pid_type_t)tidx)
                                         : AP_RESP_PICK_LOWEST,
+                            bus == AP_BUS_OBD
+                                ? ap_chain_rx_ea(type_init, row_init)
+                                : AP_RESP_EA_AUTO,
                             s_frames, sizeof(s_frames), &n,
                             &answered, &end) == ESP_OK);
         payload = s_frames;

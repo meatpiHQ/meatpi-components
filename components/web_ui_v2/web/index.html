@@ -755,9 +755,16 @@ input[type="range"]:focus-visible::-webkit-slider-thumb{box-shadow:0 0 0 4px var
    page's own strip of sub-tabs stays */
 #navbtn,#navscrim{display:none}
 @media(max-width:860px){
-  #app{grid-template-columns:1fr;grid-template-rows:auto 1fr;grid-template-areas:"mast" "content"}
+  /* minmax(0,1fr), not 1fr: a column of 1fr is never narrower than its widest
+     line, and the device pill (name, id, address, faults) made the whole page
+     wider than a phone (2026-12-22, seen on the car) */
+  #app{grid-template-columns:minmax(0,1fr);grid-template-rows:auto 1fr;grid-template-areas:"mast" "content";overflow-x:clip}
+  .app-header,.content{min-width:0}
   .app-header{height:auto;flex-wrap:wrap;padding:8px 12px;gap:8px 10px}
-  .conn-pill{order:4;flex:1 1 100%;margin-left:0;justify-content:flex-start;min-width:0}
+  .conn-pill{order:4;flex:1 1 100%;margin-left:0;justify-content:flex-start;min-width:0;overflow:hidden}
+  .conn-pill .cline{min-width:0;overflow:hidden;flex-wrap:wrap;row-gap:1px}
+  .conn-pill .cid,.conn-pill .cip{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .conn-pill .ctag,.conn-pill .cbar{flex:none}
   #navbtn{display:flex;flex:none}
   .app-nav{position:fixed;top:0;bottom:0;left:0;z-index:95;width:min(300px,86vw);padding:6px 0 calc(16px + env(safe-area-inset-bottom));
     box-shadow:var(--shadow-lg);transform:translateX(-102%);visibility:hidden;transition:transform .2s ease,visibility 0s .2s}

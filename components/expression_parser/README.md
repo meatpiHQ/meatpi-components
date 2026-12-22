@@ -26,7 +26,8 @@ UI's inline expression check.
 bit: kept, the legacy vectors pin it), 5–8 B→int64 ·
 `V` battery voltage · decimal literals · `+ - * / << >> & | ^ ( )` with
 the legacy precedence (`* /` > `+ -` > `<< >>` > `&` > `^ |`, left-assoc);
-bitwise/shift operands truncate to 32-bit int as legacy did.
+bitwise/shift operands are truncated toward zero to 64-bit integers
+(results inside the 32-bit range are the same as legacy's `int`).
 
 Deliberate differences from legacy (all error where legacy read garbage):
 
@@ -37,6 +38,14 @@ Deliberate differences from legacy (all error where legacy read garbage):
   accepted exactly those by accident via an empty-stack pop); an operator
   followed by `-` (`3*-2`) stays an error, as legacy behaved: write
   `3*(0-2)`.
+- Bitwise/shift operands are 64-bit, not legacy's 32-bit `int`: a value
+  at or above 2^31 (a 4-byte range, `(B0<<24)+..` with B0 >= 0x80) was
+  undefined behaviour and read as 0, INT_MIN or INT_MAX by CPU. A result
+  is unsigned when neither operand is negative, so `1 << 31` is
+  2147483648. A shift count below 0 or of 64 and more gives 0 (-1 for a
+  negative value shifted right).
+- A number with more than one `.` or no digit (`1.2.3`, `.`) →
+  `ESP_ERR_INVALID_ARG` (legacy read `1.2.3` as 1.2).
 
 ## Dependencies
 

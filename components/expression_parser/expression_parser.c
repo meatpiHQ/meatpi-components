@@ -39,7 +39,9 @@
 #include "expression_parser.h"
 
 #include <ctype.h>
+#include <math.h>
 #include <stdbool.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -134,8 +136,78 @@ static int precedence(char op)
     }
 }
 
-/* Pop one operator and apply it. Bitwise/shift truncate to 32-bit int:
-   the legacy behavior user expressions were written against. */
+/* An operand of a bitwise operator or shift as a 64-bit integer, the
+   fraction truncated toward zero as the legacy (int) cast did. The legacy
+   cast was 32-bit: a value at or above 2^31 (a four-byte range, or
+   (B0<<24)+.. with B0 >= 0x80) was undefined behaviour in C, and came out
+   0, INT_MIN or INT_MAX depending on the CPU. Inside the 32-bit range the
+   results are the same as before. Out of range is clamped, NaN is 0. */
+static int64_t to_i64(double d, bool *unsigned_out)
+{
+    *unsigned_out = false;
+
+    if (isnan(d))
+    {
+        return 0;
+    }
+
+    if (d >= 9223372036854775808.0)            /* 2^63: an 8-byte range */
+    {
+        *unsigned_out = true;
+        return (d >= 18446744073709551616.0)   /* 2^64 */
+               ? (int64_t)UINT64_MAX
+               : (int64_t)(uint64_t)d;
+    }
+
+    if (d < -9223372036854775808.0)
+    {
+        return INT64_MIN;
+    }
+
+    return (int64_t)d;
+}
+
+/* A bitwise result as a double: unsigned when neither operand was
+   negative (an 8-byte range with its top bit set stays positive). */
+static double from_i64(int64_t v, bool non_negative)
+{
+    return non_negative ? (double)(uint64_t)v : (double)v;
+}
+
+static double apply_bitwise(char op, double a, double b)
+{
+    bool ua, ub;
+    int64_t x = to_i64(a, &ua);
+    int64_t y = to_i64(b, &ub);
+    bool non_neg = (ua || x >= 0) && (ub || y >= 0);
+
+    switch (op)
+    {
+        case '&': return from_i64(x & y, non_neg);
+        case '|': return from_i64(x | y, non_neg);
+        case '^': return from_i64(x ^ y, non_neg);
+        default: break;
+    }
+
+    /* shifts: a count below 0 or of 64 and more shifts every bit out
+       (undefined in C, so defined here) */
+    bool x_non_neg = ua || x >= 0;
+
+    if (ub || y < 0 || y >= 64)
+    {
+        return (op == '>' && !x_non_neg) ? -1.0 : 0.0;
+    }
+
+    if (op == '<')
+    {
+        return from_i64((int64_t)((uint64_t)x << y), x_non_neg);
+    }
+
+    return x_non_neg ? (double)((uint64_t)x >> y) : (double)(x >> y);
+}
+
+/* Pop one operator and apply it. Bitwise operators and shifts work on
+   64-bit integers (apply_bitwise). */
 static void apply_top(ep_ctx_t *ctx)
 {
     char op = ctx->operators[--ctx->n_operators];
@@ -169,11 +241,11 @@ static void apply_top(ep_ctx_t *ctx)
 
             r = a / b;
             break;
-        case '&': r = (double)((int)a & (int)b); break;
-        case '|': r = (double)((int)a | (int)b); break;
-        case '^': r = (double)((int)a ^ (int)b); break;
-        case '<': r = (double)((int)a << (int)b); break;
-        case '>': r = (double)((int)a >> (int)b); break;
+        case '&':
+        case '|':
+        case '^':
+        case '<':
+        case '>': r = apply_bitwise(op, a, b); break;
         default:
             fail(ctx, ESP_ERR_INVALID_ARG, "internal operator error");
             return;
@@ -377,13 +449,25 @@ static void evaluate(ep_ctx_t *ctx, double *result)
             double value = strtod(&s[i], &end);
 
             /* advance over digits/'.' only: no exponent notation, same
-               as legacy (an 'e' after a number is a syntax error) */
+               as legacy (an 'e' after a number is a syntax error). One
+               number has at most one '.' and at least one digit: "1.2.3"
+               used to be read as 1.2, the rest skipped */
+            size_t start = i;
+            int dots = 0;
+
             while (isdigit((unsigned char)s[i]) || s[i] == '.')
             {
+                dots += (s[i] == '.');
                 i++;
             }
 
-            (void)end;
+            if (dots > 1 || end != &s[start] + (i - start) ||
+                (i - start) == (size_t)dots)
+            {
+                fail(ctx, ESP_ERR_INVALID_ARG, "malformed number");
+                break;
+            }
+
             push_operand(ctx, value);
         }
         else if (c == 'V')

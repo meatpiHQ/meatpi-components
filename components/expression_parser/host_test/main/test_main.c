@@ -49,6 +49,9 @@ static void expect_error(const char *expr, esp_err_t expected_err)
     TEST_ASSERT_EQUAL_MESSAGE(expected_err, err, expr);
 }
 
+/* test_bitwise_numbers.c */
+void run_bitwise_numbers_tests(void);
+
 /* ---- the legacy vector table (grammar compatibility) ----------------------- */
 
 void test_legacy_arithmetic(void)
@@ -307,6 +310,7 @@ void app_main(void)
     RUN_TEST(test_check_reports_max_byte);
     RUN_TEST(test_check_dry_run_semantics);
     RUN_TEST(test_precedence_table);
+    run_bitwise_numbers_tests();
 
     UNITY_END();
 }

@@ -53,12 +53,21 @@ Screenshot-driven pass over all 23 routes on desktop and a Pixel-class
 phone against a live WiCAN Pro (`tools/webui_preview` smoke + probes
 green afterwards). What changed, and what to keep doing:
 
-- **Phones render the desktop layout.** The viewport meta is
-  `width=1024` (not `device-width`): a phone lays the page out at
-  1024 CSS px and zooms to fit (exactly Chrome's "Desktop site") so
-  the sidebar + cards look the same everywhere and nobody has to tick
-  that box (meatpi request). Pinch-zoom stays on. The ≤ 860 px
-  responsive rules remain for narrow desktop windows only.
+- **Phones get a phone layout (2026-12-22).** The viewport meta is
+  `device-width`. Until then it was `width=1024`: a phone laid the page
+  out at 1024 CSS px and zoomed it to fit (meatpi request, 2026-09-05),
+  which on a 360 px Android phone is text at about 5 px and tap targets
+  a few millimetres wide. Under 860 px the sidebar is a drawer behind
+  the menu button in the header (`#navbtn`, `navToggle()`), the page's
+  own strip of sub-tabs stays, and under 600 px the fields are 16 px
+  and 40 px high, cards have less padding, Submit Changes is a bar at
+  the foot of the screen while there is something to submit, and the
+  wide grids (a parameter of a PID, a data destination, the profile
+  picker, a rule's condition) stack. "Desktop layout" at the foot of
+  the menu brings the old zoomed 1024 px page back for that browser
+  (localStorage `wican-layout`), and "Phone layout" undoes it. Above
+  860 px nothing changed. Rule for new CSS: a fixed-width grid or a
+  `min-width` wider than 300 px needs a rule under 600 px.
 - **Field dictionary.** The device schema has no titles/help, so the
   form engine owns the wording: `LABELS` / `HELP` / `ENUMS` /
   `PLACEHOLDER` maps (a `"component.key"` entry beats a bare `key`),

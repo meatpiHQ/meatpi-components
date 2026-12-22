@@ -187,6 +187,7 @@ button.hdr-warn{font-family:inherit;cursor:pointer}
 #sleepbar .sb-hold[hidden]{display:none}
 #sleepbar .sb-hold[hidden]~a{margin-left:auto}
 #sleepbar a{white-space:nowrap;font-weight:700}
+#sleepbar .sb-more{display:none}
 #sleepbar.crit{background:var(--warning-tint);border-bottom-color:color-mix(in srgb,var(--warning) 35%,transparent)}
 #sleepbar.crit svg{color:var(--warning)}
 #nlbar,#sdbar{position:sticky;top:0;z-index:20;display:flex;align-items:center;gap:10px;padding:9px 32px;font-size:13px;font-weight:550;
@@ -817,6 +818,19 @@ input[type="range"]:focus-visible::-webkit-slider-thumb{box-shadow:0 0 0 4px var
     justify-content:center;padding:14px 17px;font-size:15px;box-shadow:var(--shadow-lg)}
   #toasts{bottom:calc(80px + env(safe-area-inset-bottom))}
   .hdr-warn{order:5;flex:1 1 auto;justify-content:center;padding:6px 10px;font-size:12px}
+  /* the sleep countdown folds to one line; a tap on it or the arrow shows why */
+  #sleepbar{flex-wrap:nowrap;align-items:center}
+  #sleepbar .sb-txt{flex:1;min-width:0;cursor:pointer}
+  #sleepbar:not(.open) .sb-why,#sleepbar:not(.open)>a{display:none}
+  #sleepbar.open{flex-wrap:wrap}
+  #sleepbar.open .sb-txt{flex-basis:calc(100% - 80px)}
+  #sleepbar.open .sb-hold{order:2}#sleepbar.open>a{order:3}
+  #sleepbar .sb-hold{margin-left:0;flex:none}
+  #sleepbar .sb-more{display:inline-flex;align-items:center;justify-content:center;flex:none;width:34px;height:34px;margin-left:auto;padding:0;
+    border:none;border-radius:8px;background:transparent;color:var(--text-2);cursor:pointer}
+  #sleepbar .sb-more svg{width:16px;height:16px;color:var(--text-2);transition:transform .2s}
+  #sleepbar.open .sb-more svg{transform:rotate(180deg)}
+  #sleepbar.open>a{margin-left:auto}
   .dest-panel{padding:4px 12px 12px}
   .dest-panel .frow{grid-template-columns:1fr}.dest-panel .frow .help{grid-column:1}
   .phead h1{font-size:21px}
@@ -1423,9 +1437,15 @@ function paintSleepSoon(){
   if(el.dataset.cause!==sleepSoon.cause){
     el.dataset.cause=sleepSoon.cause;
     el.classList.toggle("crit",sleepSoon.cause==="critical");
+    /* on a phone (under 600 px) the bar is one line, the countdown; the
+       reason and the link open on a tap (2026-12-22, five lines on the car) */
+    const more=h("button",{class:"sb-more",type:"button","aria-expanded":"false","aria-label":"Why"},ic("chevron"));
+    const fold=()=>{const o=el.classList.toggle("open");more.setAttribute("aria-expanded",o?"true":"false");};
+    more.onclick=fold;
     el.replaceChildren(ic(sleepSoon.cause==="critical"?"alert":"moon"),
-      h("span",{},h("b",{})," ",h("span",{class:"sb-why"})),
+      h("span",{class:"sb-txt",onclick:fold},h("b",{})," ",h("span",{class:"sb-why"})),
       h("button",{class:"btn sm pri sb-hold",onclick:holdSleep},"Keep awake 10 min"),
+      more,
       h("a",{href:"#/power"},"Power Saving"));
   }
   const left=sleepSoonLeft();const st=sleepSoon.st;

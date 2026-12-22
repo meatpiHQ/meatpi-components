@@ -3671,7 +3671,7 @@ function fallbackNetworks(vals,stage){
 }
 
 PAGES.settings=async(view,sub)=>{
-  const p=page(view,null,"Settings","WiFi, Bluetooth, CAN interface, connections and MQTT. Changes apply from the Submit button in the header.");
+  const p=page(view,null,"Settings","WiFi, Bluetooth, CAN interface, connections and MQTT. Changes apply when you press Submit Changes.");
   const wrap=h("div",{class:"pane"});p.append(wrap);
   /* the WiFi mode is not an access-point setting (meatpi 2026-09-07): it gets
      its own tile selector above both cards; each card folds when unused */
@@ -6224,7 +6224,7 @@ PAGES.terminal=async(view)=>{
     if(stagedHere||(st.ready&&!ws&&connBtn.dataset.refused===t.path)){
       connBtn.disabled=true;
       readyEl.append(banner("info","alert",h("b",{},t.label+" is configured but not active yet. "),
-        "Press ",h("b",{},"Submit Changes")," in the header (or ",h("b",{},"reboot to apply")," in the side menu if it says Restart pending). The device restarts; then come back and Connect."));
+        "Press ",h("b",{},"Submit Changes")," (or ",h("b",{},"reboot to apply")," in the menu if it says Restart pending). The device restarts; then come back and Connect."));
       return;
     }
     if(st.ready){connBtn.disabled=false;return;}

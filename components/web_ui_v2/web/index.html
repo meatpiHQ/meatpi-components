@@ -2,10 +2,12 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<!-- Fixed layout viewport: phones render the SAME desktop layout (sidebar +
-     cards) zoomed to fit, exactly like Chrome's "Desktop site": no need to
-     tick it (meatpi 2026-09-05). Pinch-zoom stays available. -->
-<meta name="viewport" content="width=1024, viewport-fit=cover">
+<!-- A phone lays the page out at its own width (2026-12-22): the sidebar is a
+     drawer under 860 px. Until then the layout was 1024 px everywhere, zoomed
+     out to fit (meatpi 2026-09-05); "Desktop layout" at the foot of the menu
+     brings that back for this browser (localStorage wican-layout). -->
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<script>try{if(localStorage.getItem("wican-layout")==="desktop")document.querySelector("meta[name=viewport]").content="width=1024, viewport-fit=cover";}catch(e){}</script>
 <meta name="theme-color" content="#24478f">
 <title>WiCAN Pro</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20viewBox='-3%20-3%20176%20176'%3E%3Cpath%20fill='%2346D2EB'%20d='M84.7%20169.5C%2080%20169.5%2075.4%20169%2070.8%20168.2L70.8%20168.2L74.7%20158.6C%2078%20159%2081.3%20159.3%2084.7%20159.3C%2089.4%20159.3%2094%20158.8%2098.5%20158L98.5%20158L87.2%20145.8L71.2%20145.8L67.8%20145.8L64.4%20145.8L64.4%20135.6L53.3%20135.6C%2052.1%20137.6%2050%20139%2047.5%20139C%2043.7%20139%2040.7%20135.9%2040.7%20132.2C%2040.7%20128.4%2043.7%20125.4%2047.5%20125.4C%2050%20125.4%2052.1%20126.8%2053.3%20128.8L53.3%20128.8L64.4%20128.8L64.4%20125.4L64.4%20118.6L71.2%20118.6L105.1%20118.6L105.1%20120.1L113.4%20129.1C%20114%20128.9%20114.6%20128.8%20115.2%20128.8C%20119%20128.8%20122%20131.8%20122%20135.6C%20122%20139.3%20119%20142.4%20115.2%20142.4C%20111.5%20142.4%20108.5%20139.3%20108.5%20135.6C%20108.5%20135%20108.5%20134.5%20108.7%20134L108.7%20134L100.8%20125.4L71.2%20125.4L71.2%20139L91.5%20139L91.5%20140.4L106.1%20156.2C%20118.4%20152.5%20129.4%20145.6%20138.2%20136.6L138.2%20136.6L127.9%20125.4L125.4%20125.4L125.4%2093.4L115.2%2082.3C%20112.3%2084.7%20109.3%2087.4%20106.4%2089.9C%20105.9%2090.4%20104.7%2091.4%20104.7%2091.4L104.7%2091.4L101.7%2091.4L101.7%2091.5L87.2%2091.5C%2086%2093.5%2083.9%2094.9%2081.3%2094.9C%2077.6%2094.9%2074.6%2091.9%2074.6%2088.1C%2074.6%2084.4%2077.6%2081.3%2081.3%2081.3C%2083.9%2081.3%2086%2082.7%2087.2%2084.7L87.2%2084.7L101.7%2084.7L101.7%2085.5L122%2067.4L122%2040.7L108.5%2040.7L108.5%2055.2C%20110.5%2056.3%20111.9%2058.5%20111.9%2061C%20111.9%2064.8%20108.8%2067.8%20105.1%2067.8C%20101.3%2067.8%2098.3%2064.8%2098.3%2061C%2098.3%2058.5%2099.7%2056.3%20101.7%2055.2L101.7%2055.2L101.7%2040.7L101.7%2037.3L101.7%2033.9L122%2033.9L122%2020.4C%20119.3%2018.8%20116.6%2017.4%20113.7%2016.2C%20112.6%2016.6%20111.4%2016.9%20110.2%2016.9C%20105.5%2016.9%20101.7%2013.2%20101.7%208.5C%20101.7%203.8%20105.5%20-0%20110.2%20-0C%20114.4%20-0%20117.9%203.1%20118.5%207.1C%20148.5%2020.2%20169.5%2050%20169.5%2084.7C%20169.5%20131.5%20131.5%20169.5%2084.7%20169.5L84.7%20169.5L84.7%20169.5zM142.4%2088.1C%20138.6%2088.1%20135.6%2085.1%20135.6%2081.4C%20135.6%2078.8%20137%2076.7%20139%2075.5L139%2075.5L139%2047.5L142.4%2047.5L145.8%2047.5L149.3%2047.5C%20144.1%2038.5%20137.1%2030.8%20128.8%2024.8L128.8%2024.8L128.8%2074.6L124%2074.6C%20122.9%2075.5%20121.7%2076.6%20120.3%2077.8L120.3%2077.8L132.6%2091.1L132.1%2091.5L132.2%2091.5L132.2%20101.7L136.5%20101.7C%20137.7%2099.7%20139.9%2098.3%20142.4%2098.3C%20146.1%2098.3%20149.1%20101.3%20149.1%20105.1C%20149.1%20108.8%20146.1%20111.9%20142.4%20111.9C%20139.9%20111.9%20137.7%20110.5%20136.5%20108.5L136.5%20108.5L132.2%20108.5L132.2%20120.1L142.7%20131.5C%20153.1%20118.7%20159.3%20102.5%20159.3%2084.7C%20159.3%2073.9%20156.9%2063.5%20152.7%2054.2L152.7%2054.2L145.8%2054.2L145.8%2075.5C%20147.8%2076.7%20149.1%2078.8%20149.1%2081.4C%20149.1%2085.1%20146.1%2088.1%20142.4%2088.1zM84.7%2010.2C%2082.4%2010.2%2080.2%2010.3%2078%2010.5L78%2010.5L78%2032L86.3%2041C%2086.9%2040.8%2087.5%2040.7%2088.1%2040.7C%2091.9%2040.7%2094.9%2043.7%2094.9%2047.5C%2094.9%2051.2%2091.9%2054.2%2088.1%2054.2C%2084.4%2054.2%2081.3%2051.2%2081.3%2047.5C%2081.3%2046.9%2081.4%2046.4%2081.6%2045.9L81.6%2045.9L76.8%2040.7L73.2%2040.7L61.2%2051.1L70.4%2061L71.2%2061L71.2%2061.9L71.2%2061.9L71.2%2062L71.2%20105.1L106%20105.1C%20107.2%20103.1%20109.4%20101.7%20111.9%20101.7C%20115.6%20101.7%20118.6%20104.7%20118.6%20108.5C%20118.6%20112.2%20115.6%20115.2%20111.9%20115.2C%20109.4%20115.2%20107.2%20113.9%20106%20111.9L106%20111.9L71.2%20111.9L67.8%20111.9L64.4%20111.9L64.4%2064.5L33.3%2030.9C%2031.4%2032.7%2029.7%2034.6%2028%2036.5L28%2036.5L56.8%2067.8L57.6%2067.8L57.6%2068.7L57.7%2068.7L57.6%2068.7L57.6%20108.5L57.6%20115.2L50.8%20115.2L33.9%20115.2L30.5%20115.2L27.1%20115.2L27.1%2098.3L11.4%2098.3C%2016.6%20126.4%2037.5%20148.9%2064.6%20156.5L64.6%20156.5L60.8%20166C%2025.7%20155.6%20-0%20123.2%20-0%2084.7C%20-0%2037.9%2037.9%200%2084.7%200C%2089.3%200%2093.8%200.5%2098.2%201.2L98.2%201.2L94.4%2010.9C%2091.2%2010.5%2088%2010.2%2084.7%2010.2zM23.7%2042C%2015.2%2054.1%2010.2%2068.8%2010.2%2084.7C%2010.2%2087%2010.3%2089.3%2010.5%2091.5L10.5%2091.5L33.9%2091.5L33.9%2094.9L33.9%2098.3L33.9%20108.5L50.8%20108.5L50.8%2071.3L40.2%2059.8L30.4%2073.5C%2030.5%2073.8%2030.5%2074.2%2030.5%2074.6C%2030.5%2078.3%2027.5%2081.4%2023.7%2081.4C%2020%2081.4%2016.9%2078.3%2016.9%2074.6C%2016.9%2070.8%2020%2067.8%2023.7%2067.8C%2024.5%2067.8%2025.2%2067.9%2025.9%2068.2L25.9%2068.2L35.6%2054.8L23.7%2042zM71.2%2011.5C%2058.9%2013.7%2047.8%2019%2038.4%2026.4L38.4%2026.4L56.6%2046.1L71.2%2033.4L71.2%2011.5z'/%3E%3C/svg%3E">
@@ -185,6 +187,7 @@ button.hdr-warn{font-family:inherit;cursor:pointer}
 #sleepbar .sb-hold[hidden]{display:none}
 #sleepbar .sb-hold[hidden]~a{margin-left:auto}
 #sleepbar a{white-space:nowrap;font-weight:700}
+#sleepbar .sb-more{display:none}
 #sleepbar.crit{background:var(--warning-tint);border-bottom-color:color-mix(in srgb,var(--warning) 35%,transparent)}
 #sleepbar.crit svg{color:var(--warning)}
 #nlbar,#sdbar{position:sticky;top:0;z-index:20;display:flex;align-items:center;gap:10px;padding:9px 32px;font-size:13px;font-weight:550;
@@ -748,16 +751,28 @@ input[type="range"]:focus-visible::-webkit-slider-thumb{box-shadow:0 0 0 4px var
 }
 
 /* ================= 5. RESPONSIVE (design 860/480) ================= */
+/* the menu button and the drawer (2026-12-22): under 860 px the sidebar is a
+   drawer the button opens, the same list as on a computer, over the page; the
+   page's own strip of sub-tabs stays */
+#navbtn,#navscrim{display:none}
 @media(max-width:860px){
-  #app{grid-template-columns:1fr;grid-template-rows:auto auto 1fr;grid-template-areas:"mast" "menu" "content"}
-  .app-header{height:auto;flex-wrap:wrap;padding:10px 14px;gap:10px}
-  .conn-pill{order:4;flex:1 1 100%;margin-left:0;justify-content:flex-start}
-  .app-nav{width:100%;flex-direction:row;flex-wrap:wrap;align-items:center;justify-content:center;
-    overflow:visible;border-right:none;border-bottom:1px solid var(--border);padding:6px}
-  .nav-label,.nav-warn,.nav-spacer{display:none}
-  .nav-btn{width:auto;margin:3px;padding:8px 12px;flex:none;white-space:nowrap}
-  .nav-btn .nl{flex:none}
-  .nav-sub,.nav-btn .chev{display:none}   /* chips cannot nest: the page strip takes over */
+  /* minmax(0,1fr), not 1fr: a column of 1fr is never narrower than its widest
+     line, and the device pill (name, id, address, faults) made the whole page
+     wider than a phone (2026-12-22, seen on the car) */
+  #app{grid-template-columns:minmax(0,1fr);grid-template-rows:auto 1fr;grid-template-areas:"mast" "content";overflow-x:clip}
+  .app-header,.content{min-width:0}
+  .app-header{height:auto;flex-wrap:wrap;padding:8px 12px;gap:8px 10px}
+  .conn-pill{order:4;flex:1 1 100%;margin-left:0;justify-content:flex-start;min-width:0;overflow:hidden}
+  .conn-pill .cline{min-width:0;overflow:hidden;flex-wrap:wrap;row-gap:1px}
+  .conn-pill .cid,.conn-pill .cip{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .conn-pill .ctag,.conn-pill .cbar{flex:none}
+  #navbtn{display:flex;flex:none}
+  .app-nav{position:fixed;top:0;bottom:0;left:0;z-index:95;width:min(300px,86vw);padding:6px 0 calc(16px + env(safe-area-inset-bottom));
+    box-shadow:var(--shadow-lg);transform:translateX(-102%);visibility:hidden;transition:transform .2s ease,visibility 0s .2s}
+  body.nav-open .app-nav{transform:none;visibility:visible;transition:transform .2s ease}
+  body.nav-open #navscrim{display:block;position:fixed;inset:0;z-index:94;background:rgba(10,15,25,.45)}
+  .nav-btn{padding:12px}
+  .nav-sub-btn{padding:10px 10px 10px 12px}
   .subtabs{display:inline-flex}
   .page{padding:18px 14px 48px}
   .tiles{grid-template-columns:repeat(2,1fr)}
@@ -769,12 +784,94 @@ input[type="range"]:focus-visible::-webkit-slider-thumb{box-shadow:0 0 0 4px var
 @media(max-width:480px){
   .tiles{grid-template-columns:1fr}
 }
+/* a phone (2026-12-22, the page now has the phone's own width): no row wider
+   than the screen, fields a finger hits at 16 px (no zoom on focus), less
+   padding around the cards. Nothing here applies above 860 px. */
+@media(prefers-reduced-motion:reduce){.app-nav{transition:none!important}}
+@media(max-width:860px){
+  #sleepbar,#nlbar,#sdbar,#flashbar,#vehbar{padding:9px 14px;flex-wrap:wrap}
+  .hdr-warn{white-space:normal}
+  .section>.legend{flex-wrap:wrap;row-gap:8px}
+  .seg{display:flex;flex-wrap:wrap;max-width:100%}
+  .seg button{flex:1 1 auto}
+  .phead>div:first-child{flex-basis:100%}
+  .phead .tools,.section>.legend .tools{flex-wrap:wrap}
+  .dest-tbl{min-width:0!important}
+  .dest-hdr{display:none}
+  .dest-row{grid-template-columns:44px minmax(0,1fr);grid-template-areas:"on type" "url url" "every st" "acts acts";row-gap:8px}
+  .dest-row>:nth-child(1){grid-area:on}.dest-row>:nth-child(2){grid-area:type}.dest-row>:nth-child(3){grid-area:url}
+  .dest-row>:nth-child(4){grid-area:every}.dest-row>:nth-child(5){grid-area:st}.dest-row>:nth-child(6){grid-area:acts}
+  .dest-panel{margin:0 0 12px}
+  .dest-kv{grid-template-columns:auto auto}
+  .rb-grid{grid-template-columns:1fr}.rb-grid .help{grid-column:1}
+}
+@media(max-width:860px) and (pointer:coarse){
+  .btn{min-height:38px}
+  .btn.sm,.pidrow .acts .btn,.rl-acts .btn{min-height:34px}
+}
+@media(max-width:600px){
+  .page{padding:14px 10px 96px;gap:12px}
+  .logo svg{height:30px}
+  /* Submit: a bar at the foot of the screen while there is something to submit */
+  #submitbtn:not(.dirty){display:none}
+  #submitbtn.dirty{position:fixed;left:12px;right:12px;bottom:calc(12px + env(safe-area-inset-bottom));z-index:80;
+    justify-content:center;padding:14px 17px;font-size:15px;box-shadow:var(--shadow-lg)}
+  #toasts{bottom:calc(80px + env(safe-area-inset-bottom))}
+  .hdr-warn{order:5;flex:1 1 auto;justify-content:center;padding:6px 10px;font-size:12px}
+  /* the sleep countdown folds to one line; a tap on it or the arrow shows why */
+  #sleepbar{flex-wrap:nowrap;align-items:center}
+  #sleepbar .sb-txt{flex:1;min-width:0;cursor:pointer}
+  #sleepbar:not(.open) .sb-why,#sleepbar:not(.open)>a{display:none}
+  #sleepbar.open{flex-wrap:wrap}
+  #sleepbar.open .sb-txt{flex-basis:calc(100% - 80px)}
+  #sleepbar.open .sb-hold{order:2}#sleepbar.open>a{order:3}
+  #sleepbar .sb-hold{margin-left:0;flex:none}
+  #sleepbar .sb-more{display:inline-flex;align-items:center;justify-content:center;flex:none;width:34px;height:34px;margin-left:auto;padding:0;
+    border:none;border-radius:8px;background:transparent;color:var(--text-2);cursor:pointer}
+  #sleepbar .sb-more svg{width:16px;height:16px;color:var(--text-2);transition:transform .2s}
+  #sleepbar.open .sb-more svg{transform:rotate(180deg)}
+  #sleepbar.open>a{margin-left:auto}
+  .dest-panel{padding:4px 12px 12px}
+  .dest-panel .frow{grid-template-columns:1fr}.dest-panel .frow .help{grid-column:1}
+  .phead h1{font-size:21px}
+  .section>.legend{padding:14px 14px 0}
+  .section>.body{padding:12px 14px 16px}
+  input:not([type=checkbox]):not([type=radio]):not([type=range]),select,textarea{font-size:16px}
+  input:not([type=checkbox]):not([type=radio]):not([type=range]),select{height:40px}
+  .pidl input{height:38px;font-size:16px}
+  .sliderrow{gap:8px}
+  .sliderrow .lim{display:none}
+  .sliderrow input[type="range"]{min-width:0}
+  .sliderrow input[type="number"]{width:84px}
+  .vp-cols{grid-template-columns:1fr}
+  .vp-col{max-height:220px}
+  .vp-col+.vp-col{border-left:none;border-top:1px solid var(--border)}
+  .cond{grid-template-columns:1fr 1fr 34px}.cond>:first-child{grid-column:1 / -1}
+  .pidrow .det .fields{grid-template-columns:1fr}
+  /* a parameter in three short lines: switch, name, more, delete; the expression; the unit and the live value */
+  .prm-head{display:none}
+  .prm{grid-template-columns:34px minmax(0,1fr) minmax(0,1fr) 28px 32px;gap:6px;padding:6px 0;border-bottom:1px solid var(--border)}
+  .prm>:nth-child(1){grid-area:1/1}.prm>:nth-child(2){grid-area:1/2/2/4}
+  .prm>:nth-child(6){grid-area:1/4}.prm>:nth-child(7){grid-area:1/5}
+  .prm>:nth-child(3){grid-area:2/2/3/6}.prm>:nth-child(4){grid-area:3/2}.prm>:nth-child(5){grid-area:3/3/4/6}
+  .pidrow .det{padding:10px 8px 12px}
+  .prm-more{padding-left:36px}
+  .qs-pop-modal{padding:20px 18px 18px}
+  .qs-pop{gap:12px}.qs-pop .ci{width:42px;height:42px}.qs-pop .ci svg{width:22px;height:22px}
+  .modal{padding:16px}
+  .tiles{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+  .tile{padding:12px 13px}
+  .tile .tv{font-size:20px}
+  .dtile .drange .dim{display:none}   /* min and max stay; "seen this session" does not fit half a phone */
+}
+@media(max-width:340px){.tiles{grid-template-columns:1fr}}
 
 </style>
 </head>
 <body>
 <div id="app">
   <header class="app-header">
+    <button class="hbtn" id="navbtn" type="button" aria-label="Menu" aria-controls="menu" aria-expanded="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>
     <a class="logo" href="#/status" aria-label="meatpi WiCAN Pro">
       <svg viewBox="8.091 171.26 470.264 169.479" xmlns="http://www.w3.org/2000/svg" role="img">
         <path transform="matrix(1.8832271099090576, 0, 0, 1.8832271099090576, -2.199237823486328, 160.8857421875)" fill="#46d2eb" clip-rule="evenodd" fill-rule="evenodd" d="M50.459 95.503c-2.519 0-4.975-0.259-7.383-0.655l2.064-5.143c1.744 0.236 3.511 0.399 5.319 0.399c2.501 0 4.94-0.261 7.313-0.703l-5.998-6.497h-8.514h-1.8h-1.8v-5.398h-5.899c-0.623 1.07-1.771 1.8-3.099 1.8c-1.988 0-3.601-1.612-3.601-3.601s1.612-3.6 3.601-3.6c1.329 0 2.477 0.728 3.099 1.8h5.899v-1.8v-3.601h3.6H61.26v0.77l4.416 4.784c0.315-0.09 0.641-0.153 0.983-0.153c1.988 0 3.6 1.612 3.6 3.601c0 1.987-1.611 3.598-3.6 3.598s-3.599-1.61-3.599-3.598c0-0.296 0.044-0.579 0.11-0.854l-4.197-4.547H43.261v7.2H54.06v0.768l7.725 8.366c6.576-1.96 12.414-5.601 17.071-10.395l-5.483-5.939H72.06V55.081l-5.435-5.883c-1.503 1.309-3.101 2.702-4.651 4.053c-0.299 0.263-0.893 0.779-0.893 0.779l-1.621 0.024v0.051h-7.699c-0.623 1.072-1.771 1.801-3.1 1.801c-1.988 0-3.6-1.612-3.6-3.601s1.612-3.599 3.6-3.599c1.329 0 2.477 0.728 3.1 1.8h7.699v0.393l10.799-9.623V27.107h-7.198v7.7c1.07 0.623 1.798 1.771 1.798 3.099c0 1.988-1.61 3.601-3.599 3.601c-1.987 0-3.6-1.612-3.6-3.601c0-1.329 0.728-2.477 1.8-3.099v-7.7v-1.8v-1.8h10.799v-7.183c-1.426-0.825-2.89-1.593-4.421-2.238c-0.573 0.264-1.206 0.422-1.879 0.422c-2.484 0-4.499-2.015-4.499-4.5c0-2.484 2.015-4.499 4.499-4.499c2.243 0 4.087 1.644 4.428 3.788c15.918 6.93 27.07 22.741 27.07 41.209C95.457 75.357 75.312 95.503 50.459 95.503z M81.058 52.306c-1.988 0-3.599-1.61-3.599-3.599c0-1.329 0.729-2.477 1.799-3.101V30.708h1.8h1.801h1.87c-2.753-4.731-6.471-8.829-10.869-12.054v26.453h-2.542c-0.584 0.508-1.25 1.09-1.978 1.723l6.525 7.069l-0.271 0.207h0.064v5.4h2.3c0.622-1.072 1.77-1.8 3.099-1.8c1.988 0 3.601 1.612 3.601 3.601c0 1.987-1.612 3.6-3.601 3.6c-1.329 0-2.477-0.729-3.099-1.8h-2.3v6.168l5.598 6.063c5.489-6.791 8.802-15.415 8.802-24.831c0-5.783-1.266-11.257-3.498-16.199h-3.702v11.298c1.072 0.625 1.8 1.772 1.8 3.101C84.658 50.695 83.046 52.306 81.058 52.306z M50.459 10.908c-1.214 0-2.412 0.076-3.598 0.183v11.386l4.416 4.784c0.314-0.09 0.64-0.153 0.982-0.153c1.988 0 3.601 1.612 3.601 3.601c0 1.988-1.612 3.6-3.601 3.6s-3.599-1.612-3.599-3.6c0-0.295 0.044-0.579 0.111-0.853l-2.535-2.748h-1.918l-6.35 5.536l4.86 5.263h0.431v0.468l0.018 0.02l-0.018 0.016v22.897H61.76c0.622-1.073 1.77-1.801 3.099-1.801c1.988 0 3.601 1.612 3.601 3.601s-1.612 3.599-3.601 3.599c-1.329 0-2.477-0.729-3.099-1.799H43.261h-1.8h-1.8V39.782L23.152 21.899c-1 0.953-1.942 1.963-2.839 3.015L35.63 41.507h0.431v0.467l0.018 0.02l-0.018 0.016v21.097v3.599h-3.599h-9h-1.798h-1.8v-8.999h-8.327c2.744 14.895 13.823 26.857 28.229 30.896l-2.025 5.049C19.088 88.158 5.464 70.936 5.464 50.507c0-24.852 20.146-44.997 44.996-44.997c2.447 0 4.831 0.248 7.172 0.624l-2.062 5.142C53.893 11.06 52.196 10.908 50.459 10.908z M18.068 27.79c-4.534 6.425-7.206 14.251-7.206 22.717c0 1.214 0.063 2.412 0.171 3.599h12.428v1.801v1.8v5.4h9V43.382l-5.627-6.095l-5.231 7.245c0.031 0.188 0.06 0.378 0.06 0.575c0 1.988-1.612 3.6-3.6 3.6s-3.6-1.612-3.6-3.6s1.612-3.6 3.6-3.6c0.401 0 0.779 0.081 1.139 0.202l5.142-7.12L18.068 27.79z M43.261 11.594c-6.497 1.195-12.418 3.998-17.389 7.942l9.656 10.461l7.733-6.742V11.594z"></path>
@@ -808,7 +905,7 @@ input[type="range"]:focus-visible::-webkit-slider-thumb{box-shadow:0 0 0 4px var
       <span id="submitlabel">Saved</span>
     </button>
   </header>
-  <nav class="app-nav" id="menu"></nav>
+  <nav class="app-nav" id="menu"></nav><div id="navscrim"></div>
   <main class="content"><div id="sleepbar" role="status" hidden></div><div id="nlbar" role="status" hidden></div><div id="sdbar" role="status" hidden></div><div id="flashbar" role="status" hidden></div><div id="vehbar" role="status" hidden></div><div class="page" id="view"><div class="loading"><div class="spinner"></div></div></div></main>
 </div>
 <div id="offline"><span class="d"></span><span id="offtx"></span></div>
@@ -892,8 +989,8 @@ async function authPost(path,body){
   let d=null;try{d=await r.json();}catch{}
   return{status:r.status,ok:r.ok,d:d||{}};
 }
-/* The page has a fixed layout 1024 px wide (line 5), so a form alone on it is a
-   third of a phone's width. While one of the three forms below is up, the phone
+/* With the desktop layout chosen (line 5) the page is 1024 px wide, so a form
+   alone on it is a third of a phone's width. While one of the three forms below is up, the phone
    shows the page at the phone's own width (2026-12-18); each form ends in a
    reload or a restart, which brings the fixed layout back. A computer ignores
    the tag. */
@@ -1101,6 +1198,24 @@ function ic(n){const s=document.createElementNS("http://www.w3.org/2000/svg","sv
   const b=$("#themebtn");const cur=()=>document.documentElement.getAttribute("data-theme")||(matchMedia("(prefers-color-scheme:dark)").matches?"dark":"light");
   const paint=()=>b.innerHTML=svg(cur()==="dark"?"sun":"moon");
   b.onclick=()=>{const n=cur()==="dark"?"light":"dark";document.documentElement.setAttribute("data-theme",n);localStorage.setItem("wican-theme",n);paint();};paint();})();
+
+/* the menu drawer under 860 px (2026-12-22): the button opens it, a choice in
+   it, the shade beside it, Escape or a new page close it */
+function navToggle(on){document.body.classList.toggle("nav-open",on);$("#navbtn").setAttribute("aria-expanded",on?"true":"false");}
+$("#navbtn").onclick=()=>navToggle(!document.body.classList.contains("nav-open"));
+$("#navscrim").onclick=()=>navToggle(false);
+$("#menu").addEventListener("click",e=>{if(e.target.closest(".nav-btn,.nav-sub-btn,a"))navToggle(false);});
+document.addEventListener("keydown",e=>{if(e.key==="Escape"&&document.body.classList.contains("nav-open"))navToggle(false);});
+window.addEventListener("hashchange",()=>navToggle(false));
+/* "Desktop layout" / "Phone layout": shown on a narrow screen, or where the
+   desktop layout was chosen (so that there is a way back) */
+function layoutSwitch(){
+  let desk=false;try{desk=localStorage.getItem("wican-layout")==="desktop";}catch{}
+  if(!desk&&!matchMedia("(max-width:860px)").matches)return null;
+  return h("button",{class:"nav-btn",type:"button",onclick:()=>{
+    try{desk?localStorage.removeItem("wican-layout"):localStorage.setItem("wican-layout","desktop");}catch{}
+    location.reload();}},ic(desk?"phone":"monitor"),h("span",{class:"nl"},desk?"Phone layout":"Desktop layout"));
+}
 
 /* modal / confirm / prompt */
 function modal({title,body,actions}){
@@ -1322,9 +1437,15 @@ function paintSleepSoon(){
   if(el.dataset.cause!==sleepSoon.cause){
     el.dataset.cause=sleepSoon.cause;
     el.classList.toggle("crit",sleepSoon.cause==="critical");
+    /* on a phone (under 600 px) the bar is one line, the countdown; the
+       reason and the link open on a tap (2026-12-22, five lines on the car) */
+    const more=h("button",{class:"sb-more",type:"button","aria-expanded":"false","aria-label":"Why"},ic("chevron"));
+    const fold=()=>{const o=el.classList.toggle("open");more.setAttribute("aria-expanded",o?"true":"false");};
+    more.onclick=fold;
     el.replaceChildren(ic(sleepSoon.cause==="critical"?"alert":"moon"),
-      h("span",{},h("b",{})," ",h("span",{class:"sb-why"})),
+      h("span",{class:"sb-txt",onclick:fold},h("b",{})," ",h("span",{class:"sb-why"})),
       h("button",{class:"btn sm pri sb-hold",onclick:holdSleep},"Keep awake 10 min"),
+      more,
       h("a",{href:"#/power"},"Power Saving"));
   }
   const left=sleepSoonLeft();const st=sleepSoon.st;
@@ -2846,6 +2967,7 @@ function buildMenu(active,sub){
       h("div",{class:"nw-h"},ic("alert"),h("span",{},"Restart pending")),
       h("div",{class:"nw-b"},niceList(pending)+" changed: ",
         h("a",{href:"#",onclick:async e=>{e.preventDefault();if(await confirmModal("Restart WiCAN now?","Reboot"))await restartNow();}},"reboot to apply"),".")));
+  const ls=layoutSwitch();if(ls)el.append(ls);
 }
 function niceList(names){return names.slice(0,3).map(niceName).join(", ")+(names.length>3?" +"+(names.length-3):"");}
 let cleanup=null,curSection=null;
@@ -3549,7 +3671,7 @@ function fallbackNetworks(vals,stage){
 }
 
 PAGES.settings=async(view,sub)=>{
-  const p=page(view,null,"Settings","WiFi, Bluetooth, CAN interface, connections and MQTT. Changes apply from the Submit button in the header.");
+  const p=page(view,null,"Settings","WiFi, Bluetooth, CAN interface, connections and MQTT. Changes apply when you press Submit Changes.");
   const wrap=h("div",{class:"pane"});p.append(wrap);
   /* the WiFi mode is not an access-point setting (meatpi 2026-09-07): it gets
      its own tile selector above both cards; each card folds when unused */
@@ -4182,7 +4304,7 @@ PAGES.automate=async(view,sub)=>{
       btn.disabled=false;btn.textContent=was;};
     const rebuild=()=>{
       listEl.replaceChildren(
-        h("div",{class:"scroll"},h("div",{style:"min-width:760px"},
+        h("div",{class:"scroll"},h("div",{class:"dest-tbl",style:"min-width:760px"},
           h("div",{class:"dest-hdr"},h("span",{},"On"),h("span",{},"Type"),h("span",{},"Topic or URL"),h("span",{},"Every"),h("span",{},"Status"),h("span",{})),
           ...dv.destinations.flatMap(d=>{
             const open=expanded.has(d.name);
@@ -6102,7 +6224,7 @@ PAGES.terminal=async(view)=>{
     if(stagedHere||(st.ready&&!ws&&connBtn.dataset.refused===t.path)){
       connBtn.disabled=true;
       readyEl.append(banner("info","alert",h("b",{},t.label+" is configured but not active yet. "),
-        "Press ",h("b",{},"Submit Changes")," in the header (or ",h("b",{},"reboot to apply")," in the side menu if it says Restart pending). The device restarts; then come back and Connect."));
+        "Press ",h("b",{},"Submit Changes")," (or ",h("b",{},"reboot to apply")," in the menu if it says Restart pending). The device restarts; then come back and Connect."));
       return;
     }
     if(st.ready){connBtn.disabled=false;return;}

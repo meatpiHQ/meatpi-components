@@ -512,7 +512,7 @@ PAGES.__monitor=async(view,sub)=>{
   function wiringBlock(w,compact){
     const live=!!(S.can&&S.can.enabled);
     if(w.ready){
-      if(S.staged||S.pendingReboot||!live)return banner("info","alert",h("b",{},"Configured but not active yet. "),"Press ",h("b",{},"Submit Changes")," in the header (or ",h("b",{},"reboot to apply")," in the side menu). The device restarts; then come back here.");
+      if(S.staged||S.pendingReboot||!live)return banner("info","alert",h("b",{},"Configured but not active yet. "),"Press ",h("b",{},"Submit Changes")," (or ",h("b",{},"reboot to apply")," in the menu). The device restarts; then come back here.");
       return null;
     }
     const item=(ok,txt)=>h("div",{},h("span",{class:ok?"ok":"no"},ok?"✓ ":"✗ "),txt);

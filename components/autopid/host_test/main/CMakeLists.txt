@@ -39,6 +39,7 @@ idf_component_register(
          "test_hs.c"
          "test_table_gen.c"
          "test_runner_chip.c"
+         "test_issue_1144.c"
          "${comp_dir}/autopid_proto.c"
          "${comp_dir}/autopid_resp_precan.c"
          "${comp_dir}/autopid_sched.c"

@@ -593,11 +593,13 @@ bool ap_runner_run(const ap_pid_t *pid, int pid_index,
     char pin_after = '\0';
     /* a protocol, priority or flow control an earlier row of this type left
        that this row does not set itself: the baseline back, its type's init
-       again (ap_chain_left_over, 2026-12-23) */
-    bool left = row_due && !type_due && mem->moved != 0 &&
-                ap_chain_left_over(s_rows_moved, pid->init, pid->cmd) != 0;
+       again; flow control alone: its undo words only (2026-12-23) */
+    unsigned lo = (row_due && !type_due && mem->moved != 0)
+                      ? ap_chain_left_over(s_rows_moved, pid->init, pid->cmd)
+                      : 0u;
+    bool left = lo != 0 && !ap_base_undo_flow(lo);
 
-    s_rows_moved = (mem->moved == 0) ? 0 : s_rows_moved;
+    s_rows_moved = (mem->moved == 0) ? 0 : (s_rows_moved & ~(left ? 0u : lo));
 
     if ((type_due || left) && mem->moved != 0)
     {

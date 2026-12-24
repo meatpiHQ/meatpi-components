@@ -610,17 +610,18 @@ void test_runner_flow_control_alone_is_put_back(void)
 void test_runner_no_leak_no_extra_traffic(void)
 {
     /* rows that set only a header, and two that each set their own flow
-       control: no restore between them. Per row: its init, ATCRA, the
-       request. The one restore of a round is where a row without flow
-       control follows the gateway (the engine, first in the next round) */
+       control: nothing extra between them. Per row: its init, ATCRA, the
+       request. Where a row without flow control follows the gateway (the
+       engine, first in the next round) only `ATFCSM0` goes out, not the
+       baseline */
     start();
 
     for (int round = 0; round < 3; round++)
     {
         s_chip.n_sent = 0;
         TEST_ASSERT_TRUE(run(0));
-        /* round 1: the boot's baseline; later: the restore */
-        TEST_ASSERT_EQUAL(1, sent_with("ATST96"));
+        /* round 1: the boot's baseline; later: the flow control undone */
+        TEST_ASSERT_EQUAL(round == 0 ? 1 : 0, sent_with("ATST96"));
         TEST_ASSERT_EQUAL(round == 0 ? 0 : 1, sent_with("ATFCSM0"));
 
         s_chip.n_sent = 0;
@@ -865,19 +866,19 @@ static int full_rounds(int n, int skip, int type, int rounds)
 
 void test_runner_full_atlas_table(void)
 {
-    /* every row answers every round. In table order a round costs two
-       restores, with the 29-bit row or without: before the engine row
-       after the gateway (medium group), and before the engine row that
-       opens the next round (after the TPMS rows' flow control, and the
-       29-bit row's, at the same place). The poller's real order mixes the
-       groups, so on the car the count varies with it */
+    /* every row answers every round. In table order a round costs one
+       restore with the 29-bit row (before the engine row that opens the
+       next round) and none without it: where only a module's flow control
+       is left (after the gateway, the TPMS rows) `ATFCSM0` alone goes out.
+       The poller's real order mixes the groups, so on the car the count
+       varies with it */
     int with29 = full_rounds(N_FULL, -1, AP_PID_SPECIFIC, 3);
     int without = full_rounds(N_FULL - 1, -1, AP_PID_SPECIFIC, 3);
 
     printf("full Atlas table, restores per round: %d (with the 29-bit row), "
            "%d (without)\n", with29, without);
-    TEST_ASSERT_EQUAL(2, with29);
-    TEST_ASSERT_EQUAL(2, without);
+    TEST_ASSERT_EQUAL(1, with29);
+    TEST_ASSERT_EQUAL(0, without);
 }
 
 void test_runner_std_only_table_no_restore(void)

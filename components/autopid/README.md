@@ -691,7 +691,9 @@ it set, as it always did. What decides where and how its frame goes out does
 not carry over (2026-12-23): when an earlier row of the type set a protocol,
 a CAN priority, flow control or an extended address that the row does not
 set or put back itself, the baseline goes back before it and its type's init
-goes out again (`ap_chain_left_over()`, pure). A 2026 VW Atlas table, all
+goes out again (`ap_chain_left_over()`, pure). When only flow control is
+left (a module's `ATFCSH`/`ATFCSM1`, `ATCFC0`), its undo words alone go out
+(`ATFCSM0`, `ATCFC1`; `ap_base_undo_flow()`), not the whole baseline. A 2026 VW Atlas table, all
 rows one type, had a 29-bit row last
 (`ATSP7;ATCP17;ATSHFC0076;ATFCSH17FC0076;ATFCSD300000;ATFCSM1`): every
 11-bit row that set only `ATSH<id>` went out on protocol 7 behind it, with
@@ -715,8 +717,8 @@ six rows (twice over, so the wrap from one round to the next is in it), each
 route setting left alone (protocol, priority, flow control), the 29-bit row
 behind 11-bit rows (no restore), rows that leave nothing (no extra traffic),
 other types and a standard row in between, test-a-PID, the table of the
-report in full (two restores a round in table order, with the 29-bit row or
-without), a table of standard rows (none) and the probes. With the check
+report in full (in table order one restore a round with the 29-bit row,
+none without it), a table of standard rows (none) and the probes. With the check
 switched off 11 of them fail, as the car did; the 6 that pass either way
 guard what must not change. The restore also goes out in
 test-a-PID (the transcript shows it) and at the first poll after a test.

@@ -270,6 +270,22 @@ void ap_base_send_init(const char *chain, ap_tr_t *tr)
     s_mem.moved = ap_chain_moved(s_mem.moved, chain);
 }
 
+bool ap_base_undo_flow(unsigned left)
+{
+    const unsigned flow = AP_SETS_FLOW_CTL | AP_SETS_FC_OFF;
+    char undo[AP_RESTORE_LEN];
+
+    if (left == 0 || (left & ~flow) != 0)
+    {
+        return false;
+    }
+
+    (void)ap_chain_restore(left, "", undo, sizeof(undo));
+    send_elements(undo, NULL, true);
+    s_mem.moved &= ~left; /* the chip's flow control is the baseline's */
+    return true;
+}
+
 /**
  * Send the baseline prelude, when the bus guard's verdict covers the
  * protocol it pins. The protocol is read ONCE and the prelude built from

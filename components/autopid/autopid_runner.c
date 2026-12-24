@@ -83,6 +83,7 @@ static const char *TAG = "autopid";
 static char s_type_init[3][AP_INIT_LEN];
 static int  s_last_type = -1;
 static int  s_last_pid = -1;
+static unsigned s_rows_moved; /* AP_SETS_* of row chains since the baseline */
 
 static const char *const TYPE_INIT_NAME[3] = { "std_init", "custom_init",
                                                "specific_init" };
@@ -590,8 +591,15 @@ bool ap_runner_run(const ap_pid_t *pid, int pid_index,
     bool type_due = (pid->type != s_last_type);
     bool row_due = type_due || pid_index != s_last_pid;
     char pin_after = '\0';
+    /* a protocol, priority or flow control an earlier row of this type left
+       that this row does not set itself: the baseline back, its type's init
+       again (ap_chain_left_over, 2026-12-23) */
+    bool left = row_due && !type_due && mem->moved != 0 &&
+                ap_chain_left_over(s_rows_moved, pid->init, pid->cmd) != 0;
 
-    if (type_due && mem->moved != 0)
+    s_rows_moved = (mem->moved == 0) ? 0 : s_rows_moved;
+
+    if ((type_due || left) && mem->moved != 0)
     {
         /* a chain of the tables moved the chip off the baseline (a custom
            row's ATSH / ATCEA / ATCRA, issue #964): the next row type
@@ -601,6 +609,10 @@ bool ap_runner_run(const ap_pid_t *pid, int pid_index,
         {
             return false; /* no verdict for the baseline: the next pass */
         }
+
+        s_rows_moved = 0;
+        type_due = true;
+        s_last_type = left ? -1 : s_last_type;
     }
     else if (mem->hdr_borrowed && !borrows && row_due)
     {
@@ -639,6 +651,8 @@ bool ap_runner_run(const ap_pid_t *pid, int pid_index,
         {
             ap_base_send_init(pid->init, NULL);
         }
+
+        s_rows_moved |= ap_chain_sets(pid->init) | ap_chain_sets(pid->cmd);
 
         if (borrows)
         {

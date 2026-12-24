@@ -5,6 +5,7 @@
  *        (ap_chain_moved) and the chain that puts the baseline back
  *        (ap_chain_restore): autopid_chain.c, issue #964.
  */
+#include <stdio.h>
 #include <string.h>
 
 #include "unity.h"
@@ -273,6 +274,160 @@ void test_chain_moved_follows_the_formatting(void)
     TEST_ASSERT_TRUE((moved & AP_SETS_RAW) != 0);
 }
 
+/* the 2026 VW Atlas table of 2026-12-23: one type ("specific"), the engine
+   and the gearbox on 11-bit ids, modules behind the gateway with their own
+   flow control, and one 29-bit row (the engine's UDS address) */
+#define ATLAS_29 "ATSP7;ATCP17;ATSHFC0076;ATFCSH17FC0076;ATFCSD300000;ATFCSM1"
+#define ATLAS_GW "ATSH710;ATFCSH710;ATFCSD300000;ATFCSM1"
+
+void test_chain_left_over_mixed_ids(void)
+{
+    unsigned r29 = ap_chain_sets(ATLAS_29);
+
+    /* the report: an 11-bit row that sets only its header, behind the
+       29-bit row, finds protocol 7, priority 17 and the 29-bit flow
+       control */
+    TEST_ASSERT_EQUAL_HEX(AP_SETS_PROTOCOL | AP_SETS_PRIORITY |
+                          AP_SETS_FLOW_CTL,
+                          ap_chain_left_over(r29, "ATSH7E1", "22210F"));
+    TEST_ASSERT_EQUAL_HEX(AP_SETS_PROTOCOL | AP_SETS_PRIORITY |
+                          AP_SETS_FLOW_CTL,
+                          ap_chain_left_over(r29, "ATSH7E0", "010C"));
+
+    /* the table-side workaround covers what it names and no more */
+    TEST_ASSERT_EQUAL_HEX(AP_SETS_PRIORITY | AP_SETS_FLOW_CTL,
+                          ap_chain_left_over(r29, "ATSP6;ATSH7E1", "22210F"));
+    TEST_ASSERT_EQUAL_HEX(0, ap_chain_left_over(r29,
+                                                "ATSP6;ATCP18;ATFCSM0;ATSH7E1",
+                                                "22210F"));
+    /* the off forms count as the row's own word on it */
+    TEST_ASSERT_EQUAL_HEX(AP_SETS_PROTOCOL | AP_SETS_PRIORITY,
+                          ap_chain_left_over(r29, "ATFCSM0;ATSH7E1", "22210F"));
+    TEST_ASSERT_EQUAL_HEX(0, ap_chain_left_over(AP_SETS_EXT_ADDR |
+                                                AP_SETS_FC_OFF,
+                                                "ATCEA;ATCFC1", "010C"));
+
+    /* a row that sets all of it itself finds nothing left over: the 29-bit
+       row again, a protocol as the row's cmd */
+    TEST_ASSERT_EQUAL_HEX(0, ap_chain_left_over(r29, ATLAS_29, "2220A1"));
+    TEST_ASSERT_EQUAL_HEX(0, ap_chain_left_over(AP_SETS_PROTOCOL, "",
+                                                "ATSP6"));
+
+    /* nothing left over is nothing to do */
+    TEST_ASSERT_EQUAL_HEX(0, ap_chain_left_over(0, "ATSH7E0", "010C"));
+}
+
+void test_chain_left_over_flow_control(void)
+{
+    unsigned gw = ap_chain_sets(ATLAS_GW);
+
+    /* the gateway's flow control behind it, on a row that sets none */
+    TEST_ASSERT_EQUAL_HEX(AP_SETS_FLOW_CTL,
+                          ap_chain_left_over(gw, "ATSH7E0", "0105"));
+
+    /* a row with its own flow control sets it over */
+    TEST_ASSERT_EQUAL_HEX(0, ap_chain_left_over(gw,
+        "ATSH70B;ATFCSH70B;ATFCSD300000;ATFCSM1", "2218A1"));
+
+    /* issue #964's gateway: the extended address too, and the restore it
+       leads to undoes both */
+    unsigned bmw = ap_chain_left_over(ap_chain_sets(BMW_INIT), "ATSH7E0",
+                                      "010C");
+
+    TEST_ASSERT_EQUAL_HEX(AP_SETS_EXT_ADDR | AP_SETS_FLOW_CTL, bmw);
+
+    char out[AP_RESTORE_LEN];
+
+    (void)ap_chain_restore(ap_chain_sets(ATLAS_29), PRELUDE6, out,
+                           sizeof(out));
+    TEST_ASSERT_NOT_NULL(strstr(out, "ATFCSM0"));
+    TEST_ASSERT_NOT_NULL(strstr(out, "ATCP18"));
+}
+
+void test_chain_left_over_each_route_bit(void)
+{
+    /* each route setting alone, left by an earlier row: found when the
+       next row says nothing of it, not when it sets it again or undoes it */
+    static const struct { const char *earlier, *again, *undo; unsigned bit; }
+    t[] = {
+        { "ATSP7",          "ATSP6",          NULL,      AP_SETS_PROTOCOL },
+        { "ATTP7",          "ATTP6",          NULL,      AP_SETS_PROTOCOL },
+        { "ATCP17",         "ATCP10",         "ATCP18",  AP_SETS_PRIORITY },
+        { "ATFCSH710",      "ATFCSH70B",      "ATFCSM0", AP_SETS_FLOW_CTL },
+        { "ATFCSM1",        "ATFCSM1",        "ATFCSM0", AP_SETS_FLOW_CTL },
+        { "ATCFC0",         "ATCFC0",         "ATCFC1",  AP_SETS_FC_OFF   },
+        { "ATCEA12",        "ATCEA34",        "ATCEA",   AP_SETS_EXT_ADDR },
+    };
+
+    for (size_t i = 0; i < sizeof(t) / sizeof(t[0]); i++)
+    {
+        unsigned rows = ap_chain_sets(t[i].earlier);
+        char again[48];
+
+        snprintf(again, sizeof(again), "%s;ATSH7E0", t[i].again);
+        TEST_ASSERT_EQUAL_HEX_MESSAGE(t[i].bit,
+            ap_chain_left_over(rows, "ATSH7E0", "010C"), t[i].earlier);
+        TEST_ASSERT_EQUAL_HEX_MESSAGE(0,
+            ap_chain_left_over(rows, again, "010C"), t[i].again);
+
+        if (t[i].undo != NULL)
+        {
+            TEST_ASSERT_EQUAL_HEX_MESSAGE(0,
+                ap_chain_left_over(rows, t[i].undo, "010C"), t[i].undo);
+        }
+    }
+
+    /* the 29-bit row behind 11-bit rows: it sets every route bit itself */
+    TEST_ASSERT_EQUAL_HEX(0, ap_chain_left_over(
+        ap_chain_sets(ATLAS_GW) | ap_chain_sets("ATSH7E1"), ATLAS_29,
+        "2220A1"));
+}
+
+void test_chain_left_over_keeps_the_type_rule(void)
+{
+    /* within a type, a header or a filter an earlier row set is still the
+       next row's to find (README, "The baseline back"): no restore */
+    TEST_ASSERT_EQUAL_HEX(0, ap_chain_left_over(ap_chain_sets(
+                                                    "ATSH7E0;ATCRA7E8"),
+                                                "", "010C"));
+    TEST_ASSERT_EQUAL_HEX(0, ap_chain_left_over(ap_chain_sets("ATSH7E1"),
+                                                "ATSH7E0", "010C"));
+    /* and so are the bits outside the route: timing, formatting */
+    TEST_ASSERT_EQUAL_HEX(0, ap_chain_left_over(ap_chain_sets(
+                                                    "ATAT2;ATCAF0"),
+                                                "", "0100"));
+}
+
+void test_chain_left_over_atlas_rounds(void)
+{
+    /* the runner's bookkeeping over the table's order, two rounds: which
+       rows get the baseline back before them. What the rows set since the
+       last restore adds up; a restore clears it */
+    static const struct { const char *init, *cmd; bool restore; } t[] = {
+        { "ATSH7E0", "010C", false },  /* round 1: nothing moved yet */
+        { "ATSH7E1", "22210F", false },
+        { ATLAS_GW, "222AF7", false },
+        { "ATSH7E0", "012F", true },   /* the gateway's flow control */
+        { "ATSH70B;ATFCSH70B;ATFCSD300000;ATFCSM1", "2218A1", false },
+        { "ATSH746;ATFCSH746;ATFCSD300000;ATFCSM1", "222613", false },
+        { ATLAS_29, "2220A1", false },
+        { "ATSH7E0", "010C", true },   /* round 2: the 29-bit row's */
+        { "ATSH7E1", "22210F", false }, /* was failing: now on 6 again */
+        { ATLAS_GW, "222AF7", false },
+        { "ATSH7E0", "012F", true },
+    };
+    unsigned rows = 0;
+
+    for (size_t i = 0; i < sizeof(t) / sizeof(t[0]); i++)
+    {
+        bool restore = ap_chain_left_over(rows, t[i].init, t[i].cmd) != 0;
+
+        TEST_ASSERT_EQUAL_MESSAGE(t[i].restore, restore, t[i].cmd);
+        rows = (restore ? 0 : rows) | ap_chain_sets(t[i].init) |
+               ap_chain_sets(t[i].cmd);
+    }
+}
+
 void run_chain_tests(void)
 {
     RUN_TEST(test_chain_the_report);
@@ -281,4 +436,9 @@ void run_chain_tests(void)
     RUN_TEST(test_chain_restore_builds);
     RUN_TEST(test_chain_reply_hint_carries_like_the_chip);
     RUN_TEST(test_chain_moved_follows_the_formatting);
+    RUN_TEST(test_chain_left_over_mixed_ids);
+    RUN_TEST(test_chain_left_over_flow_control);
+    RUN_TEST(test_chain_left_over_each_route_bit);
+    RUN_TEST(test_chain_left_over_keeps_the_type_rule);
+    RUN_TEST(test_chain_left_over_atlas_rounds);
 }

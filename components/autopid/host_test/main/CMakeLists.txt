@@ -38,6 +38,8 @@ idf_component_register(
          "test_dtc_db_names.c"
          "test_hs.c"
          "test_table_gen.c"
+         "test_runner_chip.c"
+         "test_issue_1144.c"
          "${comp_dir}/autopid_proto.c"
          "${comp_dir}/autopid_resp_precan.c"
          "${comp_dir}/autopid_sched.c"
@@ -68,11 +70,20 @@ idf_component_register(
          "${comp_dir}/autopid_dtc_db_names.c"
          "${comp_dir}/autopid_dbc_codec.c"
          "${comp_dir}/autopid_j1939_core.c"
+         "${comp_dir}/autopid_runner.c"
+         "${comp_dir}/autopid_baseline.c"
          "${j_dir}/j1939_spn_core.c"
          "${ep_dir}/expression_parser.c"
          "${oc_dir}/obd_chip_parse.c"
     INCLUDE_DIRS "${comp_dir}" "${comp_dir}/include" "${ep_dir}/include"
                  "${oc_dir}/include" "${oc_dir}" "${j_dir}/include"
+                 "${CMAKE_CURRENT_LIST_DIR}/../stubs"
     REQUIRES unity
 )
+# the runner and its chip memory, as on the target, against a fake chip
+# (test_runner_chip.c): their declarations are the target's
+set_source_files_properties("${comp_dir}/autopid_runner.c"
+                            "${comp_dir}/autopid_baseline.c"
+                            "test_runner_chip.c"
+                            PROPERTIES COMPILE_OPTIONS "-UAUTOPID_HOST_TEST")
 target_compile_definitions(${COMPONENT_LIB} PRIVATE AUTOPID_HOST_TEST=1)

@@ -686,10 +686,48 @@ back: the prelude (`ATS1;ATH1;ATST96;ATTP<p>;ATSH7DF;ATCRA`) plus one undo
 command per thing the prelude does not cover (`ATCEA` for extended
 addressing, `ATFCSM0` for flow control, `ATAT1`, `ATCAF1`, `ATCP18`, `ATE0`,
 `ATL0`, `ATR1`, `ATV0;ATD0`), then the new type's init and the row's init as
-before. Within a type nothing changes: a row finds what the rows before it
-set. The same happens in test-a-PID (the transcript shows the restore) and
-at the first poll after a test. Cost: one restore per type transition that
-follows a moving chain (eight commands for the BMW row, about 60 ms).
+before. Within a type a row finds the header and the filter the rows before
+it set, as it always did. What decides where and how its frame goes out does
+not carry over (2026-12-23): when an earlier row of the type set a protocol,
+a CAN priority, flow control or an extended address that the row does not
+set or put back itself, the baseline goes back before it and its type's init
+goes out again (`ap_chain_left_over()`, pure). When only flow control is
+left (a module's `ATFCSH`/`ATFCSM1`, `ATCFC0`), its undo words alone go out
+(`ATFCSM0`, `ATCFC1`; `ap_base_undo_flow()`), not the whole baseline. A 2026 VW Atlas table, all
+rows one type, had a 29-bit row last
+(`ATSP7;ATCP17;ATSHFC0076;ATFCSH17FC0076;ATFCSD300000;ATFCSM1`): every
+11-bit row that set only `ATSH<id>` went out on protocol 7 behind it, with
+the 29-bit flow control, and failed from the second round to the end of the
+drive; with the row switched off they all answered again. Host tests:
+`test_chain_left_over_*` in `test_chain.c`, the table's own order over two
+rounds among them. The runner itself on the host:
+`test_runner_chip.c` builds `autopid_runner.c` and `autopid_baseline.c` as on
+the target against a fake chip behind `ap_be()` and fake ECUs that answer
+only a frame with their id in its width; every answer is checked for the id
+it came from. The fake chip does what the WiCAN Pro's OBD chip did in nine
+test-a-PID probes on the Atlas (2026-12-23, one of the cases replays them):
+on protocol 7 a 3-digit `ATSH` leaves the last 29-bit header in effect, a
+3-digit `ATCRA` lets 29-bit answers through, and a flow control header of
+the other width is not used (the chip's own goes to the request's id). So
+behind the 29-bit row an 11-bit row's request reached the engine's 29-bit
+address whatever header the row set: the engine rows were answered (by the
+engine, from 17FE0076), the gearbox rows got the engine's answer or none.
+Its 17 cases cover the Atlas order over three rounds and every order of its
+six rows (twice over, so the wrap from one round to the next is in it), each
+route setting left alone (protocol, priority, flow control), the 29-bit row
+behind 11-bit rows (no restore), rows that leave nothing (no extra traffic),
+other types and a standard row in between, test-a-PID, the table of the
+report in full (in table order one restore a round with the 29-bit row,
+none without it), a table of standard rows (none) and the probes. With the check
+switched off 11 of them fail, as the car did; the 6 that pass either way
+guard what must not change. The restore also goes out in
+test-a-PID (the transcript shows it) and at the first poll after a test.
+Cost: one restore per type transition, or per row that finds a route
+setting left over, that follows a moving chain (eight commands for the BMW
+row, about 60 ms). On the Atlas (2026-12-23), with the 29-bit row back in
+the type and the fix in: no failed poll in 5 minutes, every row inside its
+group period, and the poll rate (about 470 a minute) no different from the
+table with the 29-bit row in a type of its own.
 Bench: `tools/testbench/obd/autopid_init_leak_bench.py` (`AUTOPID INIT LEAK
 PASS`, the ECU simulator as the car plus `actors/pcan_ext_addr_ecu.py` as
 the extended-addressed gateway on the PCAN).

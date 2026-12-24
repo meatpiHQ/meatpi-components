@@ -75,6 +75,25 @@ unsigned ap_chain_sets(const char *chain);
  *  (2026-11-23, with pull request 7). NULL = @p moved. PURE. */
 unsigned ap_chain_moved(unsigned moved, const char *chain);
 
+/** What an earlier row of the SAME type left on the chip that changes where
+ *  or how a frame goes out: its protocol, its CAN priority, its flow
+ *  control, its extended address. Within a type everything else a row set
+ *  (its header, its filter) is still the next row's to find, as it always
+ *  was; these four are not. 2026-12-23, a 2026 VW Atlas: a 29-bit row
+ *  (`ATSP7;ATCP17;ATSHFC0076;ATFCSH17FC0076;ATFCSD300000;ATFCSM1`) behind
+ *  eleven-bit rows of its type that set only `ATSH<id>`: from the second
+ *  round on, every one of them went out on protocol 7 with the 29-bit
+ *  flow control and failed for the whole drive. */
+#define AP_SETS_ROUTE (AP_SETS_PROTOCOL | AP_SETS_PRIORITY | AP_SETS_FLOW_CTL | \
+                       AP_SETS_FC_OFF | AP_SETS_EXT_ADDR)
+
+/** The AP_SETS_ROUTE bits of @p rows_moved (what rows of the type in effect
+ *  set since the baseline was last put back) that the next row's own
+ *  @p init and @p cmd do not set again themselves. Not 0 = the baseline
+ *  goes back before that row, and its type's init with it. PURE. */
+unsigned ap_chain_left_over(unsigned rows_moved, const char *init,
+                            const char *cmd);
+
 /** The chain that puts the baseline back for @p sets: @p prelude (which
  *  covers header, filter, protocol and print format) followed by one undo
  *  command per remaining bit (`;ATCEA;ATFCSM0;...`). @return the length

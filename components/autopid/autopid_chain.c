@@ -142,8 +142,10 @@ static unsigned command_sets(const char *body)
 }
 
 /** The bits a chain sets, and in @p caf (when not NULL) its LAST word about
- *  the CAN formatting: 0 = `ATCAF0`, 1 = `ATCAF1`, left alone = none. */
-static unsigned chain_scan(const char *chain, int *caf)
+ *  the CAN formatting: 0 = `ATCAF0`, 1 = `ATCAF1`, left alone = none. In
+ *  @p undoes (when not NULL) the bits it puts back itself, a word of UNDO
+ *  (`ATFCSM0`, a bare `ATCEA`, `ATCFC1`, ...). */
+static unsigned chain_scan(const char *chain, int *caf, unsigned *undoes)
 {
     unsigned sets = 0;
     char cmd[CMD_MAX];
@@ -167,6 +169,13 @@ static unsigned chain_scan(const char *chain, int *caf)
             if (!overflow && n > 2 && cmd[0] == 'A' && cmd[1] == 'T')
             {
                 sets |= command_sets(cmd + 2);
+
+                for (size_t i = 0; undoes != NULL &&
+                                   i < sizeof(UNDO) / sizeof(UNDO[0]); i++)
+                {
+                    *undoes |= (strcmp(cmd, UNDO[i].cmd) == 0) ? UNDO[i].bit
+                                                               : 0u;
+                }
 
                 if (caf != NULL && strncmp(cmd + 2, "CAF", 3) == 0 &&
                     (cmd[5] == '0' || cmd[5] == '1') && cmd[6] == '\0')
@@ -202,14 +211,14 @@ static unsigned chain_scan(const char *chain, int *caf)
 
 unsigned ap_chain_sets(const char *chain)
 {
-    return chain_scan(chain, NULL);
+    return chain_scan(chain, NULL, NULL);
 }
 
 unsigned ap_chain_moved(unsigned moved, const char *chain)
 {
     int caf = -1;
 
-    moved |= chain_scan(chain, &caf);
+    moved |= chain_scan(chain, &caf, NULL);
 
     /* the tables put the formatting back themselves: nothing of it is left
        to undo, and a reply is read as a formatted one again */
@@ -219,6 +228,18 @@ unsigned ap_chain_moved(unsigned moved, const char *chain)
     }
 
     return moved;
+}
+
+unsigned ap_chain_left_over(unsigned rows_moved, const char *init,
+                            const char *cmd)
+{
+    /* a row that sets a bit again, or puts it back itself, needs no
+       restore for it */
+    unsigned undo = 0;
+    unsigned says = chain_scan(init, NULL, &undo) | chain_scan(cmd, NULL,
+                                                                &undo);
+
+    return rows_moved & AP_SETS_ROUTE & ~(says | undo);
 }
 
 size_t ap_chain_restore(unsigned sets, const char *prelude, char *out,

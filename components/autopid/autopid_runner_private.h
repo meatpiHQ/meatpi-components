@@ -99,6 +99,11 @@ void ap_base_send_chain(const char *chain, ap_tr_t *tr);
  *  init, an AT command as a cmd): what it sets beyond the baseline is
  *  remembered (mem->moved) and put back before the next row type. */
 void ap_base_send_init(const char *chain, ap_tr_t *tr);
+/** Only flow control left over by an earlier row (AP_SETS_FLOW_CTL,
+ *  AP_SETS_FC_OFF in @p left): its undo words alone go out (`ATFCSM0`,
+ *  `ATCFC1`), not the whole baseline. false = something else is left too
+ *  (nothing sent). */
+bool ap_base_undo_flow(unsigned left);
 
 /** The protocol the baseline prelude pins right now. */
 char ap_base_proto(void);

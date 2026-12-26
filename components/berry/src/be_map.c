@@ -336,6 +336,17 @@ void be_map_removestr(bvm *vm, bmap *map, bstring *key)
 bmapnode* be_map_next(bmap *map, bmapiter *iter)
 {
     bmapnode *end = map->slots + map->size;
+    /* WiCAN: an insert during the iteration (a loop body, a tostring() called
+       while dumping) can resize the map and free the old slots. An iterator
+       that no longer points at a node of the current slots ends the walk
+       instead of reading freed memory. */
+    if (*iter) {
+        uintptr_t p = (uintptr_t)*iter, s = (uintptr_t)map->slots;
+        if (p < s || p >= (uintptr_t)end || (p - s) % sizeof(bmapnode) != 0) {
+            *iter = end;
+            return NULL;
+        }
+    }
     *iter = *iter ? *iter + 1 : map->slots;
     while (*iter < end && isnil(*iter)) {
         ++(*iter);

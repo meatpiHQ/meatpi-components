@@ -24,7 +24,9 @@
  * @file test_main.c
  * @brief Host suite for the vendored Berry VM's local changes: a script
  *        that defines or assigns a global with a builtin's name gets its
- *        own global, and the const builtin table is never written.
+ *        own global, and the const builtin table is never written; bytes,
+ *        maps and lists do not read or write freed or out-of-bounds memory
+ *        (built with AddressSanitizer, so such an access ends the suite).
  */
 
 #include <stdio.h>
@@ -177,6 +179,145 @@ static void test_read_before_and_after(void)
     TEST_ASSERT_EQUAL_INT(5, gint("b"));
 }
 
+/* ---- memory errors in bytes, maps and lists ---------------------------------- */
+
+/* a bytes method that raises after it grew the buffer: the object must not
+   be left on the freed one */
+static void test_bytes_raise_after_resize(void)
+{
+    TEST_ASSERT_EQUAL_INT(0, run(
+        "def try_it(f) try f() except .. end end\n"
+        "var fs = [/b -> b.add('x'), /b -> b.addfloat('x'),\n"
+        "          /b -> b.fromhex(1), /b -> b.fromb64(1)]\n"
+        "ok = true\n"
+        "for f: fs\n"
+        "for n: 1 .. 80\n"            /* some size makes the method grow the buffer */
+        "  var b = bytes()\n"
+        "  b.resize(n)\n"
+        "  try_it(/-> f(b))\n"
+        "  for i: 0 .. size(b) - 1 b[i] = 0x55 end\n"
+        "  b.resize(64)\n"
+        "  for i: 0 .. size(b) - 1 b[i] = 0xAA end\n"
+        "  ok = ok && size(b) == 64 && b[63] == 0xAA\n"
+        "end\n"
+        "end\n"));
+    TEST_ASSERT_TRUE(gbool("ok"));
+}
+
+/* appendb64 past the 32 KB cap raises instead of writing past the buffer,
+   and a huge length is clamped to the source */
+static void test_bytes_appendb64_bounds(void)
+{
+    TEST_ASSERT_EQUAL_INT(0, run(
+        "var a = bytes()\n"
+        "a.resize(32000)\n"
+        "var c = bytes()\n"
+        "c.resize(3000)\n"
+        "capped = false\n"
+        "try a.appendb64(c) except 'memory_error' capped = true end\n"
+        "var d = bytes('00')\n"
+        "d.appendb64(bytes('0011'), 1, 2147483647)\n"
+        "clamped = (d == bytes('00') + bytes().fromstring('EQ=='))\n"));
+    TEST_ASSERT_TRUE(gbool("capped"));
+    TEST_ASSERT_TRUE(gbool("clamped"));
+}
+
+/* a bytes appended to itself copies its own data, not the freed copy */
+static void test_bytes_self_append(void)
+{
+    TEST_ASSERT_EQUAL_INT(0, run(
+        "var b = bytes('01020304')\n"
+        "for i: 1 .. 6 b.append(b) end\n"
+        "a = (size(b) == 256 && b[255] == 4)\n"
+        "var c = bytes('0A0B')\n"
+        "for i: 1 .. 6 c = c .. c end\n"
+        "b2 = (size(c) == 128 && c[127] == 0x0B)\n"
+        "var h = bytes('0F')\n"
+        "h.appendhex(h)\n"
+        "c2 = (h == bytes('0F') + bytes().fromstring('0F'))\n"
+        "var g = bytes('41')\n"
+        "g.appendb64(g)\n"
+        "d = (g == bytes('41') + bytes().fromstring('QQ=='))\n"));
+    TEST_ASSERT_TRUE(gbool("a"));
+    TEST_ASSERT_TRUE(gbool("b2"));
+    TEST_ASSERT_TRUE(gbool("c2"));
+    TEST_ASSERT_TRUE(gbool("d"));
+}
+
+/* setbytes copies at most what is left after from_byte; offsets and lengths
+   near 2^31 cannot wrap round past the bounds checks */
+static void test_bytes_offsets(void)
+{
+    TEST_ASSERT_EQUAL_INT(0, run(
+        "var M = 2147483647\n"
+        "var src = bytes('AABBCC')\n"
+        "var dst = bytes('000000000000')\n"
+        "dst.setbytes(0, src, 2, 6)\n"
+        "a = (dst == bytes('CC0000000000'))\n"
+        "var b = bytes('0102030405060708')\n"
+        "b.set(M, 1, 4)\n"
+        "b.set(M - 2, 1, 4)\n"
+        "b.setfloat(M - 1, 1.0)\n"
+        "b2 = (b.get(M - 2, 4) == 0 && b.getfloat(M - 1) == 0)\n"
+        "b.reverse(1, M)\n"
+        "c = (b == bytes('0108070605040302'))\n"));
+    TEST_ASSERT_TRUE(gbool("a"));
+    TEST_ASSERT_TRUE(gbool("b2"));
+    TEST_ASSERT_TRUE(gbool("c"));
+}
+
+/* a map that grows while it is walked: by a loop body, and by an element's
+   tostring() while the map is printed or dumped */
+static void test_map_grows_while_walked(void)
+{
+    TEST_ASSERT_EQUAL_INT(0, run(
+        "import json\n"
+        "var m = {'a': 1, 'b': 2}\n"
+        "var n = 0\n"
+        "for k: m.keys()\n"
+        "  if n < 200 m[str(k) + 'x'] = 1 end\n"
+        "  n += 1\n"
+        "end\n"
+        "var v = {'a': 1}\n"
+        "var n2 = 0\n"
+        "for x: v\n"
+        "  if n2 < 200 v['k' + str(n2)] = n2 end\n"
+        "  n2 += 1\n"
+        "end\n"
+        "var target\n"
+        "class Grower\n"
+        "  def tostring()\n"
+        "    for i: 0 .. 63 target['g' + str(i)] = i end\n"
+        "    return 'g'\n"
+        "  end\n"
+        "end\n"
+        "var t = {'a': 1, 'z': Grower()}\n"
+        "target = t\n"
+        "str(t)\n"
+        "var u = {'a': 1, 'z': Grower()}\n"
+        "target = u\n"
+        "json.dump(u)\n"
+        "ok = (size(m) > 2 && size(v) > 1 && size(t) > 2)\n"));
+    TEST_ASSERT_TRUE(gbool("ok"));
+}
+
+/* list.concat on a list that an element's tostring() grows */
+static void test_list_concat_grows(void)
+{
+    TEST_ASSERT_EQUAL_INT(0, run(
+        "var l\n"
+        "class Pusher\n"
+        "  def tostring()\n"
+        "    for i: 0 .. 255 l.push(i) end\n"
+        "    return 'p'\n"
+        "  end\n"
+        "end\n"
+        "l = ['a', Pusher(), 'b']\n"
+        "var s = l.concat(',')\n"
+        "ok = (s[0 .. 4] == 'a,p,b')\n"));
+    TEST_ASSERT_TRUE(gbool("ok"));
+}
+
 void app_main(void)
 {
     UNITY_BEGIN();
@@ -186,5 +327,11 @@ void app_main(void)
     RUN_TEST(test_class_with_a_builtin_name);
     RUN_TEST(test_builtins_untouched);
     RUN_TEST(test_read_before_and_after);
+    RUN_TEST(test_bytes_raise_after_resize);
+    RUN_TEST(test_bytes_appendb64_bounds);
+    RUN_TEST(test_bytes_self_append);
+    RUN_TEST(test_bytes_offsets);
+    RUN_TEST(test_map_grows_while_walked);
+    RUN_TEST(test_list_concat_grows);
     UNITY_END();
 }

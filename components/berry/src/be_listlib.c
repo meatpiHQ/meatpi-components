@@ -378,33 +378,41 @@ static void connect(bvm *vm, bvalue *begin, bvalue *end, const char * delimiter,
     be_pop(vm, 2);
 }
 
+/* WiCAN: by index, the list's data and count read again after each
+   tostring(): an element's tostring() can change the list (a push can move
+   its data), so no pointer into it is kept across one */
 static void list_concat(bvm *vm, blist *list, const char * delimiter)
 {
-    bvalue *it, *begin = be_list_data(list);
-    bvalue *end = be_list_end(list);
     be_pushstring(vm, ""); /* push a empty string */
     bbool first_element = btrue;
-    for (it = begin; it < end;) {
-        for (; it < end && var_isstr(it); ++it);
-        if (begin < it) {
-            connect(vm, begin, it, delimiter, first_element); /* connect string list */
+    int i = 0;
+    while (i < be_list_count(list)) {
+        bvalue *data = be_list_data(list);
+        int count = be_list_count(list);
+        int j = i;
+        while (j < count && var_isstr(data + j)) {
+            ++j;
+        }
+        if (i < j) {
+            connect(vm, data + i, data + j, delimiter, first_element); /* connect string list */
             first_element = bfalse;
         }
-        if (it < end) {
+        if (j < count) {
             if (delimiter && !first_element) {
                 be_pushstring(vm, delimiter);
                 be_strconcat(vm, -2);
                 be_pop(vm, 1);
             }
-            /* connect other value */
-            var_setval(vm->top, it);
+            /* connect other value (copied to the stack before its tostring() runs) */
+            var_setval(vm->top, be_list_data(list) + j);
             be_incrtop(vm);
             be_val2str(vm, -1);
             be_strconcat(vm, -2);
             be_pop(vm, 1);
-            begin = ++it;
+            ++j;
             first_element = bfalse;
         }
+        i = j;
     }
 }
 
